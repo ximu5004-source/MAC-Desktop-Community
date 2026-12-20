@@ -1,0 +1,317 @@
+use super::*;
+
+#[derive(Clone, Copy)]
+struct Slide {
+    from: f32,
+    to: f32,
+    start: Instant,
+}
+impl Slide {
+    fn at(self, now: Instant) -> f32 {
+        let t = now.saturating_duration_since(self.start).as_secs_f32() / 0.21;
+        let k = motion::curve(t, 0.23, 0.86, 0.24, 1.);
+        self.from + (self.to - self.from) * k
+    }
+    fn update(old: Option<Self>, open: bool, now: Instant) -> Self {
+        let to = if open { 1. } else { 0. };
+        match old {
+            Some(s) if s.to == to => s,
+            _ => Self {
+                from: old.map_or(to, |s| s.at(now)),
+                to,
+                start: now,
+            },
+        }
+    }
+}
+
+pub(super) fn sidebar_expansion(open: bool, w: &mut Window, cx: &App) -> f32 {
+    let now = cx.background_executor().now();
+    w.with_global_id("settings-sidebar-motion".into(), |id, w| {
+        w.with_element_state(id, |previous, w| {
+            let state = Slide::update(if cx.reduce_motion() { None } else { previous }, open, now);
+            let k = state.at(now);
+            if k != state.to {
+                w.on_next_frame(|w, _| w.refresh());
+            }
+            (k, state)
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Duration, Instant, Slide};
+    #[test]
+    fn sidebar_reverses_without_a_jump_and_finishes_at_the_exact_width() {
+        let t = Instant::now();
+        let open = Slide::update(None, true, t);
+        assert_eq!(open.at(t), 1.);
+        let closing = Slide::update(Some(open), false, t);
+        let mid = t + Duration::from_millis(55);
+        let reopen = Slide::update(Some(closing), true, mid);
+        assert!(reopen.at(mid) > 0. && reopen.at(mid) < 1.);
+        assert_eq!(reopen.at(mid), closing.at(mid));
+        assert_eq!(reopen.at(mid + Duration::from_millis(211)), 1.);
+        assert_eq!(Slide::update(None, false, t).at(t), 0.);
+    }
+}
+
+fn activate(w: &Window) {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    if let Some(h) = shell::hwnd(w) {
+        unsafe {
+            if IsIconic(h).as_bool() {
+                let _ = ShowWindow(h, SW_RESTORE);
+            } else if !IsWindowVisible(h).as_bool() {
+                let _ = ShowWindow(h, SW_SHOW);
+            }
+        }
+        if unsafe { GetForegroundWindow() } != h {
+            w.activate_window();
+        }
+    }
+}
+pub fn minimize_if_front(active: isize, cx: &mut Context<Desktop>) -> bool {
+    let Some(handle) = handle(cx) else {
+        return false;
+    };
+    handle
+        .update(cx, |_, w, _| {
+            use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
+            if let Some(h) = shell::hwnd(w)
+                && h.0 as isize == active
+                && unsafe { IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() }
+            {
+                w.minimize_window();
+                return true;
+            }
+            false
+        })
+        .unwrap_or(false)
+}
+pub struct SettingsWindow {
+    desktop: Entity<Desktop>,
+    corners: frame::WindowCorners,
+    focus: FocusHandle,
+}
+
+pub fn handle(cx: &App) -> Option<WindowHandle<SettingsWindow>> {
+    cx.windows()
+        .into_iter()
+        .find_map(|w| w.downcast::<SettingsWindow>())
+}
+
+impl Desktop {
+    pub fn select_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.page != page
+            || self.details.pane.is_some()
+            || !self.settings_input.read(cx).text().is_empty()
+        {
+            self.remember_settings(cx);
+        }
+        self.restore_page(page, cx)
+    }
+    pub(crate) fn restore_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.restore_search(page, String::new(), cx);
+    }
+    pub(crate) fn clear_settings_search(&mut self, cx: &mut Context<Self>) {
+        self.settings_input
+            .update(cx, |input, cx| input.set_text("", cx));
+        self.dragging_slider.reset();
+        self.cancel_settings_password();
+        self.details.reset();
+        self.browser.reset();
+        self.settings_query_changed("", cx);
+        cx.emit(Redraw::Settings);
+    }
+    pub(crate) fn restore_search(&mut self, page: Page, query: String, cx: &mut Context<Self>) {
+        self.dragging_slider.reset();
+        self.page = page;
+        self.hardware.search_page = Page::search_page(&query);
+        self.cancel_settings_password();
+        self.details.reset();
+        self.browser.reset();
+        self.settings_input
+            .update(cx, |input, cx| input.set_text(query, cx));
+        if self.hardware.search_page.unwrap_or(page) == Page::Display && self.trial.is_none() {
+            self.sync_monitor(cx);
+        }
+        self.refresh_devices(cx);
+        cx.emit(Redraw::Settings);
+    }
+
+    pub fn present_settings(&mut self, cx: &mut Context<Self>) {
+        let desktop = cx.entity();
+        let target = native::cursor_screen(&self.monitors).map(|s| s.id());
+        cx.defer(move |cx| {
+            if let Some(h) = handle(cx) {
+                let _ = h.update(cx, |_, w, _| activate(w));
+                return;
+            }
+            let area = cx
+                .displays()
+                .into_iter()
+                .find(|d| Some(d.id()) == target)
+                .or_else(|| cx.primary_display())
+                .map(|d| d.visible_bounds().size)
+                .unwrap_or(size(px(1200.), px(850.)));
+            let bounds = Bounds::centered(
+                target,
+                size(
+                    (area.width - px(40.)).clamp(px(740.), px(1030.)),
+                    (area.height - px(80.)).clamp(px(520.), px(754.)),
+                ),
+                cx,
+            );
+            let state = desktop.clone();
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                display_id: target,
+                window_background: WindowBackgroundAppearance::Transparent,
+                window_min_size: Some(size(px(740.), px(520.))),
+                window_decorations: Some(arke_ui::chrome::DECORATIONS),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("MAC Desktop 设置".into()),
+                    appears_transparent: true,
+                    ..Default::default()
+                }),
+                is_resizable: true,
+                is_minimizable: true,
+                is_movable: true,
+                focus: true,
+                ..Default::default()
+            };
+            let opened = cx.open_window(options, move |w, cx| {
+                w.set_window_title("MAC Desktop 设置");
+                cx.new(|cx| {
+                    cx.observe(&state, |_, _, cx| cx.notify()).detach();
+                    cx.subscribe(&state, |_, _, change: &Redraw, cx| {
+                        if *change == Redraw::Settings {
+                            cx.notify();
+                        }
+                    })
+                    .detach();
+                    cx.observe_window_activation(w, |this: &mut SettingsWindow, w, cx| {
+                        this.desktop.update(cx, |d, cx| {
+                            if w.is_window_active()
+                                && d.visible_settings_page(cx) == Some(Page::General)
+                            {
+                                d.refresh_login();
+                                cx.emit(Redraw::Settings);
+                            } else if w.is_window_active()
+                                && matches!(
+                                    d.visible_settings_page(cx),
+                                    Some(Page::Input | Page::Power)
+                                )
+                            {
+                                d.refresh_slider_values(cx);
+                            } else if !w.is_window_active() && d.panel == Panel::Home {
+                                d.dragging_slider.reset();
+                            }
+                        });
+                    })
+                    .detach();
+                    let raw = shell::hwnd(w).map_or(0, |h| h.0 as isize);
+                    cx.on_release(move |this: &mut SettingsWindow, cx| {
+                        glass::clear(raw);
+                        this.desktop.update(cx, |d, cx| {
+                            d.dragging_slider.reset();
+                            d.cancel_settings_password();
+                            d.details.reset();
+                            if d.trial.is_some() {
+                                d.end_trial(false, cx);
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                    let focus = cx.focus_handle();
+                    w.focus(&focus, cx);
+                    SettingsWindow {
+                        focus,
+                        desktop: state,
+                        corners: Default::default(),
+                    }
+                })
+            });
+            match opened {
+                Ok(h) => {
+                    let _ = h.update(cx, |_, w, _| activate(w));
+                    desktop.update(cx, |d, cx| d.select_page(d.page, cx));
+                }
+                Err(e) => {
+                    crate::diagnostics::error("window.settings", "open_failed");
+                    native::error(&format!("无法打开设置窗口\n{e}"));
+                }
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static FRAMES: Cell<usize> = const { Cell::new(0) };
+}
+
+impl Render for SettingsWindow {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::diagnostics::View::Settings.record(true);
+        #[cfg(test)]
+        FRAMES.set(FRAMES.get() + 1);
+        self.corners
+            .sync(w, WindowBackgroundAppearance::Transparent);
+        glass::begin(w, None, cx);
+        let t = motion::enter("settings-window-in", 165, w, cx);
+        let reveal = motion::curve(t, 0.18, 0.82, 0.24, 1.);
+        self.desktop.update(cx, |d, cx| {
+            d.icons.drawing(Some(w.window_handle()));
+            if !self.focus.is_focused(w)
+                && !d.details.input_focused(w, cx)
+                && !d.wifi_password_focused(w, cx)
+                && (d.layout.sidebar_collapsed || !d.settings_input.focus_handle(cx).is_focused(w))
+            {
+                w.focus(&self.focus, cx);
+            }
+            let frame = div()
+                .opacity(0.5 + reveal * 0.5)
+                .track_focus(&self.focus)
+                .size_full()
+                .relative()
+                .overflow_hidden()
+                .font_family("Microsoft YaHei UI")
+                .text_size(px(14.))
+                .text_color(theme::text())
+                .on_key_down(cx.listener(
+                    |d, e: &KeyDownEvent, w, cx| match e.keystroke.key.as_str() {
+                        "f" if e.keystroke.modifiers.control && d.details.can_filter(cx) => {
+                            d.details.focus_filter(w, cx)
+                        }
+                        "k" if e.keystroke.modifiers.control => {
+                            if d.layout.sidebar_collapsed {
+                                d.layout.sidebar_collapsed = false;
+                                d.save();
+                                cx.notify();
+                            }
+                            w.focus(&d.settings_input.focus_handle(cx), cx)
+                        }
+                        "escape" if d.trial.is_some() => {
+                            d.end_trial(false, cx);
+                            cx.notify();
+                        }
+                        "w" if e.keystroke.modifiers.control => w.remove_window(),
+                        "escape" if d.details.pane.is_some() => d.detail_back(cx),
+                        "left" | "right" if e.keystroke.modifiers.alt => {
+                            d.navigate_settings(e.keystroke.key == "right", cx)
+                        }
+                        "f5" => d.reload_settings(cx),
+                        _ => {}
+                    },
+                ))
+                .child(d.settings(w, cx));
+            d.icons.drawing(None);
+            d.feedback(frame, w.viewport_size().width.into(), true, cx)
+                .child(glass::finish())
+        })
+    }
+}

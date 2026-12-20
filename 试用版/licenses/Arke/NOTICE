@@ -1,0 +1,15 @@
+Arke
+Copyright (C) 2026 Koimsurai
+
+Modified on 2026-12-18 from Arke v0.14.0 (9b32d3f2f003e0d6b50d49cf118b2f1f237bfdfc).
+This edition adds a macOS Tahoe layout, shared navigation and
+toolbar components, scalable folder artwork, and adjustable glass effects for Windows 11.
+The MAC Desktop integration adds shared application icons, standalone property windows,
+and location selection commands.
+
+This program is free software: you can redistribute it and/or modify it under the terms of the
+GNU Affero General Public License, version 3 only, as published by the Free Software Foundation.
+See LICENSE for the full text.
+
+If you distribute a modified version, keep this notice and state that you changed it, as section 5
+of the license requires.

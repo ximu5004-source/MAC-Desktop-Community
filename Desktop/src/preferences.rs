@@ -1,0 +1,221 @@
+use windows::Win32::UI::{
+    Accessibility::{FILTERKEYS, MOUSEKEYS, STICKYKEYS, TOGGLEKEYS},
+    WindowsAndMessaging::*,
+};
+use winreg::{RegKey, enums::*};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+pub fn cpu_name() -> String {
+    RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0")
+        .and_then(|k| k.get_value::<String, _>("ProcessorNameString"))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| "不可用".into())
+}
+pub fn version() -> String {
+    let Ok(key) = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+    else {
+        return "Windows".to_owned();
+    };
+    let get = |k: &str| key.get_value::<String, _>(k).unwrap_or_default();
+    let build = get("CurrentBuildNumber");
+    let major = if build.parse::<u32>().unwrap_or(0) >= 22000 {
+        11
+    } else {
+        10
+    };
+    format!(
+        "Windows {major} {}   ·   {}   ·   {build}.{}",
+        get("EditionID"),
+        get("DisplayVersion"),
+        key.get_value::<u32, _>("UBR").unwrap_or_default()
+    )
+}
+const ADV: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
+const THEME: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+fn registry(id: &str) -> Option<(&'static str, &'static str, bool, bool)> {
+    Some(match id {
+        "appdark" => (THEME, "AppsUseLightTheme", true, true),
+        "windark" => (THEME, "SystemUsesLightTheme", true, true),
+        "winlight" => (THEME, "SystemUsesLightTheme", true, false),
+        "transparent" => (THEME, "EnableTransparency", true, false),
+        "accent" => (THEME, "ColorPrevalence", false, false),
+        "scrollbar" => (
+            r"Control Panel\Accessibility",
+            "DynamicScrollbars",
+            true,
+            true,
+        ),
+        "taskview" => (ADV, "ShowTaskViewButton", true, false),
+        "allbars" => (ADV, "MMTaskbarEnabled", true, false),
+        "widgets" => (ADV, "TaskbarDa", true, false),
+        "desktop" => (ADV, "TaskbarSd", true, false),
+        "badges" => (ADV, "TaskbarBadges", true, false),
+        "track" => (ADV, "Start_TrackProgs", true, false),
+        "docs" => (ADV, "Start_TrackDocs", true, false),
+        "clip" => (
+            r"Software\Microsoft\Clipboard",
+            "EnableClipboardHistory",
+            false,
+            false,
+        ),
+        "auto" => (
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers",
+            "DisableAutoplay",
+            false,
+            true,
+        ),
+        "game" => (
+            r"Software\Microsoft\GameBar",
+            "AutoGameModeEnabled",
+            true,
+            false,
+        ),
+        "print" => (
+            r"Control Panel\Keyboard",
+            "PrintScreenKeyForSnippingEnabled",
+            true,
+            false,
+        ),
+        _ => return None,
+    })
+}
+fn flag(flags: &mut u32, change: Option<bool>) -> bool {
+    if let Some(on) = change {
+        *flags = (*flags & !1) | u32::from(on);
+    }
+    *flags & 1 != 0
+}
+pub fn access(id: &str, change: Option<bool>) -> Result<bool> {
+    if let Some((path, name, default, invert)) = registry(id) {
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Some(on) = change {
+            let (key, _) = hkcu.create_subkey(path)?;
+            key.set_value(name, &u32::from(on ^ invert))?;
+            crate::system::broadcast();
+        }
+        let raw = match hkcu
+            .open_subkey(path)
+            .and_then(|k| k.get_value::<u32, _>(name))
+        {
+            Ok(n) => n != 0,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => default,
+            Err(e) => return Err(e.into()),
+        };
+        return Ok(raw ^ invert);
+    }
+    let persist = SPIF_UPDATEINIFILE | SPIF_SENDCHANGE;
+    unsafe {
+        macro_rules! keys {
+            ($ty:ty,$read:ident,$write:ident,$($field:tt)+)=>{{
+                let mut value=<$ty>::default();
+                let len=size_of::<$ty>() as u32;
+                value.cbSize=len;
+                SystemParametersInfoW($read,len,Some((&raw mut value).cast()),Default::default())?;
+                let result=flag(&mut value.$($field)+,change);
+                if change.is_some(){SystemParametersInfoW($write,len,Some((&raw mut value).cast()),persist)?;}
+                return Ok(result)
+            }}
+        }
+        let (get, set, ui) = match id {
+            "sticky" => keys!(STICKYKEYS, SPI_GETSTICKYKEYS, SPI_SETSTICKYKEYS, dwFlags.0),
+            "filter" => keys!(FILTERKEYS, SPI_GETFILTERKEYS, SPI_SETFILTERKEYS, dwFlags),
+            "toggle" => keys!(TOGGLEKEYS, SPI_GETTOGGLEKEYS, SPI_SETTOGGLEKEYS, dwFlags),
+            "mousekeys" => keys!(MOUSEKEYS, SPI_GETMOUSEKEYS, SPI_SETMOUSEKEYS, dwFlags),
+            "swap" => {
+                if let Some(on) = change {
+                    SystemParametersInfoW(SPI_SETMOUSEBUTTONSWAP, on.into(), None, persist)?;
+                }
+                return Ok(GetSystemMetrics(SM_SWAPBUTTON) != 0);
+            }
+            "speedup" => {
+                let mut v = [0i32; 3];
+                SystemParametersInfoW(
+                    SPI_GETMOUSE,
+                    0,
+                    Some(v.as_mut_ptr().cast()),
+                    Default::default(),
+                )?;
+                if let Some(on) = change {
+                    v[2] = i32::from(on);
+                    SystemParametersInfoW(SPI_SETMOUSE, 0, Some(v.as_mut_ptr().cast()), persist)?;
+                }
+                return Ok(v[2] != 0);
+            }
+            "wheel" => {
+                let mut n = 0u32;
+                if let Some(on) = change {
+                    n = if on {
+                        MOUSEWHEEL_ROUTING_MOUSE_POS
+                    } else {
+                        MOUSEWHEEL_ROUTING_FOCUS
+                    };
+                    SystemParametersInfoW(
+                        SPI_SETMOUSEWHEELROUTING,
+                        0,
+                        Some((&raw mut n).cast()),
+                        persist,
+                    )?;
+                }
+                SystemParametersInfoW(
+                    SPI_GETMOUSEWHEELROUTING,
+                    0,
+                    Some((&raw mut n).cast()),
+                    Default::default(),
+                )?;
+                return Ok(n == MOUSEWHEEL_ROUTING_MOUSE_POS);
+            }
+            "motion" => (
+                SPI_GETCLIENTAREAANIMATION,
+                SPI_SETCLIENTAREAANIMATION,
+                false,
+            ),
+            "snap" => (SPI_GETSNAPTODEFBUTTON, SPI_SETSNAPTODEFBUTTON, true),
+            "sonar" => (SPI_GETMOUSESONAR, SPI_SETMOUSESONAR, false),
+            "cursor" => (SPI_GETCURSORSHADOW, SPI_SETCURSORSHADOW, false),
+            "vanish" => (SPI_GETMOUSEVANISH, SPI_SETMOUSEVANISH, false),
+            "click" => (SPI_GETMOUSECLICKLOCK, SPI_SETMOUSECLICKLOCK, false),
+            "trails" => (SPI_GETMOUSETRAILS, SPI_SETMOUSETRAILS, true),
+            "activate" => (
+                SPI_GETACTIVEWINDOWTRACKING,
+                SPI_SETACTIVEWINDOWTRACKING,
+                false,
+            ),
+            "arrange" => (SPI_GETWINARRANGING, SPI_SETWINARRANGING, false),
+            "cues" => (SPI_GETKEYBOARDCUES, SPI_SETKEYBOARDCUES, false),
+            "saver" => (SPI_GETSCREENSAVEACTIVE, SPI_SETSCREENSAVEACTIVE, true),
+            _ => return Err("未找到这项设置".into()),
+        };
+        if let Some(on) = change {
+            let n = if id == "trails" && on {
+                5
+            } else {
+                u32::from(on)
+            };
+            if ui {
+                SystemParametersInfoW(set, n, None, persist)?;
+            } else {
+                SystemParametersInfoW(set, 0, Some(n as usize as *mut _), persist)?;
+            }
+        }
+        let mut n = 0u32;
+        SystemParametersInfoW(get, 0, Some((&raw mut n).cast()), Default::default())?;
+        Ok(if id == "trails" { n > 1 } else { n != 0 })
+    }
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn accessibility_preserves_other_options() {
+        let mut flags = 0b10110;
+        assert!(super::flag(&mut flags, Some(true)));
+        assert_eq!(flags, 0b10111);
+        assert!(!super::flag(&mut flags, Some(false)));
+        assert_eq!(flags, 0b10110);
+    }
+    #[test]
+    fn unknown_names_are_not_registry_paths() {
+        assert!(super::access("unlisted", None).is_err());
+    }
+}

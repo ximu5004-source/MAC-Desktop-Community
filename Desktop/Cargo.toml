@@ -1,0 +1,73 @@
+[package]
+name = "mac-desktop"
+version = "1.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+desktop-app-icons = { path = "../Arke-Tahoe-Glass/Arke/crates/app-icons" }
+futures-channel = "0.3"
+chrono = "0.4"
+base64 = "0.22.1"
+windows-core = "0.62"
+windows-collections = "0.3"
+windows-numerics = "0.3"
+winreg = "0.56"
+arke-ui = { path = "../Arke/crates/ui" }
+gpui = { package = "gpui-pre", version = "=0.3.14" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14" }
+gpui_windows = { package = "gpui-pre-windows", path = "../Arke/third_party/gpui-pre-windows", default-features = false, features = ["foreground-composition"] }
+parking_lot = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+unicode-segmentation = "1.13"
+resvg = { version = "0.46", default-features = false }
+raw-window-handle = "0.6"
+image = { version = "0.25", default-features = false, features = ["png","jpeg","webp","bmp"] }
+windows = { version = "0.62.2", features = [
+    "Management_Deployment", "Security_Credentials_UI",
+    "Win32_Devices_DeviceAndDriverInstallation", "Win32_Graphics_Printing", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus",
+    "Win32_UI_ColorSystem", "Win32_System_SecurityCenter", "Win32_NetworkManagement_Rras", "Win32_NetworkManagement_WindowsFirewall",
+    "Win32_System_Environment", "Win32_System_Time", "Win32_Networking_WinInet", "Win32_NetworkManagement_NetManagement", "Win32_System_UpdateAgent",
+    "Win32_UI_Controls_Dialogs", "Win32_Storage_Packaging_Appx",
+    "Graphics_Effects", "UI_Composition_Desktop", "System", "Win32_System_Performance",
+    "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock",
+    "Win32_System_WinRT_Composition", "Win32_System_WinRT_Graphics_Direct2D",
+    "Win32_System_Shutdown", "Win32_Security", "Media_Control", "ApplicationModel_DataTransfer",
+    "Devices_Bluetooth", "Devices_Enumeration", "Devices_WiFi", "Win32_NetworkManagement_WiFi", "Win32_NetworkManagement_Ndis",
+    "Win32_Devices_Bluetooth", "Win32_System_IO", "Devices_Bluetooth_GenericAttributeProfile", "Win32_Media_KernelStreaming",
+    "Foundation", "Foundation_Collections", "Devices_Radios", "Networking_Connectivity", "Devices_Custom", "Win32_Devices_FunctionDiscovery",
+    "Win32_UI_Accessibility", "Win32_UI_TextServices", "Win32_UI_Input_Ime", "Win32_Globalization", "Win32_Networking_WinHttp", "Storage_Streams",
+    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm",
+    "Win32_System_Com", "Win32_System_Threading", "Win32_System_Power", "Win32_System_Registry",
+    "Win32_System_SystemInformation", "Win32_System_LibraryLoader", "Win32_System_WinRT", "Win32_System_SystemServices",
+    "Win32_UI_HiDpi", "Win32_System_Ole", "Win32_System_Variant", "Win32_System_DataExchange",
+    "Networking_NetworkOperators", "UI_Notifications_Management", "UI_Notifications", "ApplicationModel",
+    "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_Devices_Display",
+    "Win32_Storage_FileSystem", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell_PropertiesSystem",
+] }
+
+[dev-dependencies]
+windows = { version = "0.62.2", features = ["Win32_System_StationsAndDesktops"] }
+
+[profile.dev]
+debug = 0
+
+[build-dependencies]
+embed-resource = "3"
+
+[profile.dist]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+strip = "debuginfo"
+
+[patch.crates-io]
+gpui-pre = { path = "../Arke/third_party/gpui-pre" }
+gpui-pre-windows = { path = "../Arke/third_party/gpui-pre-windows" }
+gpui-pre-linux = { path = "../Arke/third_party/gpui-pre-linux" }
+gpui-pre-wgpu = { path = "../Arke/third_party/gpui-pre-wgpu" }
+accesskit_windows = { path = "../Arke/third_party/accesskit_windows" }

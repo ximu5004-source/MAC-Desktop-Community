@@ -1,0 +1,26 @@
+#include "mac_desktop_version.h"
+1 ICON "../MAC-UI/src/static/icons/mac-ui/icon.ico"
+
+1 VERSIONINFO
+FILEVERSION FILE_VERSION
+PRODUCTVERSION FILE_VERSION
+FILEOS 0x40004L
+FILETYPE 0x1L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "080404B0"
+    BEGIN
+      VALUE "FileDescription", "MAC Desktop"
+      VALUE "FileVersion", APP_VERSION
+      VALUE "InternalName", "mac-desktop"
+      VALUE "OriginalFilename", "mac-desktop.exe"
+      VALUE "ProductName", "MAC Desktop"
+      VALUE "ProductVersion", APP_VERSION
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0804, 1200
+  END
+END

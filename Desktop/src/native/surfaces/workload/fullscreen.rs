@@ -1,0 +1,417 @@
+//! An editor on a private desktop changes its own window style. Observe
+//! real GPUI surfaces, without moving the physical cursor or sending input.
+use super::*;
+use crate::{display, native::surfaces::MENU_HEIGHT};
+use windows::Win32::{
+    Foundation::RECT,
+    Graphics::Gdi::{GetWindowRgnBox, NULLREGION, RGN_ERROR},
+};
+
+pub(super) const PLACE: u32 = WM_APP + 268;
+
+pub(super) fn place_editor(hwnd: HWND, id: usize, maximize: bool) -> LRESULT {
+    let full = id != 0 && !maximize;
+    let Some(s) = display::screens()
+        .into_iter()
+        .find(|s| id == 0 || s.handle as usize == id)
+    else {
+        return LRESULT(0);
+    };
+    let (style, x, y, width, height) = if full {
+        (WS_POPUP, s.left, s.top, s.width, s.height)
+    } else {
+        (WS_OVERLAPPEDWINDOW, s.left + 60, s.top + 50, 800, 460)
+    };
+    unsafe {
+        if IsZoomed(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_VISIBLE | style).0 as _);
+        let placed = SetWindowPos(
+            hwnd,
+            None,
+            x,
+            y,
+            width,
+            height,
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED,
+        )
+        .is_ok();
+        if placed && maximize {
+            let _ = ShowWindow(hwnd, SW_MAXIMIZE);
+            return LRESULT(IsZoomed(hwnd).as_bool() as isize);
+        }
+        LRESULT(placed as isize)
+    }
+}
+
+fn visible_cues() -> usize {
+    let mut last = None;
+    let mut n = 0;
+    unsafe {
+        while let Ok(h) = FindWindowExW(None, last, w!("STATIC"), None) {
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let flags = WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+            if pid == std::process::id()
+                && IsWindowVisible(h).as_bool()
+                && GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & flags.0 == flags.0
+            {
+                n += 1;
+            }
+            last = Some(h);
+        }
+    }
+    n
+}
+
+fn bars(cx: &mut AsyncApp, full: isize) {
+    check_bars(cx, full, full, full);
+}
+
+fn check_bars(cx: &mut AsyncApp, full: isize, hidden_menu: isize, hidden_dock: isize) {
+    cx.update(|cx| {
+        for w in cx.windows() {
+            let Some(view) = w.downcast::<Surface>() else {
+                continue;
+            };
+            let s = view.read(cx).unwrap();
+            let fullscreen = s.screen.handle == full;
+            assert_eq!(
+                native::fullscreen::edge_allowed(s.screen.handle),
+                !fullscreen
+            );
+            match s.role {
+                Role::Board => continue,
+                Role::Menu => {
+                    let h = HWND(s.raw as _);
+                    let mut bounds = RECT::default();
+                    let kind = unsafe { GetWindowRgnBox(h, &mut bounds) };
+                    assert_ne!(kind, RGN_ERROR);
+                    assert!(unsafe { IsWindowVisible(h) }.as_bool());
+                    if fullscreen {
+                        assert_eq!(kind, NULLREGION, "fullscreen menu still intercepts input");
+                    } else if s.screen.handle == hidden_menu {
+                        let d = s.state.read(cx);
+                        if d.layout.hide_island_with_menu {
+                            assert_eq!(kind, NULLREGION);
+                        } else {
+                            let center = s.screen.width / 2;
+                            assert!(bounds.left < center && bounds.right > center, "{bounds:?}");
+                            assert!(
+                                ((bounds.right - bounds.left) as f32 / s.screen.scale()
+                                    - d.island_cap_width().get())
+                                .abs()
+                                    < 3.
+                            );
+                            assert!(
+                                bounds.top > 0
+                                    && bounds.bottom
+                                        < (MENU_HEIGHT * s.screen.scale()).round() as i32
+                            );
+                        }
+                    } else {
+                        assert_eq!(bounds.left, 0);
+                        assert!((bounds.right - s.screen.width).abs() <= 1);
+                    }
+                }
+                Role::Dock => {
+                    if fullscreen {
+                        assert!(!s.edge, "fullscreen left a pending edge reveal");
+                    }
+                    let visible = s.screen.handle != hidden_dock;
+                    let region = unsafe { GetWindowRgnBox(HWND(s.raw as _), &mut RECT::default()) };
+                    assert_ne!(region, RGN_ERROR);
+                    assert_eq!(
+                        region != NULLREGION,
+                        visible,
+                        "Win32 Dock {:?}",
+                        s.screen.handle
+                    );
+                    assert_eq!(s.region.as_ref().unwrap().visible(), visible);
+                }
+            }
+        }
+    });
+}
+
+// Deliver an edge that was already queued when the window switched modes.
+// The private desktop must never move the user's real cursor.
+fn queue_edge(cx: &mut AsyncApp, id: isize) {
+    let dock = cx.update(|cx| {
+        cx.windows()
+            .into_iter()
+            .filter_map(|w| w.downcast::<Surface>())
+            .find(|w| {
+                let s = w.read(cx).unwrap();
+                s.role == Role::Dock && s.screen.handle == id
+            })
+            .expect("monitor Dock")
+    });
+    dock.update(cx, |s, _, cx| {
+        s.edge = true;
+        cx.notify();
+    })
+    .unwrap();
+}
+
+pub(super) async fn run(handle: WindowHandle<Desktop>, frame: isize, cx: &mut AsyncApp) {
+    stress::assert_worker_desktop();
+    let timer = cx.background_executor().clone();
+    let wait = |ms| timer.timer(Duration::from_millis(ms));
+    let screens = handle
+        .update(cx, |d, _, cx| {
+            d.layout.auto_hide = false;
+            d.layout.pinned = vec!["Weixin.exe".into(), "WXWork.exe".into()];
+            d.layout.hide_when_maximized = Some(false);
+            d.original.delay_to_show = 100;
+            d.notice_epoch += 1;
+            d.notice_issue = Some("fixture".into());
+            d.attention.notices(&[]);
+            cx.notify();
+            d.monitors
+                .iter()
+                .map(|m| m.screen.handle)
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+    let set = |id, maximized: bool| {
+        assert_eq!(
+            editor_message(
+                HWND(frame as _),
+                PLACE,
+                WPARAM(id as usize),
+                LPARAM(maximized as isize)
+            ),
+            1
+        )
+    };
+    handle
+        .update(cx, |d, _, cx| {
+            d.select_page(crate::Page::Desktop, cx);
+            d.present_settings(cx);
+        })
+        .unwrap();
+    wait(950).await;
+    let settings = cx.update(|cx| crate::settings_window::handle(cx)).unwrap();
+    for (i, &id) in screens.iter().enumerate() {
+        set(id, true);
+        wait(900).await;
+        check_bars(cx, 0, id, 0);
+        for hide in [true, false] {
+            let button = crate::controls::ISLAND_VISIBLE_BUTTON
+                .get()
+                .expect("island switch");
+            super::dock_press(
+                settings.into(),
+                [button.x.into(), button.y.into()],
+                gpui::MouseButton::Left,
+                cx,
+            );
+            wait(500).await;
+            let saved: Layout = serde_json::from_slice(&fs::read(config()).unwrap()).unwrap();
+            assert_eq!(saved.hide_island_with_menu, hide);
+            check_bars(cx, 0, id, 0);
+        }
+        println!("island display={i} opt_out=true restored=true width_matches=true");
+        for keep in [true, false] {
+            let button = crate::controls::MAXIMIZED_MENU_BUTTON
+                .get()
+                .expect("maximize menu switch");
+            super::dock_press(
+                settings.into(),
+                [button.x.into(), button.y.into()],
+                gpui::MouseButton::Left,
+                cx,
+            );
+            wait(480).await;
+            let saved: Layout = serde_json::from_slice(&fs::read(config()).unwrap()).unwrap();
+            assert_eq!(saved.keep_menu_when_maximized, keep);
+            assert!(!saved.keep_bars_in_fullscreen && !saved.hide_dock_on_maximize());
+            check_bars(cx, 0, if keep { 0 } else { id }, 0);
+        }
+        handle
+            .update(cx, |d, _, _| {
+                d.attention.notices(&[crate::system::Notice {
+                    id: 100 + i as u32,
+                    name: "微信".into(),
+                    title: String::new(),
+                    text: String::new(),
+                    target: None,
+                    created: 119,
+                }])
+            })
+            .unwrap();
+        wait(540).await;
+        assert_eq!(visible_cues(), 1);
+        check_bars(cx, 0, id, 0);
+        println!("maximized display={i} switch_clicks=2 persisted=true dock_visible=true cue=true");
+        // Go directly from a maximized editor with a live cue to an edge-to-edge
+        // WS_POPUP. The old cue has not yet reached its natural expiration.
+        set(id, false);
+        wait(900).await;
+        bars(cx, id);
+        assert_eq!(visible_cues(), 0, "an existing cue survived fullscreen");
+        for keep in [true, false] {
+            let button = crate::controls::FULLSCREEN_BUTTON
+                .get()
+                .expect("fullscreen switch");
+            super::dock_press(
+                settings.into(),
+                [button.x.into(), button.y.into()],
+                gpui::MouseButton::Left,
+                cx,
+            );
+            wait(480).await;
+            let saved: Layout = serde_json::from_slice(&fs::read(config()).unwrap()).unwrap();
+            assert_eq!(saved.keep_bars_in_fullscreen, keep);
+            assert!(!saved.auto_hide && !saved.hide_dock_on_maximize());
+            bars(cx, if keep { 0 } else { id });
+        }
+        println!("fullscreen display={i} switch_clicks=2 persisted=true real_window_regions=true");
+        let notify = |quiet, cx: &mut AsyncApp| {
+            handle
+                .update(cx, |d, _, _| {
+                    d.layout.quiet_badges = quiet;
+                    d.attention.notices(&[crate::system::Notice {
+                        id: 2 * i as u32 + u32::from(quiet),
+                        name: if i % 2 == 0 { "微信" } else { "企业微信" }.into(),
+                        title: String::new(),
+                        text: String::new(),
+                        target: None,
+                        created: 123,
+                    }]);
+                })
+                .unwrap();
+        };
+        notify(true, cx);
+        wait(460).await;
+        assert_eq!(visible_cues(), 0);
+        // Even a distinct burst with notifications enabled must stay hidden.
+        wait(1200).await;
+        notify(false, cx);
+        queue_edge(cx, id);
+        wait(550).await;
+        bars(cx, id);
+        assert_eq!(visible_cues(), 0);
+        wait(1450).await;
+        // Restore the maximized frame without a windowed stop. The island
+        // returns, and this time the Dock should respond to the bottom edge.
+        handle
+            .update(cx, |d, _, cx| {
+                d.layout.hide_when_maximized = Some(true);
+                cx.notify();
+            })
+            .unwrap();
+        set(id, true);
+        wait(900).await;
+        check_bars(cx, 0, id, id);
+        assert_eq!(visible_cues(), 0, "fullscreen cue replayed on exit");
+        queue_edge(cx, id);
+        wait(550).await;
+        check_bars(cx, 0, id, 0);
+        handle
+            .update(cx, |d, _, cx| {
+                d.layout.hide_when_maximized = Some(false);
+                cx.notify();
+            })
+            .unwrap();
+        // The next monitor starts with no pending pointer or message state.
+        set(id, false);
+        wait(850).await;
+        bars(cx, id);
+        set(0, false);
+        wait(1050).await;
+        bars(cx, 0);
+        assert_eq!(visible_cues(), 0);
+        println!(
+            "fullscreen display={i} island=false edge=false cue=false maximize_edge=true restored=true"
+        );
+    }
+    let hidden_docks = |cx: &mut AsyncApp| {
+        cx.update(|cx| {
+            cx.windows()
+                .into_iter()
+                .filter_map(|w| w.downcast::<Surface>())
+                .filter(|w| {
+                    let s = w.read(cx).unwrap();
+                    s.role == Role::Dock && !s.region.as_ref().unwrap().visible()
+                })
+                .count()
+        })
+    };
+    handle
+        .update(cx, |d, _, cx| {
+            d.attention = Default::default();
+            d.attention.notices(&[]);
+            d.layout.auto_hide = true;
+            d.original.delay_to_hide = 100;
+            cx.notify();
+        })
+        .unwrap();
+    wait(780).await;
+    assert_eq!(hidden_docks(cx), screens.len());
+    handle
+        .update(cx, |d, _, _| {
+            d.attention.notices(&[crate::system::Notice {
+                id: 1234,
+                name: "企业微信".into(),
+                title: String::new(),
+                text: String::new(),
+                target: None,
+                created: 555,
+            }])
+        })
+        .unwrap();
+    wait(650).await;
+    assert_eq!(hidden_docks(cx), 0);
+    assert_eq!(visible_cues(), 0);
+    wait(1950).await;
+    assert_eq!(hidden_docks(cx), screens.len());
+    println!("windowed auto_hide=true message_reveal=true auto_return=true");
+    island_tasks(handle, cx).await;
+}
+
+async fn island_tasks(handle: WindowHandle<Desktop>, cx: &mut AsyncApp) {
+    let timer = cx.background_executor().clone();
+    let wait = |ms| timer.timer(Duration::from_millis(ms));
+    handle
+        .update(cx, |d, w, cx| {
+            d.layout.organizer.widgets = serde_json::json!({"items":[]});
+            d.show(Panel::Island, w, cx);
+        })
+        .unwrap();
+    wait(680).await;
+    let tab = crate::island::TASK_TAB.get().expect("island to-do tab");
+    super::dock_press(
+        handle.into(),
+        [tab.x.into(), tab.y.into()],
+        gpui::MouseButton::Left,
+        cx,
+    );
+    wait(350).await;
+    handle
+        .update(cx, |d, w, cx| {
+            assert!(d.island.showing_tasks());
+            assert_eq!(d.panel, Panel::Island);
+            d.input.update(cx, |t, cx| t.set_text("整理设计稿", cx));
+            d.confirm(w, cx);
+            assert_eq!(d.layout.organizer.widgets["items"][0]["text"], "整理设计稿");
+            assert!(d.query(cx).is_empty());
+        })
+        .unwrap();
+    wait(350).await;
+    for done in [true, false] {
+        let row = crate::island::FIRST_TASK.get().expect("island task");
+        super::dock_press(
+            handle.into(),
+            [row.x.into(), row.y.into()],
+            gpui::MouseButton::Left,
+            cx,
+        );
+        wait(300).await;
+        let saved: Layout = serde_json::from_slice(&fs::read(config()).unwrap()).unwrap();
+        assert_eq!(saved.organizer.widgets["items"][0]["done"], done);
+    }
+    println!("island tasks tab=true confirmed=true persisted=true complete=true undo=true");
+}
