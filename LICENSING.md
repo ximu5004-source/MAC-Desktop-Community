@@ -1,6 +1,6 @@
 # MAC Desktop 1.0.0 授权范围
 
-© 2026 JONA。MAC Desktop 程序、源代码、配套文档、原创演示视频、动效工程与原创配乐采用 GNU Affero General Public License 第 3 版（AGPL-3.0-only）。完整条款见源码根目录 LICENSE 或安装目录 LICENSE.txt。对应源码和渲染工程随同版本提供。
+© 2026 JONA。MAC Desktop 程序、源代码、配套文档、原创演示视频与原创配乐采用 GNU Affero General Public License 第 3 版（AGPL-3.0-only）。完整条款见源码根目录 LICENSE 或安装目录 LICENSE.txt。程序对应源码随版本提供。
 
 ## 上游组件与素材
 

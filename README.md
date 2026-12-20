@@ -2,26 +2,27 @@
 
 Windows 11 x64 上的 Rust 桌面环境。用 Dock 管理窗口，在启动台整理应用，从顶栏打开控制中心、日历和待办事项。
 
-[![MAC Desktop 动态演示，点击查看带配乐的 40 秒完整版](Motion/Flow.webp)](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/download/v1.0.0/MAC-Desktop-1.0.0-Flow.mp4)
+[![MAC Desktop 动态演示，点击查看60 秒交互演示](Motion/Flow.webp)](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/download/v1.0.0/MAC-Desktop-1.0.0-Flow.mp4)
 
 **[观看完整视频](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/download/v1.0.0/MAC-Desktop-1.0.0-Flow.mp4)**　·　[安装版 EXE](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/download/v1.0.0/MAC-Desktop-1.0.0-Windows-x64-Setup.exe)　·　[便携版 ZIP](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/download/v1.0.0/MAC-Desktop-1.0.0-Windows-x64-Portable.zip)　·　[发布说明与校验值](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/tag/v1.0.0)
 
-| 时间 | 演示内容 |
+| 时间 | 操作 |
 | --- | --- |
-| 00:04 | 桌面、顶部状态栏和 Dock |
-| 00:08 | 常用应用、通知角标与窗口入口 |
-| 00:12 | 启动台、收藏与全部应用 |
-| 00:16 | 桌面小组件、月历和灵动岛 |
-| 00:24 | 控制中心、玻璃质感与外观设置 |
-| 00:32 | Arke 文件管理和 Argus 活动监视器的独立开关 |
+| 00:00 | 悬停放大 Dock 图标，打开启动台，切换「我的应用」和「全部应用」 |
+| 00:06 | 拖动应用归组，展开文件夹，将应用拖至 Dock 固定，再搜索应用 |
+| 00:17 | 展开 Dock 的扇形文件夹堆叠，逐项浏览 |
+| 00:22 | 翻转天气卡片，添加待办并勾选完成 |
+| 00:31 | 展开灵动岛，翻月并切换待办和专注面板 |
+| 00:40 | 编辑控制中心，拖动磁贴换位，添加静音按钮 |
+| 00:50 | 拖动玻璃不透明度滑杆，切换强调色和浅色外观，收起设置侧栏 |
 
-视频采用界面分层动效，含上游 Arke 分栏示例和 Argus 测试数据。详见[可编辑视频工程](Motion/README.md)。
+演示在隔离环境中通过自动化鼠标和键盘操作录制，使用示例数据。成片按输入轨迹叠加指针与点击提示，并加入局部特写和配乐。首页为节选，完整版保留操作原速。
 
 ## 项目与许可
 
 JONA 为 [Koimsurai/Arke](https://github.com/Koimsurai/Arke) 0.14.0 定制 Tahoe 风格界面、工具栏、导航和玻璃效果。桌面还引用了 Arke 的 UI、图标库和 Windows 窗框代码。活动监视器基于 [Ray-lea/Argus](https://github.com/Ray-lea/Argus) 0.9.1，调整了窗口控件和布局。
 
-MAC Desktop、原创演示视频及动效工程统一采用 [GNU Affero General Public License v3.0](LICENSE)（AGPL-3.0-only）。第三方项目和图标沿用各自许可，具体范围见[授权说明](LICENSING.md)和[源码出处](UPSTREAM.md)。
+MAC Desktop、原创演示视频及配乐统一采用 [GNU Affero General Public License v3.0](LICENSE)（AGPL-3.0-only）。第三方项目和图标沿用各自许可，具体范围见[授权说明](LICENSING.md)和[源码出处](UPSTREAM.md)。
 
 ## 安装与退出
 

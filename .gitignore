@@ -50,12 +50,11 @@ credentials.toml
 Thumbs.db
 Desktop.ini
 
-# Release metadata and the editable film.
+# Release metadata and the rendered preview.
 !/LICENSE
 
 !/LICENSING.md
 !/UPSTREAM.md
 !/Motion/
-/Motion/gsap.min.js
-/Motion/.hyperframes/
-/Motion/renders/
+/Motion/*
+!/Motion/Flow.webp
