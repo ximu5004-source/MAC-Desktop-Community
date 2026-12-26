@@ -959,6 +959,7 @@ impl Render for Browser {
             f32::from(w.viewport_size().height),
         );
         self.window_size = (ww, wh);
+        bridge::observe(self, w);
         self.position_video(w);
         let side = self.prefs.sidebar;
         let sw = if side {

@@ -814,6 +814,77 @@ async fn exercise(h: Handle, root: PathBuf, profile: PathBuf, cx: &mut AsyncApp)
             .len(),
         2
     );
+    let tab = &state["tabs"][1];
+    let p = &tab["panes"][0];
+    assert_eq!(state["active"], true);
+    assert!(state["hwnd"].as_str().unwrap().starts_with("0x"));
+    assert_eq!(tab["active"], true);
+    assert_eq!(p["active"], true);
+    assert_eq!(p["location"]["path"], json!(target));
+    let r = rpc(json!({"v":1,"cmd":"state","selection":false}), cx).await;
+    assert!(
+        r["windows"][0]["tabs"][1]["panes"][0]
+            .get("selection")
+            .is_none()
+    );
+    let r = rpc(
+        json!({"v":1,"cmd":"open","path":target.join("无此文件.txt")}),
+        cx,
+    )
+    .await;
+    assert_eq!(r["error"]["code"], "not_found");
+    let chosen = target.join("配色 07.svg");
+    let r = rpc(json!({"v":1,"cmd":"open","path":chosen}), cx).await;
+    assert_eq!(r["ok"], true);
+    ready(h, 32, cx).await;
+    let check = rpc(json!({"v":1,"cmd":"state"}), cx).await;
+    assert_eq!(
+        check["windows"][0]["tabs"][1]["panes"][0]["selection"],
+        json!([chosen])
+    );
+    let send_message = |cx: &mut AsyncApp, cmd: &str| {
+        h.update(cx, |_, w, _| {
+            use windows::Win32::{
+                Foundation::{LPARAM, WPARAM},
+                System::DataExchange::COPYDATASTRUCT,
+                UI::WindowsAndMessaging::{SendMessageW, WM_COPYDATA},
+            };
+            let body = serde_json::to_vec(&json!({"v":1,"cmd":"run","id":cmd})).unwrap();
+            let data = COPYDATASTRUCT {
+                dwData: gpui_windows::COPYDATA_ID,
+                cbData: body.len() as u32,
+                lpData: body.as_ptr() as *mut _,
+            };
+            unsafe {
+                SendMessageW(
+                    ui::hwnd(w).unwrap(),
+                    WM_COPYDATA,
+                    Some(WPARAM(0)),
+                    Some(LPARAM((&raw const data) as isize)),
+                )
+            }
+            .0
+        })
+        .unwrap()
+    };
+    assert_eq!(send_message(cx, "select_all"), 0);
+    h.update(cx, |s, _, cx| {
+        s.prefs.window_api = true;
+        cx.notify()
+    })
+    .unwrap();
+    delay(180).await;
+    assert_eq!(send_message(cx, "select_all"), 1);
+    delay(180).await;
+    h.update(cx, |s, _, cx| {
+        assert_eq!(s.pane().table.chosen.len(), 32);
+        s.prefs.window_api = false;
+        cx.notify()
+    })
+    .unwrap();
+    delay(160).await;
+    assert_eq!(send_message(cx, "invert_selection"), 0);
+    eprintln!("Script API file reveal, pane state, opt-in WM_COPYDATA and opt-out verified");
     // A reveal from the dock must reset an incompatible tab filter.
     h.update(cx, |s, _, _| {
         let table = &mut s.pane_mut().table;

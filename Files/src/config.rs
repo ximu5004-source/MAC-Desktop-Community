@@ -2,7 +2,7 @@ use super::*;
 use commands::{Act, keys};
 use desktop_kit::components::{Button, Switch};
 impl Browser {
-    fn switch(
+    pub(super) fn switch(
         &self,
         name: &'static str,
         on: bool,

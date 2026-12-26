@@ -35,7 +35,7 @@ $evidence = @{
     Island   = @('Restored three private HWNDs', 'island tasks tab=true', 'independent 5s read times')
     Launcher = @('launch_drag group=true append=true')
     Workload = @('with_surfaces_document_files_verified=128', 'dock_pinned_restore samples=')
-    Files    = @('File shortcuts distinct from desktop', 'text_preview=zip-reopen', 'RPC resumed minimized window','window-corners Files maximized=true','window-corners Files maximized=false')
+    Files    = @('File shortcuts distinct from desktop', 'text_preview=zip-reopen', 'RPC resumed minimized window','Script API file reveal','window-corners Files maximized=true','window-corners Files maximized=false')
     Settings = @('window-corners Settings maximized=true','window-corners Settings maximized=false','presentation page=accessibility changed=false persisted=true','wallpaper queue: two images')
     Activity = @('Settings links: six routes', '12 queries verified', '9 pages / 5 metrics','window-corners Activity maximized=true','window-corners Activity maximized=false')
     Radios   = @('network editor: popup + settings')

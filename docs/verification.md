@@ -1,4 +1,4 @@
-# 1.1.0-preview.2 功能对照与验证
+# 1.1.0-preview.3 功能对照与验证
 
 本页区分已接入、受环境影响和仍有差异的项目。功能对照来自仓库原有的 [Arke 功能说明](https://github.com/ximu5004-source/MAC-Desktop-Community/blob/f423374/Arke/README.zh-CN.md)与 [Argus 功能说明](https://github.com/ximu5004-source/MAC-Desktop-Community/blob/f423374/Argus/README.md)。本分支的工作区、配置、参数和数据文件由三个应用共同维护。旧工具的插件、脚本和私有配置不能直接视为兼容。
 

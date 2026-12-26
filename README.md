@@ -1,8 +1,8 @@
 # MAC Desktop
 
-Windows 11 x64 上的 Rust 桌面环境。桌面、文件管理器和活动监视器可以一起使用，两个工具也能独立启动。当前开发版本为 **1.1.0-preview.2**。
+Windows 11 x64 上的 Rust 桌面环境。桌面、文件管理器和活动监视器可以一起使用，两个工具也能独立启动。当前开发版本为 **1.1.0-preview.3**。
 
-[使用说明](docs/guide.md) · [功能对照与验证](docs/verification.md) · [组件来源](UPSTREAM.md) · [许可范围](LICENSING.md)
+[使用说明](docs/guide.md) · [功能对照与验证](docs/verification.md) · [文件接口](docs/files-api.md) · [组件来源](UPSTREAM.md) · [许可范围](LICENSING.md)
 
 ## 先试用
 
@@ -23,7 +23,7 @@ Windows 11 x64 上的 Rust 桌面环境。桌面、文件管理器和活动监�
 | 文件管理器 | 使用多标签和分栏、快速查看、组合搜索、本机名称索引、传输队列、压缩包、远程连接和文件占用查询。 |
 | 活动监视器 | 浏览进程树、硬件指标、网络连接、服务、启动项与性能历史。可按需启用托盘、监视小窗和本机只读查询。 |
 
-系统版本、设备、权限和应用是否公开通知都会影响可用功能。发行包附带可搜索的 `Windows设置清单.html`，标注每项的实际入口。已知差异与测试范围见[功能对照与验证](docs/verification.md)。
+系统版本、设备、权限和应用是否公开通知都会影响可用功能。发行包附带可搜索的 `Windows设置清单.html`，标注每项的实际入口。已知差异与测试范围见[功能对照与验证](docs/verification.md) · [文件接口](docs/files-api.md)。
 
 ## 从源码构建
 
@@ -59,7 +59,7 @@ try {
 & '.\Desktop\installer\Build-Release.ps1' -MakeNsis 'C:\Program Files (x86)\NSIS\makensis.exe'
 ```
 
-脚本编译和测试工作区，生成离线说明、设置清单及依赖许可，输出安装程序、便携 ZIP 和 `SHA256SUMS.txt` 到 `发布\v1.1.0-preview.2`。脚本不会覆盖已存在的版本目录。重复打包时可用 `-OutputRoot` 指定其他输出目录。脚本不对程序签名。
+脚本编译和测试工作区，生成离线说明、设置清单及依赖许可，输出安装程序、便携 ZIP 和 `SHA256SUMS.txt` 到 `发布\v1.1.0-preview.3`。脚本不会覆盖已存在的版本目录。重复打包时可用 `-OutputRoot` 指定其他输出目录。脚本不对程序签名。
 
 ## 源码结构
 

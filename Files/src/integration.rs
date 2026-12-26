@@ -261,6 +261,18 @@ impl Browser {
         }
         column()
             .gap(px(10.))
+            .child(self.group(
+                "本机自动化",
+                vec![self.switch(
+                    "允许其他应用通过窗口消息读取选区和切换目录",
+                    self.prefs.window_api,
+                    |p, v| p.window_api = v,
+                    cx,
+                )],
+            ))
+            .child(quiet(
+                "用于启动器和文件对话框。可读取标签、路径和选中项，不允许修改文件。",
+            ))
             .child(self.group("Windows 文件夹菜单", rows))
             .child(quiet("仅应用于当前用户。移动便携版之前，请先关闭此选项。"))
             .child(quiet(

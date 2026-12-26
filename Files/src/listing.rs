@@ -457,7 +457,9 @@ pub struct CliQuery {
 }
 pub fn reply(q: CliQuery) -> Result<serde_json::Value> {
     ensure!(q.v == 1 && q.cmd == "search", "未识别的请求");
-    let limit = q.limit.unwrap_or(50).min(2000);
+    ensure!(!q.query.trim().is_empty(), "请输入搜索内容");
+    let limit = q.limit.unwrap_or(50).min(1000);
+    ensure!(limit > 0, "limit 应为正整数");
     let (root, scope) = if let Some(root) = q.root {
         ensure!(root.is_absolute() && root.is_dir(), "无效搜索位置");
         (root, Scope::Subfolders)
@@ -467,7 +469,7 @@ pub fn reply(q: CliQuery) -> Result<serde_json::Value> {
     let (found, stats) = Search::new(&root, scope, Query::parse(&q.query)?)
         .with_deadline(Duration::from_secs(12))
         .best(limit, &ScanControl::default());
-    let hits=found.iter().map(|item|serde_json::json!({"name":item.name,"path":item.path,"size":item.size,"folder":item.is_folder(),"modified":item.modified})).collect::<Vec<_>>();
+    let hits=found.iter().map(|item|serde_json::json!({"name":item.name,"path":item.path,"size":(!item.is_folder()).then_some(item.size),"folder":item.is_folder(),"is_dir":item.is_folder(),"modified":item.modified})).collect::<Vec<_>>();
     Ok(
         serde_json::json!({"v":1,"ok":true,"hits":hits,"found":stats.found,"incomplete":stats.incomplete}),
     )

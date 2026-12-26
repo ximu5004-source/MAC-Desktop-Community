@@ -401,6 +401,7 @@ pub struct Settings {
     pub home_recent: bool,
     pub home_bookmarks: bool,
     pub single_window: bool,
+    pub window_api: bool,
     pub remember_recent: bool,
     pub favorites: Vec<Bookmark>,
     pub shelf: Vec<PathBuf>,
@@ -441,6 +442,7 @@ impl Default for Settings {
             home_recent: true,
             home_bookmarks: true,
             single_window: true,
+            window_api: false,
             remember_recent: true,
             favorites: crate::scan::locations()
                 .into_iter()
