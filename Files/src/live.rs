@@ -103,6 +103,64 @@ async fn ready(h: Handle, count: usize, cx: &mut AsyncApp) {
     })
     .unwrap()
 }
+// A fixed delay races the worker when an archive is first extracted or
+// another process is compiling. Keep both the selected member and the request
+// generation pinned so a later preview cannot make the original check pass.
+async fn text_preview(h: Handle, label: &str, cx: &mut AsyncApp) {
+    let timer = cx.background_executor().clone();
+    let (generation, selected) = h
+        .update(cx, |s, _, _| {
+            let focused = s.pane().table.focused().expect("focused text document");
+            assert!(s.inspector.quick);
+            (s.inspector.generation, focused.item.path.clone())
+        })
+        .unwrap();
+    let start = std::time::Instant::now();
+    loop {
+        let ready = h
+            .update(cx, |s, _, _| {
+                let view = &s.inspector;
+                assert!(view.quick, "{label} closed unexpectedly");
+                assert_eq!(generation, view.generation, "{label} preview was replaced");
+                assert!(
+                    view.source
+                        .as_ref()
+                        .is_some_and(|item| item.path == selected),
+                    "{label} preview switched source"
+                );
+                assert!(
+                    s.pane()
+                        .table
+                        .focused()
+                        .is_some_and(|e| e.item.path == selected),
+                    "{label} lost selection"
+                );
+                if view.busy {
+                    return false;
+                }
+                assert!(
+                    view.preview.text.contains("设计工作室"),
+                    "{label} completed without expected text, {} bytes, note={:?}",
+                    view.preview.text.len(),
+                    view.preview.note,
+                );
+                true
+            })
+            .unwrap();
+        if ready {
+            eprintln!(
+                "text_preview={label} elapsed_ms={} selection_verified=true",
+                start.elapsed().as_millis()
+            );
+            return;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{label} still loading after 5s"
+        );
+        timer.timer(Duration::from_millis(16)).await;
+    }
+}
 fn capture(h: Handle, path: &Path, name: &str, cx: &mut AsyncApp) {
     h.update(cx, |s, w, _| {
         let pic = w.render_to_image().expect("GPU readback");
@@ -311,7 +369,8 @@ async fn exercise(h: Handle, root: PathBuf, profile: PathBuf, cx: &mut AsyncApp)
     h.update(cx, |s, _, _| s.pane_mut().table.pick(4, false, false))
         .unwrap();
     action(h, Act::Preview, cx);
-    delay(450).await;
+    text_preview(h, "local", cx).await;
+    delay(100).await;
     key(h, "ctrl-space", cx);
     let mut win_space = Keystroke::parse("space").unwrap();
     win_space.modifiers.platform = true;
@@ -998,15 +1057,15 @@ async fn exercise(h: Handle, root: PathBuf, profile: PathBuf, cx: &mut AsyncApp)
     h.update(cx, |s, _, _| s.pane_mut().table.pick(0, false, false))
         .unwrap();
     action(h, Act::Preview, cx);
-    delay(350).await;
-    h.update(cx, |s, _, _| {
-        assert!(
-            s.inspector.preview.text.contains("设计工作室"),
-            "{:?}",
-            s.inspector.preview.note
-        )
-    })
-    .unwrap();
+    text_preview(h, "zip", cx).await;
+    key(h, "escape", cx);
+    // Cancel pending extractions while rapidly reopening the same entry.
+    for _ in 0..6 {
+        action(h, Act::Preview, cx);
+        key(h, "escape", cx);
+    }
+    action(h, Act::Preview, cx);
+    text_preview(h, "zip-reopen", cx).await;
     key(h, "escape", cx);
     key(h, "ctrl-alt-u", cx);
     delay(180).await;

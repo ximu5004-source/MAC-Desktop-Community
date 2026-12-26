@@ -52,6 +52,6 @@ Windows 11 x64 的已登录图形会话中，按[构建说明](../README.md)准�
 & '.\tools\Test-Desktop.ps1' -Scenario Package -PackageDirectory 'D:\测试\MAC Desktop'
 ```
 
-默认顺序为 Island、Launcher、Workload、Files 和 Activity。Package 须指向已经解压并且信任的三个可执行文件所在目录。测试核对窗口、选择、还原与场景专属记录。安装器替换、硬件读数、真实聊天通知和服务控制不在这个脚本的范围内。
+默认顺序为 Island、Launcher、Workload、Files、Activity、Radios 和 Render。Files 还检查压缩包内预览在连续取消和重开时是否显示正确正文。Radios 在顶栏与设置中使用模拟网络，检查输入焦点、密码清理和无效输入，不更改连接。Render 切换两种窗口尺寸，检查翻页、搜索清除和空闲重绘。Package 须指向已经解压并且信任的三个可执行文件所在目录。测试核对窗口、选择、还原与场景专属记录。安装器替换、硬件读数、真实聊天通知和服务控制不在这个脚本的范围内。
 
 测试配置、日志和截图留在 `Desktop\target\ui-tests`，画面与日志可能含有本机信息。公开提交前请检查并移除个人内容。普通单元测试不会自动执行这组交互场景。涉及设备、网络、回收站等单独前提的其他测试应按需选择。

@@ -260,7 +260,7 @@ impl Desktop {
             .text_color(rgb(0xffffff))
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(px(12.));
-        let button = || {
+        let button_with_hover = |tint: gpui::Rgba| {
             div()
                 .cursor_pointer()
                 .rounded(px(6.))
@@ -270,8 +270,9 @@ impl Desktop {
                 .items_center()
                 .justify_center()
                 .gap(px(8.))
-                .hover(|d| d.bg(rgba(0xffffff24)))
+                .hover(move |d| d.bg(tint))
         };
+        let button = || button_with_hover(rgba(0xffffff24));
         bar = bar
             .child(
                 button()
@@ -495,18 +496,15 @@ impl Desktop {
             .enumerate()
             {
                 bar = bar.child(
-                    button()
-                        .id(("caption", i))
-                        .size(px(26.))
-                        .hover(move |s| {
-                            s.bg(if i == 2 {
-                                rgb(0xff5f57)
-                            } else {
-                                rgba(0xffffff22)
-                            })
-                        })
-                        .on_click(cx.listener(move |d, _, w, cx| d.dispatch(action.clone(), w, cx)))
-                        .child(glyph(icon, 12., rgb(0xffffff))),
+                    button_with_hover(if i == 2 {
+                        rgb(0xff5f57)
+                    } else {
+                        rgba(0xffffff22)
+                    })
+                    .id(("caption", i))
+                    .size(px(26.))
+                    .on_click(cx.listener(move |d, _, w, cx| d.dispatch(action.clone(), w, cx)))
+                    .child(glyph(icon, 12., rgb(0xffffff))),
                 );
             }
         }

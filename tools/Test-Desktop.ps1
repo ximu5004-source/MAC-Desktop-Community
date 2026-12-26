@@ -2,8 +2,8 @@
 # Run only named, isolated UI scenarios. Never start the entire ignored test set.
 [CmdletBinding()]
 param(
-    [ValidateSet('Island','Launcher','Workload','Files','Activity','Package')]
-    [string[]]$Scenario = @('Island', 'Launcher', 'Workload', 'Files', 'Activity'),
+    [ValidateSet('Island','Launcher','Workload','Files','Activity','Radios','Render','Package')]
+    [string[]]$Scenario = @('Island', 'Launcher', 'Workload', 'Files', 'Activity', 'Radios', 'Render'),
     [string]$PackageDirectory
 )
 $ErrorActionPreference = 'Stop'
@@ -24,6 +24,8 @@ $plan = @{
     Workload = @('mac-desktop', $surface, '')
     Files    = @('desktop-files', 'live::live_files', '')
     Activity = @('desktop-activity', 'live::live_activity', '')
+    Radios   = @('mac-desktop', 'controls::radios::tests::wireless_windows', '')
+    Render   = @('mac-desktop', 'render_stress::live_rendered_launchpad_cycles', '')
     Package  = @('mac-desktop', 'native::stress::packaged::packaged_preview_windows', '')
 }
 # The surface scenarios intentionally reuse a test binary. Check the actual
@@ -32,8 +34,10 @@ $evidence = @{
     Island   = @('Restored three private HWNDs', 'island tasks tab=true', 'independent 5s read times')
     Launcher = @('launch_drag group=true append=true')
     Workload = @('with_surfaces_document_files_verified=128', 'dock_pinned_restore samples=')
-    Files    = @('File shortcuts distinct from desktop', 'RPC resumed minimized window')
+    Files    = @('File shortcuts distinct from desktop', 'text_preview=zip-reopen', 'RPC resumed minimized window')
     Activity = @('Settings links: six routes', '12 queries verified', '9 pages / 5 metrics')
+    Radios   = @('network editor: popup + settings')
+    Render   = @('launch_view round=', 'launch_switch_search_clear=12', 'idle_launch_renders_per_2s=')
     Package  = @('packaged_preview panel=--settings', 'packaged_preview panel=--files', 'packaged_preview panel=--activity')
 }
 $root = Split-Path -Parent $PSScriptRoot
@@ -74,6 +78,10 @@ try {
         if ($mode) { [Environment]::SetEnvironmentVariable("MAC_DESKTOP_$($mode)_ONLY", '1', 'Process') }
         if ($name -eq 'Package') { $env:MAC_DESKTOP_PREVIEW_BIN = Join-Path $PackageDirectory 'mac-desktop.exe' }
         if ($name -eq 'Island') { $env:MAC_DESKTOP_CAPTURE_CAP = '1' }
+        if ($name -eq 'Render') {
+            $env:MAC_DESKTOP_FRAME_METRICS = '1'
+            $env:MAC_DESKTOP_RENDER_ROUNDS = '8'
+        }
         $log = Join-Path $session "$name.log"
         Write-Host "运行 $name"
         & $images[$bin] $test --ignored --exact --nocapture --test-threads=1 2>&1 |
