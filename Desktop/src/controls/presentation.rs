@@ -73,9 +73,9 @@ impl Desktop {
         cx.emit(Redraw::Settings);
     }
     pub(crate) fn quiet_notifications(&mut self, quiet: bool, cx: &mut Context<Self>) {
-        self.focus_option(crate::focus::Edit::Manual(quiet),cx);
+        self.focus_option(crate::focus::Edit::Manual(quiet), cx);
     }
-    pub(crate) fn focus_changed(&mut self,cx:&mut Context<Self>){
+    pub(crate) fn focus_changed(&mut self, cx: &mut Context<Self>) {
         if self.layout.paused() {
             self.island_messages.clear();
             self.maximized_notices.clear();
@@ -210,7 +210,10 @@ impl Desktop {
                         mode,
                     ))
                     .child(self.preference(Preview, cx))
-                    .child(row("设置勿扰时段",cmd("专注模式…",Action::Page(Page::Focus),cx))),
+                    .child(row(
+                        "设置勿扰时段",
+                        cmd("专注模式…", Action::Page(Page::Focus), cx),
+                    )),
             )
             .child(section("最大化时在灵动岛提醒"))
             .child(self.choices(&[Wechat, Wecom, Feishu], cx))

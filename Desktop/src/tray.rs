@@ -687,11 +687,7 @@ impl Desktop {
     }
     pub fn tray_art(&mut self, icon: &Item, size: f32) -> AnyElement {
         let face = self.tray_picture(icon, size);
-        let Some(alpha) = self
-            .attention
-            .alpha(icon)
-            .filter(|_| !self.layout.paused())
-        else {
+        let Some(alpha) = self.attention.alpha(icon).filter(|_| !self.layout.paused()) else {
             return face;
         };
         div()

@@ -161,7 +161,8 @@ pub(super) fn run(frame: HWND) {
             assert!(!raw.is_null());
             let target = IDropTarget::from_raw(raw);
             let item: IShellItem =
-                SHCreateItemFromParsingName(&desktop_kit::shell::parsing_name(&path), None).unwrap();
+                SHCreateItemFromParsingName(&desktop_kit::shell::parsing_name(&path), None)
+                    .unwrap();
             let data: IDataObject = item.BindToHandler(None, &BHID_DataObject).unwrap();
             let before = message(COUNT);
             // The visible EDIT is at (10, 10) with a 650 x 38 client area.

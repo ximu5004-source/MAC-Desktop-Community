@@ -1,14 +1,14 @@
 //! Clipped host backdrop blur for desktop panels and the settings window.
-use desktop_kit::backdrop::{Host,BLUR_PROPERTY as SIGMA};
+use desktop_kit::backdrop::{BLUR_PROPERTY as SIGMA, Host};
 use windows::{
     UI::Composition::{
-        CompositionEffectBrush,CompositionLinearGradientBrush,
-        CompositionRoundedRectangleGeometry,Compositor,SpriteVisual,
+        CompositionEffectBrush, CompositionLinearGradientBrush,
+        CompositionRoundedRectangleGeometry, Compositor, SpriteVisual,
     },
     Win32::Foundation::HWND,
 };
-use windows_core::{HSTRING,Result};
-use windows_numerics::{Vector2,Vector3};
+use windows_core::{HSTRING, Result};
+use windows_numerics::{Vector2, Vector3};
 
 pub(super) const DEFAULT_BLUR: f32 = 20.;
 pub(super) const RIM_RATIO: f32 = 4.5 / DEFAULT_BLUR;
@@ -238,22 +238,33 @@ impl Drop for NativeFrost {
 impl NativeFrost {
     /// Bind the background composition target to a live GPUI window on its UI thread.
     pub fn create(hwnd: HWND, scale: f32) -> Result<Self> {
-        let host=Host::attach(hwnd)?;
-        let pixels=DEFAULT_BLUR*scale;
-        let (center,rim,sigma)=match host.material(pixels,Some(1.38),false){
-            Ok(primary)=>{
-                let edge=host.material(pixels*RIM_RATIO,Some(1.56),false).ok();
-                (primary,edge,Some(pixels))
+        let host = Host::attach(hwnd)?;
+        let pixels = DEFAULT_BLUR * scale;
+        let (center, rim, sigma) = match host.material(pixels, Some(1.38), false) {
+            Ok(primary) => {
+                let edge = host.material(pixels * RIM_RATIO, Some(1.56), false).ok();
+                (primary, edge, Some(pixels))
             }
-            Err(e)=>{
-                crate::diagnostics::win_error("glass.effect_fallback",&e);
-                (host.material(pixels,None,false)?,None,None)
+            Err(e) => {
+                crate::diagnostics::win_error("glass.effect_fallback", &e);
+                (host.material(pixels, None, false)?, None, None)
             }
         };
-        crate::diagnostics::info("glass.effect",format_args!("diffused_rim={}",rim.is_some()));
-        Ok(Self{host,center,rim,sigma,scale,layers:Vec::new(),backdrop:None,backdrop_failed:false,
+        crate::diagnostics::info(
+            "glass.effect",
+            format_args!("diffused_rim={}", rim.is_some()),
+        );
+        Ok(Self {
+            host,
+            center,
+            rim,
+            sigma,
+            scale,
+            layers: Vec::new(),
+            backdrop: None,
+            backdrop_failed: false,
             #[cfg(test)]
-            created:0,
+            created: 0,
         })
     }
 
@@ -293,7 +304,11 @@ impl NativeFrost {
         }
         let mut field = Backdrop {
             sprite: self.host.scene.CreateSpriteVisual()?,
-            brush: self.host.material(self.sigma.unwrap_or(DEFAULT_BLUR*self.scale),Some(1.38),true)?,
+            brush: self.host.material(
+                self.sigma.unwrap_or(DEFAULT_BLUR * self.scale),
+                Some(1.38),
+                true,
+            )?,
             region: None,
         };
         field.place(&self.host.scene, region, self.scale)?;
@@ -407,7 +422,7 @@ mod tests {
     #[ignore = "needs Windows Composition on a live Windows 11 session"]
     fn live_glass_layer_reuse() {
         use windows::Win32::{System::WinRT::*, UI::WindowsAndMessaging::*};
-        use windows_core::{Interface,w};
+        use windows_core::{Interface, w};
         unsafe { RoInitialize(RO_INIT_SINGLETHREADED) }.unwrap();
         let hwnd = unsafe {
             CreateWindowExW(

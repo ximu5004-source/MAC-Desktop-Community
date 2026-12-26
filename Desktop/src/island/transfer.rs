@@ -125,8 +125,7 @@ mod tests {
             OleInitialize(None).unwrap();
             {
                 let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-                let object =
-                    data(&[here.join("Cargo.toml"), here.join("src/island.rs")]).unwrap();
+                let object = data(&[here.join("Cargo.toml"), here.join("src/island.rs")]).unwrap();
                 let format = FORMATETC {
                     cfFormat: CF_HDROP.0,
                     dwAspect: DVASPECT_CONTENT.0,

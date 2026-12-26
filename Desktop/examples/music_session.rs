@@ -20,14 +20,14 @@ use windows::{
     Storage::{StorageFile, Streams::RandomAccessStreamReference},
     Win32::{
         System::{
-            Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED},
+            Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize},
             WinRT::ISystemMediaTransportControlsInterop,
         },
         UI::WindowsAndMessaging::{
             CreateWindowExW, DestroyWindow, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
         },
     },
-    core::{factory, w, HSTRING, Result},
+    core::{HSTRING, Result, factory, w},
 };
 
 const MAX_RUNTIME: Duration = Duration::from_secs(10 * 60);
@@ -227,7 +227,9 @@ impl SessionGuard {
 
 impl Drop for SessionGuard {
     fn drop(&mut self) {
-        let _ = self.controls.SetPlaybackStatus(MediaPlaybackStatus::Stopped);
+        let _ = self
+            .controls
+            .SetPlaybackStatus(MediaPlaybackStatus::Stopped);
         let _ = self.controls.SetIsEnabled(false);
         if let Ok(updater) = self.controls.DisplayUpdater() {
             let _ = updater.ClearAll();
