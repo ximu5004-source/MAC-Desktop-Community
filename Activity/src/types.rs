@@ -197,11 +197,7 @@ pub struct Cpu {
 impl Cpu {
     pub fn frequency(&self) -> u64 {
         let n = self.mhz.iter().filter(|&&v| v > 0).count() as u64;
-        if n == 0 {
-            0
-        } else {
-            self.mhz.iter().sum::<u64>() / n
-        }
+        self.mhz.iter().sum::<u64>().checked_div(n).unwrap_or(0)
     }
 }
 #[derive(Default, Clone, Debug)]

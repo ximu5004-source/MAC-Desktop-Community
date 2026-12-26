@@ -105,7 +105,7 @@ fn vector(p: &Path, side: u32) -> Result<Arc<RenderImage>> {
     Ok(pixels(rgba))
 }
 fn decode(
-    reader: impl Read + std::io::BufRead + std::io::Seek,
+    reader: impl std::io::BufRead + std::io::Seek,
     side: u32,
 ) -> Result<(Arc<RenderImage>, (u32, u32))> {
     use image::ImageDecoder;

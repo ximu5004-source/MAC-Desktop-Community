@@ -627,9 +627,11 @@ impl Monitor {
             Panel::Run=>("运行新任务",column().gap(px(17.)).child(explanatory("从本机选择一个应用、管理控制台或快捷方式。Windows 将按当前账户权限打开它。"))
                 .child(row().justify_end().child(Button::new("launch","选择并打开…").variant(ButtonVariant::Primary)
                     .on_click(cx.listener(|s,_,w,cx|s.choose_program(w,cx)))))),
+            Panel::Bind{key,error,..}=>("更改全局快捷键",self.binding_card(*key,*error,cx)),
             Panel::Shortcuts=>{
+                let chord=self.prefs.chord.text();
                 let mut commands=sheet_contents("shortcuts").gap(px(1.));
-                for (name,keys)in [("前往页面","Ctrl + 1 … 9"),("上一页或下一页","Ctrl + Shift + Tab / Ctrl + Tab"),("搜索","Ctrl + F"),("临时暂停刷新","按住 Ctrl"),("恢复或暂停刷新","空格"),("重新读取","F5"),("详情","Enter"),("展开或折叠","← / →"),("结束进程","Alt + E / Delete"),("打开文件占用","Ctrl + O"),("运行新任务","Ctrl + N"),("切换主窗口 · 可选","Ctrl + Alt + Esc"),("关闭窗口","Ctrl + W")]{
+                for (name,keys)in [("前往页面","Ctrl + 1 … 9"),("上一页或下一页","Ctrl + Shift + Tab / Ctrl + Tab"),("搜索","Ctrl + F"),("临时暂停刷新","按住 Ctrl"),("恢复或暂停刷新","空格"),("重新读取","F5"),("详情","Enter"),("展开或折叠","← / →"),("结束进程","Alt + E / Delete"),("打开文件占用","Ctrl + O"),("运行新任务","Ctrl + N"),("切换主窗口 · 可选",chord.as_str()),("关闭窗口","Ctrl + W")]{
                     commands=commands.child(entry(name,keys).min_h(px(31.)))
                 }
                 ("快捷键",column().child(commands))

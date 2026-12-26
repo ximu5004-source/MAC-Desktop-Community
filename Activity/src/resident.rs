@@ -1,6 +1,6 @@
 //! A private message window for our own tray icon and the single optional
 //! system shortcut. No input hooks or polling of the keyboard/mouse.
-use desktop_activity::{Metric, Snapshot, rate, ratio};
+use desktop_activity::{Metric, Snapshot, prefs::Binding, rate, ratio};
 use std::{
     sync::{
         Arc,
@@ -21,7 +21,7 @@ pub enum Notice {
     Toggle,
     Meter,
     Quit,
-    HotkeyError,
+    HotkeyError(Binding),
     TrayError,
     Unavailable,
 }
@@ -30,7 +30,7 @@ const ICON: u32 = WM_APP + 9;
 const SIGNAL: u32 = WM_APP + 10;
 const KEY: i32 = 0x1437;
 enum Input {
-    Config(bool, bool),
+    Config(bool, Option<Binding>),
     Point(f32, String),
     Alert(String),
     Exit,
@@ -43,23 +43,23 @@ struct Port {
 #[derive(Default)]
 pub struct Host {
     port: Option<Port>,
-    config: (bool, bool),
+    config: (bool, Option<Binding>),
     metric: Metric,
 }
 impl Host {
     pub fn set(
         &mut self,
         tray: bool,
-        hotkey: bool,
+        hotkey: Option<Binding>,
         metric: Metric,
     ) -> anyhow::Result<Option<async_channel::Receiver<Notice>>> {
         self.metric = metric;
         if self.config == (tray, hotkey) && self.port.is_some() {
             return Ok(None);
         }
-        if !tray && !hotkey {
+        if !tray && hotkey.is_none() {
             self.port = None;
-            self.config = (false, false);
+            self.config = (false, None);
             return Ok(None);
         }
         let mut inbox = None;
@@ -155,7 +155,7 @@ fn pump(handle: &AtomicIsize, input: mpsc::Receiver<Input>, bus: &Bus) -> anyhow
     handle.store(hwnd.0 as isize, Ordering::Release);
     let created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     let mut tray = Tray::new(hwnd);
-    let mut bound = false;
+    let mut bound = None;
     let mut enabled = false;
     let mut msg = MSG::default();
     'events: loop {
@@ -168,23 +168,29 @@ fn pump(handle: &AtomicIsize, input: mpsc::Receiver<Input>, bus: &Bus) -> anyhow
                     } else if !tray.active && !tray.paint() {
                         let _ = bus.try_send(Notice::TrayError);
                     }
-                    if listen && !bound {
-                        bound = unsafe {
-                            RegisterHotKey(
-                                Some(hwnd),
-                                KEY,
-                                MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
-                                VK_ESCAPE.0 as u32,
-                            )
+                    if listen != bound {
+                        if bound.take().is_some() {
+                            let _ = unsafe { UnregisterHotKey(Some(hwnd), KEY) };
                         }
-                        .is_ok();
-                        if !bound {
-                            let _ = bus.try_send(Notice::HotkeyError);
+                        if let Some(choice) = listen {
+                            let mut mods = MOD_CONTROL | MOD_NOREPEAT;
+                            if choice.alt {
+                                mods |= MOD_ALT
+                            }
+                            if choice.shift {
+                                mods |= MOD_SHIFT
+                            }
+                            if choice.supported()
+                                && unsafe {
+                                    RegisterHotKey(Some(hwnd), KEY, mods, choice.code as u32)
+                                }
+                                .is_ok()
+                            {
+                                bound = Some(choice);
+                            } else {
+                                let _ = bus.try_send(Notice::HotkeyError(choice));
+                            }
                         }
-                    }
-                    if !listen && bound {
-                        let _ = unsafe { UnregisterHotKey(Some(hwnd), KEY) };
-                        bound = false;
                     }
                 }
                 Ok(Input::Point(val, tip)) if enabled => {
@@ -206,7 +212,7 @@ fn pump(handle: &AtomicIsize, input: mpsc::Receiver<Input>, bus: &Bus) -> anyhow
         }
         match msg.message {
             SIGNAL => (),
-            WM_HOTKEY if bound && msg.wParam.0 == KEY as usize => {
+            WM_HOTKEY if bound.is_some() && msg.wParam.0 == KEY as usize => {
                 let _ = bus.try_send(Notice::Toggle);
             }
             ICON if enabled && msg.wParam.0 == 1 => match msg.lParam.0 as u32 {
@@ -232,7 +238,7 @@ fn pump(handle: &AtomicIsize, input: mpsc::Receiver<Input>, bus: &Bus) -> anyhow
         }
     }
     handle.store(0, Ordering::Release);
-    if bound {
+    if bound.is_some() {
         let _ = unsafe { UnregisterHotKey(Some(hwnd), KEY) };
     }
     tray.remove();
@@ -294,7 +300,7 @@ fn graph(bars: [u8; 8]) -> windows::core::Result<Glyph> {
             }
             let i = (y * 32 + x) * 4;
             let high = bars[x / 4] as usize * 24 / 100;
-            let c = if y >= 2 && y <= high + 2 && x % 4 != 3 && x >= 1 && x <= 30 {
+            let c = if y >= 2 && y <= high + 2 && x % 4 != 3 && (1..=30).contains(&x) {
                 if high >= 22 {
                     [82, 151, 251, 255]
                 } else {

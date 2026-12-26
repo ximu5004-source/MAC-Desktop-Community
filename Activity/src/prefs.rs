@@ -26,6 +26,7 @@ pub struct Preferences {
     pub resident: bool,
     pub tray: bool,
     pub hotkey: bool,
+    pub chord: Binding,
     pub floating: bool,
     pub hud: bool,
     pub meter: Metric,
@@ -66,6 +67,7 @@ impl Default for Preferences {
             resident: false,
             tray: false,
             hotkey: false,
+            chord: Binding::default(),
             floating: false,
             hud: false,
             meter: Metric::Cpu,
@@ -90,6 +92,10 @@ pub fn location() -> PathBuf {
 impl Preferences {
     pub fn normalized(mut self) -> Result<Self> {
         ensure!(self.version == 1, "此文件来自其他版本");
+        if !self.chord.supported() {
+            self.hotkey = false;
+            self.chord = Binding::default();
+        }
         if self.first_page >= 6 {
             self.first_page = 0;
         }
@@ -154,6 +160,7 @@ impl Preferences {
         next.rules = self.rules.clone();
         next.stdio = self.stdio;
         next.hotkey = self.hotkey;
+        next.chord = self.chord;
         next.tray = self.tray;
         next.floating = self.floating;
         next.resident = self.resident;
@@ -207,5 +214,49 @@ mod tests {
                 .unwrap()
                 .contains("secret.exe")
         )
+    }
+}
+
+#[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Binding {
+    pub code: u16,
+    pub alt: bool,
+    pub shift: bool,
+}
+impl Default for Binding {
+    fn default() -> Self {
+        Self {
+            code: 0x1B,
+            alt: true,
+            shift: false,
+        }
+    }
+}
+impl Binding {
+    pub fn supported(self) -> bool {
+        if !self.alt && !self.shift {
+            return false;
+        }
+        match self.code {
+            0x1B => self.alt,
+            0x30..=0x39 | 0x41..=0x5a | 0x70..=0x7a => true,
+            _ => false,
+        }
+    }
+    pub fn text(self) -> String {
+        let mut words = String::from("Ctrl");
+        if self.alt {
+            words.push_str(" + Alt")
+        }
+        if self.shift {
+            words.push_str(" + Shift")
+        }
+        let key = match self.code {
+            0x1b => "Esc".into(),
+            0x70..=0x7a => format!("F{}", self.code - 0x6f),
+            0x30..=0x39 | 0x41..=0x5a => (self.code as u8 as char).to_string(),
+            _ => return String::new(),
+        };
+        format!("{words} + {key}")
     }
 }

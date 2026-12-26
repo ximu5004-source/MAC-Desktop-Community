@@ -55,7 +55,7 @@ impl Session {
             let mut required = 0;
             let mut count = found.len() as u32;
             let mut why = 0;
-            let buf = (!found.is_empty()).then(|| found.as_mut_ptr());
+            let buf = (!found.is_empty()).then_some(found.as_mut_ptr());
             let code = unsafe { RmGetList(self.0, &mut required, &mut count, buf, &mut why) };
             if code == ERROR_MORE_DATA {
                 ensure!(required < 65536, "返回的进程数量超出范围");
@@ -176,7 +176,7 @@ mod tests {
         let path = d.path().to_owned();
         assert!(gather(&["a".into()]).is_err());
         assert!(inspect(&[d.path().join("not-there")]).is_err());
-        assert_eq!(inspect(&[path.clone()]).unwrap().checked, 0);
+        assert_eq!(inspect(std::slice::from_ref(&path)).unwrap().checked, 0);
         let file = path.join("sample");
         std::fs::write(&file, b"a").unwrap();
         assert_eq!(gather(&[path, file.clone(), file]).unwrap().0.len(), 1);

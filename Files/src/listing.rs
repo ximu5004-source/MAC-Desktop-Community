@@ -97,10 +97,10 @@ impl Request {
                             let _ = pulse.try_send(());
                         }
                     };
-                    if let Ok(mut w) = RecommendedWatcher::new(cb, notify::Config::default()) {
-                        if w.watch(dir, RecursiveMode::NonRecursive).is_ok() {
-                            watcher = Some(w)
-                        }
+                    if let Ok(mut w) = RecommendedWatcher::new(cb, notify::Config::default())
+                        && w.watch(dir, RecursiveMode::NonRecursive).is_ok()
+                    {
+                        watcher = Some(w)
                     }
                 }
                 let needs_watch = matches!(self.place, Place::Folder(_));
@@ -317,10 +317,11 @@ impl Request {
                         }
                     }
                 }
-                if !home && !stop.scan.stopped() {
-                    if let Ok(devices) = crate::remote::portable::discover() {
-                        table.entries.extend(devices)
-                    }
+                if !home
+                    && !stop.scan.stopped()
+                    && let Ok(devices) = crate::remote::portable::discover()
+                {
+                    table.entries.extend(devices)
                 }
             }
             Place::Recent | Place::Shelf | Place::Tag(_) => {

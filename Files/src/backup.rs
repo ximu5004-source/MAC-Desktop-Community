@@ -332,8 +332,10 @@ mod tests {
     fn transfer_does_not_export_browsing_history_or_connection_identifiers() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("备份.json");
-        let mut conf = Settings::default();
-        conf.favorites = vec![Bookmark::new(dir.path().join("favorite-only"))];
+        let mut conf = Settings {
+            favorites: vec![Bookmark::new(dir.path().join("favorite-only"))],
+            ..Default::default()
+        };
         conf.recent.push(dir.path().join("private-visit"));
         conf.recent_dirs = conf.recent.clone();
         conf.last = vec![Session {

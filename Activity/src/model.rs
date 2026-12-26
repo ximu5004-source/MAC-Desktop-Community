@@ -43,7 +43,11 @@ impl Monitor {
         cx.observe_window_activation(w, |s: &mut Self, w, cx| {
             s.active = w.is_window_active();
             if !s.active {
+                if matches!(s.panel, Some(Panel::Bind { .. })) {
+                    s.panel = None
+                }
                 s.menu = None;
+                s.data.hover = None;
                 s.grid.pressed = false;
                 s.ctrl_hold = false;
                 s.unfreeze(cx)

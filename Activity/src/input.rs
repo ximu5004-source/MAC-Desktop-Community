@@ -14,6 +14,7 @@ impl Monitor {
             self.ctrl_hold = false;
             self.data.held = None;
             self.data.at = None;
+            self.data.hover = None;
             self.search.clear();
             self.find.update(cx, |t, cx| {
                 t.set_text("", cx);
@@ -91,6 +92,9 @@ impl Monitor {
             self.unfreeze(cx)
         } else if !self.search.is_empty() || self.find.focus_handle(cx).is_focused(w) {
             self.clear_find(w, cx)
+        } else if self.page == Page::History && self.data.at.take().is_some() {
+            self.data.hover = None;
+            self.unfreeze(cx)
         } else {
             self.grid.selected.clear();
             self.grid.anchor = None;
@@ -129,6 +133,11 @@ impl Monitor {
         }
     }
     pub(super) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Cx) {
+        if matches!(self.panel, Some(Panel::Bind { .. })) {
+            self.bind_key(e, w, cx);
+            cx.stop_propagation();
+            return;
+        }
         let m = e.keystroke.modifiers;
         let key = e.keystroke.key.as_str();
         if key == "escape" && !m.control && !m.alt {
@@ -178,6 +187,9 @@ impl Monitor {
                     self.pause(cx)
                 }
                 "delete" if self.page == Page::Tasks => self.request_end(false, w, cx),
+                "left" | "right" | "home" | "end" if self.page == Page::History => {
+                    self.history_key(key, cx)
+                }
                 "down" | "up" | "home" | "end" | "pageup" | "pagedown"
                     if self.page == Page::Tasks =>
                 {

@@ -43,7 +43,7 @@ pub enum Place {
 }
 pub fn name(p: &Path) -> String {
     p.file_name()
-        .unwrap_or_else(|| p.as_os_str())
+        .unwrap_or(p.as_os_str())
         .to_string_lossy()
         .to_string()
 }
@@ -1021,8 +1021,10 @@ mod tests {
     }
     #[test]
     fn selection_by_path_after_directory_update_and_collapse() {
-        let mut list = Table::default();
-        list.entries = (1..=55).rev().map(entry).collect();
+        let mut list = Table {
+            entries: (1..=55).rev().map(entry).collect(),
+            ..Default::default()
+        };
         let mut a = Arrangement::default();
         list.recalc(&a, 4);
         list.pick(6, false, false);
@@ -1043,8 +1045,10 @@ mod tests {
     }
     #[test]
     fn cached_size_and_row_lookup_survive_filter_resize_and_collapse() {
-        let mut t = Table::default();
-        t.entries = (1..=83).map(entry).collect();
+        let mut t = Table {
+            entries: (1..=83).map(entry).collect(),
+            ..Default::default()
+        };
         for group in [None, Some(Order::Kind), Some(Order::Size)] {
             let a = Arrangement {
                 group,
@@ -1088,10 +1092,12 @@ mod tests {
     #[test]
     #[ignore = "large synthetic folder benchmark"]
     fn hundred_thousand() {
-        let mut list = Table::default();
-        list.entries = (0..100000)
-            .map(|n| entry(1 + ((n * 57179usize) % 100000)))
-            .collect();
+        let mut list = Table {
+            entries: (0..100000)
+                .map(|n| entry(1 + ((n * 57179usize) % 100000)))
+                .collect(),
+            ..Default::default()
+        };
         let now = std::time::Instant::now();
         let mut a = Arrangement::default();
         list.recalc(&a, 1);

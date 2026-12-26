@@ -265,12 +265,7 @@ impl Sink<'_> {
                     } else {
                         zip.by_index(i)?
                     };
-                    self.put(
-                        &entry.name().to_owned(),
-                        entry.is_dir(),
-                        entry.size(),
-                        &mut entry,
-                    )?;
+                    self.put(&name, entry.is_dir(), entry.size(), &mut entry)?;
                 }
             }
             Codec::Seven => {
@@ -528,7 +523,7 @@ mod tests {
         let p = Progress::default();
         for ext in ["zip", "7z", "tar", "tar.gz"] {
             let f = root.join(format!("导出.{ext}"));
-            pack(&[original.clone()], &f, &p).unwrap();
+            pack(std::slice::from_ref(&original), &f, &p).unwrap();
             let list = inspect(&f, &p).unwrap();
             assert_eq!(list.len(), 4, "{ext} {list:?}");
             let out = root.join(format!("还原 {ext}"));

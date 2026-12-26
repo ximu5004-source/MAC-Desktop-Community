@@ -163,15 +163,17 @@ impl Monitor {
             if length > 600 { 65 } else { 31 },
         );
         plot.grid = true;
-        let cursor = if interactive {
-            self.data.at.filter(|p| *p >= start && *p <= end)
-        } else {
-            None
-        };
-        plot.cursor = cursor.map(|t| (t - start) as f32 / (end - start).max(1) as f32);
+        let cursor = self
+            .data
+            .at
+            .or(self.data.hover)
+            .filter(|p| *p >= start && *p <= end);
         let point = cursor
             .and_then(|t| Timeline::nearest(&rows, t))
             .or_else(|| cursor.is_none().then(|| rows.last().copied()).flatten());
+        let cursor = cursor.map(|at| point.filter(|p| p.at >= start).map_or(at, |p| p.at));
+        plot.cursor = cursor.map(|t| (t - start) as f32 / (end - start).max(1) as f32);
+        plot.marker = plot.cursor.zip(point.and_then(|p| metric.read(&p.metrics)));
         let big = point.map_or_else(|| "—".into(), |p| metric.describe(&p.metrics));
         let top = if metric.percent() {
             "100%".into()
@@ -212,7 +214,7 @@ impl Monitor {
         head = head.child(space()).child(quiet(if let Some(at) = cursor {
             timestamp(at, "%m/%d %H:%M:%S")
         } else if interactive {
-            "点按曲线查看当时的数据".into()
+            "拖动或使用左右键查看历史".into()
         } else {
             "最近 60 秒".into()
         }));
@@ -233,28 +235,40 @@ impl Monitor {
                 134.
             }))
             .child(plot.show(color));
-        if interactive {
-            let bounds = self.chart_bounds.clone();
-            canvas_box = canvas_box
-                .cursor_pointer()
-                .child(
-                    canvas(move |rect, _, _| bounds.set(rect), |_, _, _, _| {})
-                        .absolute()
-                        .inset_0(),
-                )
-                .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
-                    let bounds = s.chart_bounds.get();
-                    if bounds.size.width <= px(0.) {
-                        return;
-                    }
-                    let f = (f32::from(e.position().x - bounds.left())
-                        / f32::from(bounds.size.width))
-                    .clamp(0., 1.);
-                    s.data.at = Some(start + ((end - start) as f32 * f).round() as i64);
-                    s.pause_history();
+        let bounds = self.chart_bounds.clone();
+        canvas_box = canvas_box
+            .cursor_col_resize()
+            .child(
+                canvas(move |r, _, _| bounds.set(r), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+            .on_hover(cx.listener(|s, over: &bool, _, cx| {
+                if !*over && s.data.hover.take().is_some() {
                     cx.notify()
-                }));
-        }
+                }
+            }))
+            .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
+                if s.menu.is_some() || s.panel.is_some() {
+                    return;
+                }
+                let drag =
+                    interactive && s.grid.pressed && e.pressed_button == Some(MouseButton::Left);
+                s.sample_at(e.position.x, start, end, drag, cx)
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |s, e: &MouseDownEvent, w, cx| {
+                    if !interactive {
+                        s.go(Page::History, w, cx);
+                        s.data.span = Span::FiveMinutes;
+                    } else {
+                        s.grid.pressed = true
+                    }
+                    s.focus.focus(w, cx);
+                    s.sample_at(e.position.x, start, end, true, cx)
+                }),
+            );
         let labels = row()
             .w_full()
             .child(quiet(timestamp(start, format)).text_size(px(11.)))
@@ -670,7 +684,7 @@ impl Monitor {
             .or_else(|| self.series().minutes.back())
             .map_or(self.frame.time, |p| p.at);
         let rows = self.series().range(end, data.span);
-        let at = data.at.unwrap_or(end);
+        let at = data.at.or(data.hover).unwrap_or(end);
         let picked = Timeline::nearest(&rows, at);
         let mut modes = caps();
         for (i, span) in Span::ALL.into_iter().enumerate() {
@@ -679,6 +693,7 @@ impl Monitor {
                     move |s, _, _, cx| {
                         s.data.span = span;
                         s.data.at = None;
+                        s.data.hover = None;
                         s.unfreeze(cx)
                     },
                 )),
@@ -692,6 +707,7 @@ impl Monitor {
                     .disabled(data.at.is_none())
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.data.at = None;
+                        s.data.hover = None;
                         s.unfreeze(cx)
                     })),
             )
@@ -808,5 +824,54 @@ impl Monitor {
             move |target| history::export(&target, &rows),
             cx,
         )
+    }
+}
+
+impl Monitor {
+    fn sample_at(&mut self, x: Pixels, start: i64, end: i64, lock: bool, cx: &mut Cx) {
+        let bounds = self.chart_bounds.get();
+        if bounds.size.width <= px(0.) || end <= 0 {
+            return;
+        }
+        let f = (f32::from(x - bounds.left()) / f32::from(bounds.size.width)).clamp(0., 1.);
+        let time = start + ((end - start) as f32 * f).round() as i64;
+        if lock {
+            if self.data.at == Some(time) {
+                return;
+            }
+            self.pause_history();
+            self.data.at = Some(time);
+            self.data.hover = None;
+        } else {
+            if self.data.at.is_some() || self.data.hover == Some(time) {
+                return;
+            }
+            self.data.hover = Some(time);
+        }
+        cx.notify()
+    }
+    pub(super) fn history_key(&mut self, key: &str, cx: &mut Cx) {
+        let end = self
+            .series()
+            .live
+            .back()
+            .or_else(|| self.series().minutes.back())
+            .map_or(self.frame.time, |v| v.at);
+        let rows = self.series().range(end, self.data.span);
+        if rows.is_empty() {
+            return;
+        }
+        let at = self.data.at.or(self.data.hover).unwrap_or(end);
+        let index = match key {
+            "home" => 0,
+            "end" => rows.len() - 1,
+            "left" => rows.partition_point(|p| p.at < at).saturating_sub(1),
+            _ => rows.partition_point(|p| p.at <= at).min(rows.len() - 1),
+        };
+        let time = rows[index].at;
+        self.pause_history();
+        self.data.at = Some(time);
+        self.data.hover = None;
+        cx.notify()
     }
 }

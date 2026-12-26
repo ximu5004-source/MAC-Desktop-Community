@@ -331,7 +331,7 @@ mod tests {
             times.push(snapshot.cycle_ms);
             let task = snapshot.task(me).unwrap();
             assert!(task.usage.resident > 0 && task.usage.threads > 0);
-            assert!(snapshot.cpu.logical.len() > 0 && snapshot.memory.physical > 0);
+            assert!(!snapshot.cpu.logical.is_empty() && snapshot.memory.physical > 0);
             assert!(snapshot.total_handles > 0 && snapshot.total_threads > 0);
             if i == 13 {
                 eprintln!(

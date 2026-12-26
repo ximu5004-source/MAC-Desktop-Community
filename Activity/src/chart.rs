@@ -6,6 +6,7 @@ pub struct Plot {
     pub lines: Vec<Vec<(f32, f32)>>,
     pub max: f32,
     pub cursor: Option<f32>,
+    pub marker: Option<(f32, f32)>,
     pub grid: bool,
 }
 impl Plot {
@@ -147,8 +148,23 @@ impl Plot {
                     let x = (width * f).clamp(0., width - 1.);
                     w.paint_quad(fill(
                         Bounds::new(at(x, 0.), size(px(1.), px(height))),
-                        color,
+                        Rgba { a: 0.68, ..color },
                     ));
+                    if let Some(mark) = self.marker {
+                        let pt = point_for(mark);
+                        for (r, c) in [(5., color), (2.7, rgb(0xffffff))] {
+                            w.paint_quad(
+                                fill(
+                                    Bounds::new(
+                                        point(pt.x - px(r), pt.y - px(r)),
+                                        size(px(r * 2.), px(r * 2.)),
+                                    ),
+                                    c,
+                                )
+                                .corner_radii(px(r)),
+                            )
+                        }
+                    }
                 }
             },
         )

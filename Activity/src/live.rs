@@ -305,7 +305,64 @@ async fn exercise(h: Handle, path: &Path, cx: &mut AsyncApp) {
                 wait(200).await;
                 h.update(cx, |s, _, _| assert!(s.data.at.is_some()))
                     .unwrap();
-                shot(h, path, "history-point", cx)
+                shot(h, path, "history-point", cx);
+                key(h, "home", cx);
+                wait(90).await;
+                let first = h.update(cx, |s, _, _| s.data.at.unwrap()).unwrap();
+                key(h, "right", cx);
+                wait(90).await;
+                h.update(cx, |s, _, _| assert!(s.data.at.unwrap() > first))
+                    .unwrap();
+                key(h, "left", cx);
+                wait(90).await;
+                h.update(cx, |s, _, _| assert_eq!(s.data.at, Some(first)))
+                    .unwrap();
+                key(h, "escape", cx);
+                wait(115).await;
+                h.update(cx, |s, _, _| {
+                    assert!(s.data.at.is_none() && s.data.held.is_none())
+                })
+                .unwrap();
+                let pos = point(px(x), px(y));
+                send(
+                    h,
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        position: pos,
+                        button: MouseButton::Left,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+                wait(90).await;
+                let before = h.update(cx, |s, _, _| s.data.at.unwrap()).unwrap();
+                for n in 1..=120 {
+                    send(
+                        h,
+                        PlatformInput::MouseMove(MouseMoveEvent {
+                            position: point(pos.x + px(n as f32 * 2.), pos.y),
+                            pressed_button: Some(MouseButton::Left),
+                            ..Default::default()
+                        }),
+                        cx,
+                    )
+                }
+                send(
+                    h,
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        position: point(pos.x + px(240.), pos.y),
+                        button: MouseButton::Left,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+                wait(140).await;
+                h.update(cx, |s, _, _| {
+                    assert!(!s.grid.pressed && s.data.at.unwrap() > before)
+                })
+                .unwrap();
+                shot(h, path, "history-drag", cx)
             }
             Page::Settings => {
                 h.update(cx, |s, _, _| assert!(s.sys.login.is_some()))
@@ -327,6 +384,72 @@ async fn exercise(h: Handle, path: &Path, cx: &mut AsyncApp) {
     })
     .unwrap();
     until!(|s: &Monitor| s.palette.dark);
+    // A failed registration must never leave our own handler active.
+    desktop_kit::test_host::assert_worker_desktop();
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, UnregisterHotKey, VK_F10,
+    };
+    h.update(cx, |s, w, cx| s.start_binding(w, cx)).unwrap();
+    wait(140).await;
+    key(h, "space", cx);
+    wait(70).await;
+    h.update(cx, |s, _, _| {
+        assert!(matches!(
+            s.panel,
+            Some(Panel::Bind {
+                key: None,
+                error: true,
+                ..
+            })
+        ));
+        assert!(!s.prefs.hotkey && !s.paused)
+    })
+    .unwrap();
+    key(h, "ctrl-shift-f10", cx);
+    wait(170).await;
+    shot(h, path, "shortcut", cx);
+    key(h, "escape", cx);
+    wait(100).await;
+    h.update(cx, |s, w, cx| {
+        assert_eq!(s.prefs.chord, prefs::Binding::default());
+        assert!(s.panel.is_none() && !s.prefs.hotkey);
+        s.start_binding(w, cx);
+        s.hide(w, cx);
+        assert!(s.panel.is_none() && s.hidden);
+    })
+    .unwrap();
+    wait(180).await;
+    h.update(cx, |s, w, cx| s.show(w, cx)).unwrap();
+    wait(240).await;
+    let blocked = unsafe {
+        RegisterHotKey(
+            None,
+            0x2217,
+            MOD_SHIFT | MOD_CONTROL | MOD_NOREPEAT,
+            VK_F10.0 as u32,
+        )
+    }
+    .is_ok();
+    h.update(cx, |s, w, cx| s.start_binding(w, cx)).unwrap();
+    wait(130).await;
+    key(h, "ctrl-shift-f10", cx);
+    wait(80).await;
+    key(h, "enter", cx);
+    until!(|s: &Monitor| !s.prefs.hotkey
+        && s.alert
+            .as_ref()
+            .is_some_and(|a| a.text.contains("快捷键已被占用")));
+    if blocked {
+        unsafe { UnregisterHotKey(None, 0x2217) }.unwrap()
+    }
+    h.update(cx, |s, _, _| {
+        assert_eq!(s.prefs.chord.text(), "Ctrl + Shift + F10")
+    })
+    .unwrap();
+    eprintln!(
+        "isolated reserved chord: blocked={}, cancel, hide, registration conflict and release passed",
+        blocked
+    );
     click(h, 1086., 357., MouseButton::Left, cx);
     wait(220).await;
     click(h, 1086., 414., MouseButton::Left, cx);

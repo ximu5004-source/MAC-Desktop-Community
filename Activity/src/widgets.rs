@@ -222,6 +222,9 @@ impl Monitor {
     }
     pub(super) fn hide(&mut self, w: &mut Window, cx: &mut Cx) {
         self.hidden = true;
+        if matches!(self.panel, Some(Panel::Bind { .. })) {
+            self.panel = None
+        }
         self.grid.pressed = false;
         self.menu = None;
         self.ctrl_hold = false;
@@ -296,7 +299,10 @@ impl Monitor {
                 self.prefs.floating = !self.prefs.floating;
                 self.settings_refresh(w, cx)
             }
-            Notice::HotkeyError => {
+            Notice::HotkeyError(chord) => {
+                if self.prefs.chord != chord || !self.prefs.hotkey {
+                    return;
+                }
                 self.prefs.hotkey = false;
                 self.settings_refresh(w, cx);
                 self.toast("系统快捷键已被占用，未拦截任何按键", true, cx)
@@ -315,10 +321,11 @@ impl Monitor {
     }
     pub(super) fn overlays(&mut self, w: &mut Window, cx: &mut Cx) {
         set_top(w, self.prefs.sticky);
-        match self
-            .platform
-            .set(self.prefs.tray, self.prefs.hotkey, self.prefs.meter)
-        {
+        match self.platform.set(
+            self.prefs.tray,
+            self.prefs.hotkey.then_some(self.prefs.chord),
+            self.prefs.meter,
+        ) {
             Ok(Some(notices)) => cx
                 .spawn_in(w, async move |weak, cx| {
                     while let Ok(n) = notices.recv().await {

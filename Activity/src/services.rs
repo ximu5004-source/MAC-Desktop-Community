@@ -371,10 +371,10 @@ mod tests {
         assert!(n > 0 && d > 0);
         let mut checked = 0;
         for item in items.iter().take(20) {
-            if let Ok(s) = open(&m, &item.key, SERVICE_QUERY_STATUS) {
-                if status(s.0).unwrap().dwCurrentState.0 == item.state {
-                    checked += 1
-                }
+            if let Ok(s) = open(&m, &item.key, SERVICE_QUERY_STATUS)
+                && status(s.0).unwrap().dwCurrentState.0 == item.state
+            {
+                checked += 1
             }
         }
         assert!(checked > 0);

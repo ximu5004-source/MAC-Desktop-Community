@@ -218,10 +218,13 @@ impl Timeline {
     pub fn range(&self, at: i64, span: Span) -> Vec<&Reading> {
         let from = at.saturating_sub(span.seconds());
         let split = self.live.front().map_or(i64::MAX, |p| p.at);
+        let start = self.minutes.partition_point(|p| p.at < from);
+        let stop = self.minutes.partition_point(|p| p.at < split && p.at <= at);
+        let live_from = self.live.partition_point(|p| p.at < from);
+        let live_to = self.live.partition_point(|p| p.at <= at);
         self.minutes
-            .iter()
-            .filter(|p| p.at >= from && p.at < split && p.at <= at)
-            .chain(self.live.iter().filter(|p| p.at >= from && p.at <= at))
+            .range(start.min(stop)..stop)
+            .chain(self.live.range(live_from.min(live_to)..live_to))
             .map(|p| p.as_ref())
             .collect()
     }

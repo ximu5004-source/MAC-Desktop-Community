@@ -703,7 +703,7 @@ mod tests {
         let out = t.join().unwrap();
         assert!(out.error.is_none(), "{out:?}");
         let root = dest.join("A (2)");
-        assert_eq!(out.outputs, [root.clone()]);
+        assert_eq!(out.outputs.as_slice(), std::slice::from_ref(&root));
         let snapshot = p.snapshot();
         assert_eq!(snapshot.count, 66);
         assert_eq!(snapshot.completed, 66);

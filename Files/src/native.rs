@@ -31,7 +31,7 @@ pub fn apartment<T>(job: impl FnOnce() -> T) -> T {
 pub fn open(p: &Path) -> Result<()> {
     ensure!(p.is_absolute(), "请选择本机文件");
     let text = parsing_name(p);
-    let dir = p.parent().map(|p| parsing_name(p));
+    let dir = p.parent().map(parsing_name);
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,

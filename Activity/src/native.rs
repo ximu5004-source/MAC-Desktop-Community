@@ -242,30 +242,6 @@ pub fn activate(id: Identity, raw: isize) -> Result<()> {
     }
     Ok(())
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn confirm_identity_and_reject_reassigned_pid() {
-        let mut id = identity(std::process::id()).unwrap();
-        assert!(id.time().unwrap() > 1_600_000_000);
-        assert!(checked(id, PROCESS_QUERY_LIMITED_INFORMATION).is_ok());
-        id.created += 1;
-        assert!(checked(id, PROCESS_QUERY_LIMITED_INFORMATION).is_err())
-    }
-    #[test]
-    fn own_row_agrees_with_os_snapshot() {
-        let id = identity(std::process::id()).unwrap();
-        let items = tasks().unwrap();
-        let us = items.iter().find(|x| x.id == id).unwrap();
-        assert_eq!(
-            us.path.as_deref(),
-            Some(std::env::current_exe().unwrap().as_path())
-        );
-        assert!(us.usage.threads >= 1 && us.usage.handles > 1 && us.usage.resident > 0);
-        assert_ne!(us.parent, id.pid);
-    }
-}
 
 /// Check the token used by this process. The monitor does not auto-elevate.
 pub fn elevated() -> bool {
@@ -290,4 +266,28 @@ pub fn elevated() -> bool {
     }
     .is_ok()
         && data.TokenIsElevated != 0
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn confirm_identity_and_reject_reassigned_pid() {
+        let mut id = identity(std::process::id()).unwrap();
+        assert!(id.time().unwrap() > 1_600_000_000);
+        assert!(checked(id, PROCESS_QUERY_LIMITED_INFORMATION).is_ok());
+        id.created += 1;
+        assert!(checked(id, PROCESS_QUERY_LIMITED_INFORMATION).is_err())
+    }
+    #[test]
+    fn own_row_agrees_with_os_snapshot() {
+        let id = identity(std::process::id()).unwrap();
+        let items = tasks().unwrap();
+        let us = items.iter().find(|x| x.id == id).unwrap();
+        assert_eq!(
+            us.path.as_deref(),
+            Some(std::env::current_exe().unwrap().as_path())
+        );
+        assert!(us.usage.threads >= 1 && us.usage.handles > 1 && us.usage.resident > 0);
+        assert_ne!(us.parent, id.pid);
+    }
 }

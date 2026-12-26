@@ -169,10 +169,8 @@ impl Outline {
                     self.expanded.insert(k);
                 }
             }
-            Layout::Tree => {
-                if !self.folded.remove(&t.id) {
-                    self.folded.insert(t.id);
-                }
+            Layout::Tree if !self.folded.remove(&t.id) => {
+                self.folded.insert(t.id);
             }
             _ => {}
         }

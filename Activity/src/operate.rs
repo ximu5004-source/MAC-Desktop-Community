@@ -285,7 +285,7 @@ mod tests {
             apply(id, Operation::Adjust(Setting::Priority(value))).unwrap();
         }
         let (current, _) = affinity(id).unwrap();
-        for bits in [current & (current.wrapping_neg()), current] {
+        for bits in [current.isolate_lowest_one(), current] {
             apply(id, Operation::Adjust(Setting::Affinity(bits))).unwrap();
         }
         assert!(apply(id, Operation::Adjust(Setting::Affinity(0))).is_err());

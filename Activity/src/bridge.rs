@@ -130,10 +130,10 @@ fn handle(
     }
     let answer = match method {
         "initialize" => {
-            let version = match v["params"]["protocolVersion"].as_str() {
-                Some(n @ ("2025-11-25" | "2025-06-18" | "2025-03-26" | "2024-11-05")) => n,
-                _ => "2025-11-25",
-            };
+            let version = v["params"]["protocolVersion"]
+                .as_str()
+                .filter(|&s| matches!(s, "2025-11-25" | "2025-06-18" | "2025-03-26" | "2024-11-05"))
+                .unwrap_or("2025-11-25");
             *ready = 1;
             json!({"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":"desktop-activity","version":env!("CARGO_PKG_VERSION")}})
         }

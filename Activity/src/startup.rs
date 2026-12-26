@@ -366,7 +366,7 @@ fn tasks_in_manifest(xml: &[u8]) -> Vec<(String, String)> {
                 let mut name = String::new();
                 for attr in element.attributes().flatten() {
                     let text: &str = attr.value.as_ref();
-                    let value = quick_xml::escape::unescape(&text)
+                    let value = quick_xml::escape::unescape(text)
                         .map(|s| s.into_owned())
                         .unwrap_or_default();
                     match attr.key.local_name().as_ref() {

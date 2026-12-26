@@ -36,7 +36,7 @@ impl Flag {
             ),
             Self::Tray => ("在系统托盘显示曲线", "左键打开窗口，右键显示菜单"),
             Self::Resident => ("关闭窗口后继续监测", "从托盘菜单退出程序"),
-            Self::Hotkey => ("全局快捷键", "Ctrl + Alt + Esc 显示或隐藏主窗口"),
+            Self::Hotkey => ("全局快捷键", "按组合键显示或隐藏主窗口"),
             Self::Floating => ("性能悬浮窗", "单项实时读数和最近一分钟的变化"),
             Self::Hud => ("资源面板", "同时显示处理器、内存、磁盘、网络和显卡"),
             Self::Stdio => (
@@ -245,7 +245,17 @@ impl Monitor {
                     Icon::Tray,
                     chart::tone(Metric::Memory),
                 ))
-                .child(tray.child(rule()).child(self.setting(Flag::Hotkey, cx)))
+                .child(
+                    tray.child(rule())
+                        .child(self.setting(Flag::Hotkey, cx))
+                        .child(rule())
+                        .child(pref(
+                            "快捷键组合",
+                            self.prefs.chord.text(),
+                            Button::new("custom-shortcut", "更改…")
+                                .on_click(cx.listener(|s, _, w, cx| s.start_binding(w, cx))),
+                        )),
+                )
                 .child(subheading(
                     "资源提醒",
                     Icon::Gauge,

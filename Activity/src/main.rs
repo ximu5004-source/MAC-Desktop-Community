@@ -50,6 +50,7 @@ mod queries;
 mod resident;
 mod resources;
 mod settings;
+mod shortcut;
 mod system;
 mod widgets;
 
@@ -213,6 +214,11 @@ enum Panel {
     Service(Service),
     Columns,
     Shortcuts,
+    Bind {
+        began: Instant,
+        key: Option<prefs::Binding>,
+        error: bool,
+    },
     Run,
     Adjust(Ids),
     Rule(Identity),
@@ -295,6 +301,7 @@ struct Telemetry {
     metric: Metric,
     span: Span,
     at: Option<i64>,
+    hover: Option<i64>,
     timeline: Timeline,
     latest: Arc<Snapshot>,
     held: Option<Timeline>,
