@@ -314,8 +314,13 @@ impl Browser {
             .any(|p| p.focus_handle(cx).is_focused(w))
     }
     pub(super) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Cx) {
-        let stroke = chord(e);
         let m = e.keystroke.modifiers;
+        // A Windows key must never be discarded when comparing shortcuts.
+        // Ignore Win+Space and other system combinations even in Quick Look.
+        if m.platform {
+            return;
+        }
+        let stroke = chord(e);
         let key = e.keystroke.key.as_str();
         if self.server.is_some() {
             self.server_key(e, w, cx);
@@ -333,7 +338,10 @@ impl Browser {
         if self.input_active(w, cx) {
             // Defer all ordinary input including IME, Space and selection to
             // the field. Only explicit app shortcuts are handled here.
-            if self.prompt.is_none() && m.control && matches!(key, "l" | "f") {
+            if self.prompt.is_none()
+                && matches!(stroke.as_str(), "ctrl+l" | "ctrl+f" | "ctrl+shift+f")
+                && !self.text.read(cx).is_composing()
+            {
                 self.show_field(
                     if key == "l" {
                         Field::Path
@@ -389,6 +397,9 @@ impl Browser {
             }
         }
         if self.inspector.quick || self.inspector.info {
+            if key == "space" && (m.control || m.alt || m.shift) {
+                return;
+            }
             match key {
                 "space" | "enter" => self.dismiss(w, cx),
                 "left" | "up" => self.move_cursor(-1, false, cx),
@@ -464,7 +475,7 @@ impl Browser {
                 let i = (self.current + if m.shift { n - 1 } else { 1 }) % n;
                 self.activate_tab(i, w, cx)
             }
-            "f4" => self.show_field(Field::Path, w, cx),
+            "f4" if !m.alt => self.show_field(Field::Path, w, cx),
             "f10" if m.shift => self.menu(
                 if self.pane().table.chosen.is_empty() {
                     MenuKind::Background

@@ -308,6 +308,9 @@ impl Browser {
                             .h(px(38.))
                             .flex_none()
                             .child(label(id).flex_1())
+                            .when_some(commands::binding_warning(code), |d, message| {
+                                d.child(quiet(message).text_color(t::danger()).mr(px(9.)))
+                            })
                             .child(
                                 Button::new(
                                     id,

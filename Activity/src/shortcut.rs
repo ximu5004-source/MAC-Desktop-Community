@@ -2,6 +2,9 @@
 //! one complete shortcut after explicit confirmation, never individual keys.
 use super::*;
 use prefs::Binding;
+fn binding_overlaps_desktop(key: Binding) -> bool {
+    key.alt && !key.shift && desktop_kit::DESKTOP_HOTKEYS.contains(&(key.code as u8))
+}
 fn choice(k: &Keystroke) -> Option<Binding> {
     let m = k.modifiers;
     if m.platform || !m.control {
@@ -118,7 +121,11 @@ impl Monitor {
             .child(label(
                 "按 Ctrl + Alt 或 Ctrl + Shift，再按字母、数字或 F1 至 F11。",
             ))
-            .child(quiet("Esc 取消，Backspace 停用。切换窗口会取消录制。"))
+            .child(if key.is_some_and(binding_overlaps_desktop) {
+                quiet("桌面也会使用此组合，两个程序中只有一个能响应。").text_color(t::danger())
+            } else {
+                quiet("Esc 取消，Backspace 停用。切换窗口会取消录制。")
+            })
             .child(
                 row()
                     .gap(px(8.))
@@ -171,6 +178,9 @@ mod tests {
         }
         let valid = |k| choice(&Keystroke::parse(k).unwrap()).unwrap();
         assert_eq!(valid("ctrl-alt-escape"), Binding::default());
+        assert!(binding_overlaps_desktop(valid("ctrl-alt-n")));
+        assert!(!binding_overlaps_desktop(valid("ctrl-shift-n")));
+        assert!(!binding_overlaps_desktop(valid("ctrl-alt-escape")));
         assert_eq!(valid("ctrl-shift-f10").text(), "Ctrl + Shift + F10");
         assert_eq!(valid("ctrl-alt-m").text(), "Ctrl + Alt + M")
     }

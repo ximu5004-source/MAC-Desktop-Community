@@ -101,6 +101,19 @@ pub(super) enum Act {
     ShortcutHelp,
     Commands,
 }
+pub(super) fn binding_warning(code: &str) -> Option<&'static str> {
+    if code == "ctrl+space" {
+        Some("可能与输入法冲突")
+    } else if code == "ctrl+alt+escape" {
+        Some("可能与活动监视器冲突")
+    } else if code.strip_prefix("ctrl+alt+").is_some_and(|s| {
+        s.len() == 1 && desktop_kit::DESKTOP_HOTKEYS.contains(&s.as_bytes()[0].to_ascii_uppercase())
+    }) {
+        Some("可能与桌面快捷键冲突")
+    } else {
+        None
+    }
+}
 pub(super) fn keys() -> Vec<(&'static str, &'static str, Act)> {
     use Act::*;
     vec![
@@ -123,7 +136,7 @@ pub(super) fn keys() -> Vec<(&'static str, &'static str, Act)> {
         ("侧边栏", "ctrl+b", Sidebar),
         ("新建文件夹", "ctrl+shift+n", NewFolder),
         ("移入新文件夹", "ctrl+shift+g", Collect),
-        ("新建文本文件", "ctrl+alt+n", NewFile),
+        ("新建文本文件", "ctrl+shift+m", NewFile),
         ("重命名", "f2", Rename),
         ("剪切", "ctrl+x", Cut),
         ("复制", "ctrl+c", Copy),
@@ -136,14 +149,14 @@ pub(super) fn keys() -> Vec<(&'static str, &'static str, Act)> {
         ("全选", "ctrl+a", SelectAll),
         ("反选", "ctrl+i", Invert),
         ("显示隐藏文件", "ctrl+h", ShowHidden),
-        ("添加到暂存架", "ctrl+space", Stage),
+        ("添加到暂存架", "ctrl+shift+b", Stage),
         ("添加到收藏", "ctrl+shift+d", Favorite),
         ("文件操作", "ctrl+j", Progress),
         ("主页", "alt+home", Home),
         ("连接服务器", "ctrl+k", Connect),
         ("设置", "ctrl+,", Settings),
         ("关闭窗口", "ctrl+shift+w", CloseWindow),
-        ("显示的列", "ctrl+alt+c", Columns),
+        ("显示的列", "ctrl+shift+l", Columns),
         ("图标", "ctrl+shift+2", View(super::View::Icons)),
         ("列表", "ctrl+shift+5", View(super::View::List)),
         ("详细信息", "ctrl+shift+6", View(super::View::Details)),
@@ -1551,5 +1564,25 @@ impl Browser {
                             .on_click(cx.listener(|s, _, w, cx| s.confirm(w, cx))),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+    #[::core::prelude::v1::test]
+    fn default_keys_are_distinct_and_avoid_desktop_and_ime_chords() {
+        let mut seen = std::collections::HashSet::new();
+        for (title, key, _) in keys() {
+            if key.is_empty() {
+                continue;
+            }
+            assert!(seen.insert(key), "{title} {key}");
+            assert_eq!(binding_warning(key), None, "{title}");
+        }
+        for combo in ["ctrl+alt+c", "ctrl+alt+n", "ctrl+space", "ctrl+alt+escape"] {
+            assert!(binding_warning(combo).is_some());
+        }
+        assert_eq!(binding_warning("ctrl+alt+u"), None);
     }
 }

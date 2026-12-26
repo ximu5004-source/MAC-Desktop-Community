@@ -312,6 +312,26 @@ async fn exercise(h: Handle, root: PathBuf, profile: PathBuf, cx: &mut AsyncApp)
         .unwrap();
     action(h, Act::Preview, cx);
     delay(450).await;
+    key(h, "ctrl-space", cx);
+    let mut win_space = Keystroke::parse("space").unwrap();
+    win_space.modifiers.platform = true;
+    send(
+        h,
+        PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: win_space.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        }),
+        cx,
+    );
+    send(
+        h,
+        PlatformInput::KeyUp(KeyUpEvent {
+            keystroke: win_space,
+        }),
+        cx,
+    );
+    h.update(cx, |s, _, _| assert!(s.inspector.quick)).unwrap();
     capture(h, &profile, "quick", cx);
     for (pass, end) in [239., 258.].into_iter().enumerate() {
         drag_left(h, 95., 135., 325., end, cx);
@@ -663,6 +683,24 @@ async fn exercise(h: Handle, root: PathBuf, profile: PathBuf, cx: &mut AsyncApp)
     ready(h, 163, cx).await;
     key(h, "ctrl-z", cx);
     ready(h, 164, cx).await;
+    key(h, "ctrl-alt-c", cx);
+    key(h, "ctrl-alt-n", cx);
+    h.update(cx, |s, _, _| {
+        assert!(s.prompt.is_none() && s.popup.is_none())
+    })
+    .unwrap();
+    key(h, "ctrl-shift-l", cx);
+    h.update(cx, |s, _, _| assert!(s.popup.is_some())).unwrap();
+    key(h, "escape", cx);
+    delay(100).await;
+    key(h, "ctrl-shift-m", cx);
+    h.update(cx, |s, _, _| {
+        assert!(matches!(s.prompt, Some(Prompt::New(false))))
+    })
+    .unwrap();
+    key(h, "escape", cx);
+    delay(100).await;
+    println!("File shortcuts distinct from desktop, Ctrl+Space and Win+Space kept Quick Look open");
     key(h, "ctrl-shift-n", cx);
     delay(180).await;
     capture(h, &profile, "create", cx);

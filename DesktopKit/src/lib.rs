@@ -23,3 +23,7 @@ pub mod ui;
 
 pub mod startup;
 pub mod transfer;
+
+/// Virtual-key letters registered with Ctrl+Alt by the desktop. Position is the
+/// correspondence between WM_HOTKEY IDs and actions in the desktop's event loop.
+pub const DESKTOP_HOTKEYS: &[u8] = b"LFCSNQ";

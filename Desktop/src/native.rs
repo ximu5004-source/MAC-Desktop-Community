@@ -71,7 +71,7 @@ fn win_routes(layout: &Layout) -> (bool, bool, bool) {
         !layout.keep_input_switcher,
     )
 }
-const SHORTCUTS: &[u8] = b"LFCSNQ";
+use desktop_kit::DESKTOP_HOTKEYS as SHORTCUTS;
 fn sync_shortcuts(enabled: bool) {
     SHORTCUTS_ENABLED.set(enabled);
     let h = HWND(OVERLAY.get() as _);
