@@ -684,12 +684,11 @@ impl Desktop {
                                 if d.visible_settings_page(cx)==Some(Page::MenuBar){cx.emit(Redraw::Settings);}
                             }
                         }
-                        if ticks.is_multiple_of(10) && !sliding {
-                            if matches!(d.panel, Panel::Quick | Panel::Audio)
-                                || d.visible_settings_page(cx) == Some(Page::Sound)
-                            {
-                                d.refresh_audio(false,cx);
-                            }
+                        if ticks.is_multiple_of(10) && !sliding
+                            && (matches!(d.panel, Panel::Quick | Panel::Audio)
+                                || d.visible_settings_page(cx) == Some(Page::Sound))
+                        {
+                            d.refresh_audio(false,cx);
                         }
                         if (d.attention.notifications_changed()
                             || ticks.is_multiple_of(if d.panel == Panel::Notices {

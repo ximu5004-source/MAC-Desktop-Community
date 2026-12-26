@@ -40,7 +40,6 @@ pub(crate) fn press_using(
         button: down.button,
         modifiers,
         position: down.position,
-        ..Default::default()
     };
     w.dispatch_event(PlatformInput::MouseDown(down), cx);
     w.dispatch_event(PlatformInput::MouseUp(up), cx);

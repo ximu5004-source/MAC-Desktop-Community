@@ -291,10 +291,12 @@ impl Sample {
         blur: f32,
         w: &mut Window,
     ) -> Option<Picture> {
-        if let Some(s) = slot {
-            if s.source == *image && s.factor == factor && s.blur == blur {
-                return Some(s.texture.clone());
-            }
+        if let Some(s) = slot
+            && s.source == *image
+            && s.factor == factor
+            && s.blur == blur
+        {
+            return Some(s.texture.clone());
         }
         let texture = Textures::render(image, factor, blur, true)?.center;
         if let Some(old) = slot.replace(Self {

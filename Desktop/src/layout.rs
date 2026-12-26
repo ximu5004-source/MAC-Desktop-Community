@@ -440,12 +440,14 @@ mod tests {
 
     #[test]
     fn replacing_folder_keeps_its_position_and_stack_options() {
-        let mut layout = Layout::default();
-        layout.pinned = vec![
-            "C:\\Apps\\First".to_owned(),
-            "C:\\Apps\\Old".to_owned(),
-            "C:\\Apps\\Last".to_owned(),
-        ];
+        let mut layout = Layout {
+            pinned: vec![
+                "C:\\Apps\\First".to_owned(),
+                "C:\\Apps\\Old".to_owned(),
+                "C:\\Apps\\Last".to_owned(),
+            ],
+            ..Layout::default()
+        };
         layout.stacks.insert(
             "C:\\Apps\\Old".to_owned(),
             crate::stacks::Options {
@@ -470,12 +472,14 @@ mod tests {
 
     #[test]
     fn unpin_removes_all_case_insensitive_pin_and_stack_entries() {
-        let mut layout = Layout::default();
-        layout.pinned = vec![
-            "C:\\Apps\\Tools".to_owned(),
-            "c:\\apps\\TOOLS".to_owned(),
-            "C:\\Apps\\Other".to_owned(),
-        ];
+        let mut layout = Layout {
+            pinned: vec![
+                "C:\\Apps\\Tools".to_owned(),
+                "c:\\apps\\TOOLS".to_owned(),
+                "C:\\Apps\\Other".to_owned(),
+            ],
+            ..Layout::default()
+        };
         layout
             .stacks
             .insert("C:\\Apps\\Tools".to_owned(), Default::default());
@@ -598,8 +602,10 @@ mod tests {
     fn restore_folders_keeps_temporarily_unavailable_pins_and_existing_options() {
         let unavailable = "Z:\\Unavailable\\Folder".to_owned();
         let configured = "Y:\\Unavailable\\Configured".to_owned();
-        let mut layout = Layout::default();
-        layout.pinned = vec![unavailable.clone(), configured.clone()];
+        let mut layout = Layout {
+            pinned: vec![unavailable.clone(), configured.clone()],
+            ..Layout::default()
+        };
         layout.stacks.insert(
             configured.clone(),
             crate::stacks::Options {

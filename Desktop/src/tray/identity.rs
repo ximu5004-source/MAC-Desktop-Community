@@ -318,7 +318,7 @@ mod tests {
         assert_eq!(process_paths(&registry, None), [older]);
         assert_eq!(
             choices("Client", registry, &[helper, current.clone()]),
-            [current.clone()]
+            std::slice::from_ref(&current)
         );
         let both = vec![preview, current.clone()];
         assert!(matching_path(&both, older).is_none());
