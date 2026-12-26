@@ -440,6 +440,73 @@ pub(super) async fn run(handle: WindowHandle<Desktop>, frame: isize, cx: &mut As
                 cx.notify();
             })
             .unwrap();
+        // Exercise real pointer routing and actual restore on private test
+        // windows. The mock messenger names never trigger a program launch.
+        for (which, (name, exe)) in [
+            ("微信", "Weixin.exe"),
+            ("企业微信", "WXWork.exe"),
+            ("飞书", "Feishu.exe"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            set(id, true);
+            wait(650).await;
+            let target = unsafe {
+                CreateWindowExW(
+                    WS_EX_TOOLWINDOW,
+                    w!("STATIC"),
+                    w!("Island test"),
+                    WS_OVERLAPPEDWINDOW,
+                    40,
+                    45,
+                    530,
+                    270,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap()
+            };
+            unsafe {
+                let _ = ShowWindow(target, SW_SHOWMINNOACTIVE);
+            }
+            assert!(unsafe { IsIconic(target) }.as_bool());
+            crate::island::CHAT_LABELS.set([None; 3]);
+            send(cx, 50 + which as u32, &[name]);
+            wait(550).await;
+            let at = crate::island::CHAT_LABELS.get()[which].expect("interactive name available");
+            let stub = crate::shell::Task {
+                handle: target.0 as isize,
+                pid: std::process::id(),
+                title: name.into(),
+                path: exe.into(),
+                app_id: None,
+            };
+            menu.update(cx, |surface, w, cx| {
+                let old = surface
+                    .state
+                    .update(cx, |d, _| std::mem::replace(&mut d.tasks, vec![stub]));
+                crate::test_input::press(w, cx, at, gpui::MouseButton::Left, false);
+                surface.state.update(cx, |d, _| {
+                    d.tasks = old;
+                    assert_ne!(d.panel, Panel::Island);
+                    assert_ne!(d.panel, Panel::Notices);
+                });
+            })
+            .unwrap();
+            wait(230).await;
+            assert!(
+                !unsafe { IsIconic(target) }.as_bool(),
+                "client {which} did not restore"
+            );
+            unsafe {
+                DestroyWindow(target).unwrap();
+            }
+            wait(560).await;
+        }
+        println!("Restored three private HWNDs through separate messenger labels");
         // The next monitor starts with no pending pointer or message state.
         set(id, false);
         wait(850).await;

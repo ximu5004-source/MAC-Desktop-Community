@@ -8,6 +8,7 @@ mod stats;
 mod tasks;
 #[cfg(test)]
 thread_local! {
+    pub(crate) static CHAT_LABELS: Cell<[Option<Point<Pixels>>;3]> = const {Cell::new([None;3])};
     pub(crate) static TASK_TAB: Cell<Option<Point<Pixels>>> = const {Cell::new(None)};
     pub(crate) static FIRST_TASK: Cell<Option<Point<Pixels>>> = const {Cell::new(None)};
 }
@@ -832,6 +833,16 @@ impl Desktop {
                 .overflow_hidden()
                 .opacity(k)
                 .child(div().flex_none().child(name));
+            #[cfg(test)]
+            let field = if interactive.is_some() {
+                field.on_children_prepainted(move |bounds, _, _| {
+                    let mut values = CHAT_LABELS.get();
+                    values[i] = bounds.first().map(|b| b.center());
+                    CHAT_LABELS.set(values);
+                })
+            } else {
+                field
+            };
             labels = if let Some(cx) = interactive {
                 labels.child(
                     field
