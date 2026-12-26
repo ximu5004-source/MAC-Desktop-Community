@@ -137,6 +137,7 @@ pub struct Item {
     pub modified: i64,
     pub created: i64,
     pub attributes: u32,
+    pub details: Option<Box<crate::columns::Details>>,
 }
 impl Item {
     pub fn from_path(path: impl Into<PathBuf>) -> std::io::Result<Self> {
@@ -167,6 +168,7 @@ impl Item {
             modified: epoch(meta.modified()),
             created: epoch(meta.created()),
             attributes: attrs,
+            details: None,
         }
     }
     pub fn is_folder(&self) -> bool {
@@ -218,9 +220,12 @@ pub enum Order {
     Kind,
     Extension,
     Location,
+    Dimensions,
+    Length,
+    Target,
 }
 impl Order {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 10] = [
         Self::Name,
         Self::Modified,
         Self::Created,
@@ -228,6 +233,9 @@ impl Order {
         Self::Kind,
         Self::Extension,
         Self::Location,
+        Self::Dimensions,
+        Self::Length,
+        Self::Target,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -238,6 +246,9 @@ impl Order {
             Self::Kind => "种类",
             Self::Extension => "扩展名",
             Self::Location => "位置",
+            Self::Dimensions => "尺寸",
+            Self::Length => "时长",
+            Self::Target => "链接目标",
         }
     }
     pub fn cmp(self, a: &Item, b: &Item) -> Ordering {
@@ -249,6 +260,7 @@ impl Order {
             Self::Kind => a.kind.cmp(&b.kind),
             Self::Extension => a.extension.cmp(&b.extension),
             Self::Location => a.path.parent().cmp(&b.path.parent()),
+            key => key.compare_detail(a, b),
         }
         .then_with(|| natural(&a.folded, &b.folded))
         .then_with(|| a.path.cmp(&b.path))

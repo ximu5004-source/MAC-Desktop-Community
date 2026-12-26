@@ -1,5 +1,6 @@
 //! Common discovery path for the file browser and desktop search.
 //! No shell hooks, network requests or background index on app startup.
+pub mod columns;
 pub mod content;
 pub mod item;
 pub mod query;

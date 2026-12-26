@@ -398,6 +398,20 @@ impl Request {
         if stats.incomplete {
             warnings.push("结果已达到上限，请缩小搜索范围".into())
         }
+        if layout.sorts_by_details() && !self.place.virtual_files() {
+            crate::native::apartment(|| {
+                for entry in &mut table.entries {
+                    if stop.scan.stopped() {
+                        break;
+                    }
+                    if layout.needs_details(&entry.item) {
+                        entry.item.details =
+                            Some(Box::new(crate::columns::Details::read(&entry.item)));
+                    }
+                }
+            });
+            ensure!(!stop.scan.stopped(), "已取消");
+        }
         stats.found = table.entries.len();
         stats.elapsed = t.elapsed();
         table.recalc(&layout, self.columns);

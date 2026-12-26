@@ -77,12 +77,19 @@ fn pixels(mut buf: image::RgbaImage) -> Arc<RenderImage> {
     }
     Arc::new(RenderImage::new(vec![image::Frame::new(buf)]))
 }
-fn vector(p: &Path, side: u32) -> Result<Arc<RenderImage>> {
+fn vector_tree(p: &Path) -> Result<resvg::usvg::Tree> {
     let svg = fs::read(p)?;
     let mut opt = resvg::usvg::Options::default();
     // No external files in previews. Preserve inline data if supported.
     opt.image_href_resolver.resolve_string = Box::new(|_, _| None);
-    let tree = resvg::usvg::Tree::from_data(&svg, &opt)?;
+    Ok(resvg::usvg::Tree::from_data(&svg, &opt)?)
+}
+pub(crate) fn vector_size(p: &Path) -> Option<(u32, u32)> {
+    let size = vector_tree(p).ok()?.size().to_int_size();
+    Some((size.width(), size.height()))
+}
+fn vector(p: &Path, side: u32) -> Result<Arc<RenderImage>> {
+    let tree = vector_tree(p)?;
     let size = tree.size();
     let scale = side.clamp(16, 2048) as f32 / size.width().max(size.height());
     let w = (size.width() * scale).ceil().clamp(1., 2048.) as u32;

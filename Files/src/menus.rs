@@ -231,10 +231,41 @@ impl Browser {
                 list.check("显示侧边栏", self.prefs.sidebar, Act::Sidebar);
                 list.check("显示文件扩展名", self.prefs.extensions, Act::ShowExtensions);
                 list.check("显示隐藏项目", self.prefs.hidden, Act::ShowHidden);
-                list.sub("显示的列", Icon::Columns, MenuKind::Column(0));
+                list.sub("显示的列", Icon::Columns, MenuKind::Column(usize::MAX));
                 list.act("恢复默认视图", Icon::Undo, Act::ClearView)
             }
-            MenuKind::Column(_) => {
+            MenuKind::Section => {
+                list.act(
+                    "折叠所有分组",
+                    Icon::ChevronRight,
+                    Act::CollapseGroups(true),
+                );
+                list.act(
+                    "展开所有分组",
+                    Icon::ChevronDown,
+                    Act::CollapseGroups(false),
+                );
+                list.rule();
+                list.sub("分组依据", Icon::Group, MenuKind::Group);
+            }
+            MenuKind::Column(index) => {
+                if index < p.layout.columns.len() && p.layout.columns.len() > 1 {
+                    if index > 0 {
+                        list.act(
+                            "向左移动一列",
+                            Icon::ChevronLeft,
+                            Act::MoveColumn(index, index - 1),
+                        )
+                    }
+                    if index + 1 < p.layout.columns.len() {
+                        list.act(
+                            "向右移动一列",
+                            Icon::ChevronRight,
+                            Act::MoveColumn(index, index + 1),
+                        )
+                    }
+                    list.rule()
+                }
                 for key in Order::ALL.into_iter().skip(1) {
                     list.check(
                         key.name(),

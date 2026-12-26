@@ -466,6 +466,68 @@ async fn exercise(h: Handle, root: PathBuf, profile: PathBuf, cx: &mut AsyncApp)
     input(h, "ext:svg", cx);
     ready(h, 32, cx).await;
     capture(h, &profile, "search", cx);
+    action(h, Act::ToggleColumn(Order::Dimensions), cx);
+    delay(450).await;
+    capture(h, &profile, "dimensions", cx);
+    h.update(cx, |s, _, _| {
+        let p = s.pane();
+        assert_eq!(p.layout.columns.first(), Some(&Order::Dimensions));
+        assert_eq!(
+            Order::Dimensions.detail(&p.table.entry(0).item).as_deref(),
+            Some("300 × 240")
+        );
+        assert_eq!(
+            Order::Dimensions.detail(&p.table.entry(1).item).as_deref(),
+            Some("170 × 250")
+        );
+    })
+    .unwrap();
+    drag_left(h, 654., 190., 790., 190., cx);
+    delay(220).await;
+    capture(h, &profile, "columns", cx);
+    h.update(cx, |s, _, _| {
+        let a = &s.pane().layout;
+        assert_eq!(
+            a.columns.get(1),
+            Some(&Order::Dimensions),
+            "{:?}",
+            a.columns
+        );
+        assert_eq!(a.widths[1], 120);
+    })
+    .unwrap();
+    action(h, Act::Sort(Order::Dimensions), cx);
+    ready(h, 32, cx).await;
+    action(h, Act::Group(Some(Order::Dimensions)), cx);
+    delay(220).await;
+    click(h, 342., 221., MouseButton::Right, cx);
+    delay(150).await;
+    capture(h, &profile, "sections", cx);
+    h.update(cx, |s, _, _| {
+        assert_eq!(s.popup.as_ref().map(|m| m.kind), Some(MenuKind::Section));
+        assert!(
+            s.pane()
+                .table
+                .entries
+                .iter()
+                .all(|e| e.item.details.is_some())
+        );
+    })
+    .unwrap();
+    key(h, "down", cx);
+    key(h, "enter", cx);
+    delay(120).await;
+    h.update(cx, |s, _, _| {
+        assert!(s.pane().table.visible.is_empty());
+        assert_eq!(s.pane().table.collapsed.len(), 5)
+    })
+    .unwrap();
+    action(h, Act::CollapseGroups(false), cx);
+    ready(h, 32, cx).await;
+    action(h, Act::Group(None), cx);
+    action(h, Act::Sort(Order::Name), cx);
+    action(h, Act::ToggleColumn(Order::Dimensions), cx);
+    delay(120).await;
     key(h, "escape", cx);
     ready(h, 164, cx).await;
     h.update(cx, |s, w, cx| {

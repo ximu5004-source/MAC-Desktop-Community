@@ -1,4 +1,26 @@
 use super::*;
+#[derive(Clone, Copy)]
+struct MovingColumn {
+    pane: PaneId,
+    index: usize,
+    key: Order,
+}
+impl Render for MovingColumn {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        row()
+            .w(px(112.))
+            .h(px(31.))
+            .gap(px(6.))
+            .px(px(11.))
+            .rounded(px(9.))
+            .bg(layer())
+            .border_1()
+            .border_color(t::signal_line())
+            .shadow_lg()
+            .child(mark(Icon::Columns, 14., t::signal()))
+            .child(label(self.key.name()))
+    }
+}
 fn symbol(item: &Item) -> (Icon, Rgba) {
     let (ico, color) = match item.kind {
         Kind::Folder if item.path.parent().is_none() => (Icon::Drive, (0x738498ff, 0xafbacdff)),
@@ -216,6 +238,77 @@ impl Browser {
         }
         self.fallback_icon(item, dim)
     }
+    fn prepare_columns(&mut self, id: PaneId, range: std::ops::Range<usize>, cx: &mut Cx) {
+        let Some(p) = self.by_id_mut(id) else { return };
+        if p.loading
+            || p.layout.view != View::Details
+            || p.place().virtual_files()
+            || p.details_in_flight.is_some()
+        {
+            return;
+        }
+        let fields = Self::visible_columns(p);
+        if !fields.iter().any(|(_, k, _)| k.extra()) {
+            return;
+        }
+        let mut requests = Vec::new();
+        for i in range {
+            let Some(Line::Items(indices)) = p.table.rows.get(i) else {
+                continue;
+            };
+            for j in indices.clone() {
+                let ix = p.table.visible[j];
+                let item = &p.table.entries[ix].item;
+                if item.details.is_none() && fields.iter().any(|(_, k, _)| k.requires(item)) {
+                    requests.push((ix, item.clone()))
+                }
+            }
+            if requests.len() >= 12 {
+                break;
+            }
+        }
+        if requests.is_empty() {
+            return;
+        }
+        let epoch = p.epoch;
+        p.details_in_flight = Some(epoch);
+        cx.spawn(async move |view, cx| {
+            let rows = cx
+                .background_spawn(async move {
+                    native::apartment(|| {
+                        requests
+                            .into_iter()
+                            .map(|(index, mut item)| {
+                                let result = desktop_files::columns::Details::read(&item);
+                                item.details = Some(Box::new(result));
+                                (index, item)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .await;
+            let _ = view.update(cx, |s, cx| {
+                let Some(p) = s.by_id_mut(id) else { return };
+                if p.details_in_flight != Some(epoch) {
+                    return;
+                }
+                p.details_in_flight = None;
+                if p.epoch == epoch {
+                    for (i, item) in rows {
+                        if let Some(entry) = p.table.entries.get_mut(i)
+                            && entry.item.path == item.path
+                            && entry.item.modified == item.modified
+                            && entry.item.size == item.size
+                        {
+                            entry.item.details = item.details
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach()
+    }
     fn visible_columns(p: &Pane) -> Vec<(usize, Order, f32)> {
         let mut left = p.width - 193.;
         let mut fields = Vec::new();
@@ -281,6 +374,32 @@ impl Browser {
                         cx.stop_propagation()
                     }),
                 );
+            let field = field.when(index != usize::MAX, |d| {
+                d.on_drag(
+                    MovingColumn {
+                        pane: id,
+                        index,
+                        key: order,
+                    },
+                    |v, _, _, cx| cx.new(|_| *v),
+                )
+                .drag_over::<MovingColumn>(|d, _, _, _| {
+                    d.bg(t::signal_wash())
+                        .border_l_2()
+                        .border_color(t::signal())
+                })
+                .on_drop(cx.listener(move |s, v: &MovingColumn, w, cx| {
+                    if v.pane == id
+                        && index != v.index
+                        && s.by_id(id)
+                            .is_some_and(|p| p.layout.columns.get(v.index) == Some(&v.key))
+                    {
+                        s.focus_pane(id, w, cx);
+                        s.perform(super::commands::Act::MoveColumn(v.index, index), w, cx)
+                    }
+                    cx.stop_propagation()
+                }))
+            });
             head = head.child(field);
             if width > 0. {
                 head = head.child(
@@ -324,6 +443,9 @@ impl Browser {
             }
             Order::Kind => f.display_kind(),
             Order::Extension => f.extension.clone(),
+            Order::Dimensions | Order::Length | Order::Target => {
+                key.detail(f).unwrap_or_else(|| "—".into())
+            }
             Order::Location => e
                 .bin
                 .as_ref()
@@ -556,6 +678,14 @@ impl Browser {
                         )
                         .child(quiet(count.to_string()))
                         .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |s, e: &MouseDownEvent, w, cx| {
+                                s.focus_pane(id, w, cx);
+                                s.menu(MenuKind::Section, e.position, w, cx);
+                                cx.stop_propagation()
+                            }),
+                        )
+                        .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |s, _, _, cx| {
                                 let Some(p) = s.by_id_mut(id) else { return };
@@ -699,6 +829,7 @@ impl Browser {
             ("directory-rows", id),
             p.table.rows.len(),
             cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
+                s.prepare_columns(id, range.clone(), cx);
                 let Some(p) = s.by_id(id) else {
                     return Vec::new();
                 };

@@ -77,6 +77,8 @@ pub(super) enum Act {
     Sort(Order),
     Desc,
     Group(Option<Order>),
+    CollapseGroups(bool),
+    MoveColumn(usize, usize),
     FoldersFirst,
     Columns,
     ToggleColumn(Order),
@@ -818,8 +820,30 @@ impl Browser {
             Sort(key) => self.change_layout(id, |a| a.by(key, false), cx),
             Desc => self.change_layout(id, |a| a.sort[0].descending = !a.sort[0].descending, cx),
             Group(field) => self.change_layout(id, |a| a.group = field, cx),
+            CollapseGroups(collapse) => {
+                let p = self.pane_mut();
+                p.table.collapsed.clear();
+                if collapse {
+                    p.table
+                        .collapsed
+                        .extend(p.table.rows.iter().filter_map(|row| match row {
+                            Line::Group { title, .. } => Some(title.clone()),
+                            Line::Items(_) => None,
+                        }))
+                }
+                p.table.reflow(&p.layout, p.columns());
+                p.table.prune();
+                self.ensure_preview(cx);
+                cx.notify();
+            }
+            MoveColumn(from, to) => self.change_layout(id, |a| a.move_column(from, to), cx),
             FoldersFirst => self.change_layout(id, |a| a.folders_first = !a.folders_first, cx),
-            Columns => self.menu(MenuKind::Column(0), point(px(335.), px(98.)), w, cx),
+            Columns => self.menu(
+                MenuKind::Column(usize::MAX),
+                point(px(335.), px(98.)),
+                w,
+                cx,
+            ),
             ToggleColumn(o) => self.change_layout(
                 id,
                 |a| {
@@ -827,8 +851,16 @@ impl Browser {
                         a.columns.remove(i);
                         a.widths.remove(i);
                     } else {
-                        a.columns.push(o);
-                        a.widths.push(120)
+                        a.columns.insert(0, o);
+                        a.widths.insert(
+                            0,
+                            match o {
+                                Order::Target | Order::Location => 228,
+                                Order::Length | Order::Size => 94,
+                                Order::Created | Order::Modified => 150,
+                                _ => 120,
+                            },
+                        )
                     }
                 },
                 cx,

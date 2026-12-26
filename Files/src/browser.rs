@@ -512,7 +512,16 @@ impl Browser {
         p.table.collapsed.clear();
         let key = p.place().key();
         let layout = p.layout.clone();
-        let views_only = p.expanded.is_empty() && p.table.entries.len() < 2500 && !p.loading;
+        let views_only = p.expanded.is_empty()
+            && p.table.entries.len() < 2500
+            && !p.loading
+            && (!p.layout.sorts_by_details()
+                || p.place().virtual_files()
+                || !p
+                    .table
+                    .entries
+                    .iter()
+                    .any(|e| p.layout.needs_details(&e.item)));
         if views_only {
             p.table.recalc(&p.layout, p.columns());
             p.table.prune();

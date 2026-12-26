@@ -378,6 +378,7 @@ mod tests {
             modified: midnight(NaiveDate::from_ymd_opt(2026, 12, 27).unwrap()).unwrap(),
             created: 1,
             attributes: 0,
+            details: None,
         }
     }
     #[test]

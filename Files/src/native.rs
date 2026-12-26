@@ -267,6 +267,12 @@ pub fn dimensions_duration(p: &Path) -> (Option<(u32, u32)>, Option<u64>) {
                 info.GetUInt32(&PKEY_Video_FrameWidth)
                     .ok()
                     .zip(info.GetUInt32(&PKEY_Video_FrameHeight).ok())
+                    .map(|(width, height)| {
+                        match info.GetUInt32(&PKEY_Video_Orientation).unwrap_or_default() % 360 {
+                            90 | 270 => (height, width),
+                            _ => (width, height),
+                        }
+                    })
             });
         let duration = info
             .GetUInt64(&PKEY_Media_Duration)

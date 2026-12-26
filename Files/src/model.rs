@@ -205,6 +205,7 @@ impl Sort {
             Order::Size => a.size.cmp(&b.size),
             Order::Extension => a.extension.cmp(&b.extension),
             Order::Location => a.path.parent().cmp(&b.path.parent()),
+            key => key.compare_detail(a, b),
         };
         if self.descending {
             primary.reverse()
@@ -244,12 +245,34 @@ impl Arrangement {
         if self.sort.is_empty() {
             self.sort.push(Sort::new(Order::Name))
         }
-        self.columns.retain(|c| *c != Order::Name);
-        self.columns.truncate(6);
-        self.widths.resize(self.columns.len(), 104);
+
+        let mut unique = Vec::new();
+        let mut widths = Vec::new();
+        for (i, field) in self.columns.iter().copied().enumerate() {
+            if field != Order::Name && !unique.contains(&field) {
+                unique.push(field);
+                widths.push(*self.widths.get(i).unwrap_or(&104));
+            }
+        }
+        self.columns = unique;
+        self.widths = widths;
+
         for w in &mut self.widths {
             *w = (*w).clamp(64, 520)
         }
+    }
+    pub fn move_column(&mut self, from: usize, to: usize) {
+        if from == to || from >= self.columns.len() || to >= self.columns.len() {
+            return;
+        }
+        self.normalize();
+        if from >= self.columns.len() || to >= self.columns.len() {
+            return;
+        }
+        let name = self.columns.remove(from);
+        let width = self.widths.remove(from);
+        self.columns.insert(to, name);
+        self.widths.insert(to, width);
     }
     pub fn by(&mut self, order: Order, secondary: bool) {
         let mut current = Sort::new(order);
@@ -261,6 +284,14 @@ impl Arrangement {
             self.sort.clear();
         }
         self.sort.push(current)
+    }
+    pub fn sorts_by_details(&self) -> bool {
+        self.group.is_some_and(Order::extra) || self.sort.iter().any(|key| key.order.extra())
+    }
+    pub fn needs_details(&self, f: &Item) -> bool {
+        f.details.is_none()
+            && (self.group.is_some_and(|o| o.requires(f))
+                || self.sort.iter().any(|key| key.order.requires(f)))
     }
     pub fn group(&self, item: &Item) -> String {
         if self.view == View::Photos {
@@ -300,6 +331,9 @@ impl Arrangement {
                 _ => "1 GB 以上",
             }
             .into(),
+            Order::Dimensions | Order::Length | Order::Target => {
+                field.detail(item).unwrap_or_else(|| "其他".into())
+            }
             Order::Extension => {
                 if item.extension.is_empty() {
                     "无扩展名".into()
@@ -596,6 +630,7 @@ impl Entry {
             modified: time,
             created: time,
             attributes: 0,
+            details: None,
         })
     }
     pub fn title(&self, extensions: bool) -> String {
