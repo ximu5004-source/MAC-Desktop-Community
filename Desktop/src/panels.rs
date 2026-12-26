@@ -319,11 +319,12 @@ impl Desktop {
                 )
                 .child(icon)
                 .child(text_clip(&name, 16))
-                .child("   -   ")
-                .child(text_clip(
-                    &title,
-                    if self.screen[0] < 1180. { 12 } else { 40 },
-                )),
+                .when(!self.layout.experience.no_active_title, |b| {
+                    b.child("   -   ").child(text_clip(
+                        &title,
+                        if self.screen[0] < 1180. { 12 } else { 40 },
+                    ))
+                }),
         );
         bar = bar.child(div().flex_1().h_full().on_mouse_down(
             MouseButton::Left,
@@ -414,16 +415,18 @@ impl Desktop {
                         }),
                     ),
             )
-            .child(
-                button()
-                    .id("keyboard")
-                    .w(px(33.))
-                    .when(self.input_menu_open(), |s| s.bg(rgba(0xffffff24)))
-                    .child(self.keyboard.badge())
-                    .on_click(cx.listener(|d, e: &ClickEvent, w, cx| {
-                        d.dispatch(Action::InputMenu(e.position()), w, cx)
-                    })),
-            );
+            .when(!self.layout.experience.no_keyboard, |b| {
+                b.child(
+                    button()
+                        .id("keyboard")
+                        .w(px(33.))
+                        .when(self.input_menu_open(), |s| s.bg(rgba(0xffffff24)))
+                        .child(self.keyboard.badge())
+                        .on_click(cx.listener(|d, e: &ClickEvent, w, cx| {
+                            d.dispatch(Action::InputMenu(e.position()), w, cx)
+                        })),
+                )
+            });
         for (i, (symbol, a)) in [
             ("\u{e702}", Panel::Bluetooth),
             ("\u{e839}", Panel::Network),
@@ -441,6 +444,17 @@ impl Desktop {
         .into_iter()
         .enumerate()
         {
+            let opts = &self.layout.experience;
+            let hidden = match a {
+                Panel::Bluetooth => opts.no_bluetooth,
+                Panel::Network => opts.no_network,
+                Panel::Audio => opts.no_audio,
+                Panel::Notices => opts.no_bell,
+                _ => false,
+            };
+            if hidden {
+                continue;
+            }
             let mut control = button()
                 .id(("status", i))
                 .relative()
@@ -541,7 +555,12 @@ impl Desktop {
 
     fn dock_items(&self, cx: &App) -> (Vec<DockItem>, usize) {
         let mut items = vec![
-            DockItem::new(self.layout.manager_name(), A::FileManager, Icon::Folder, false),
+            DockItem::new(
+                self.layout.manager_name(),
+                A::FileManager,
+                Icon::Folder,
+                false,
+            ),
             DockItem::new(
                 "启动台",
                 A::Panel(if self.panel == Panel::Launch {
@@ -569,12 +588,20 @@ impl Desktop {
                 used.insert(app.path.to_lowercase());
             }
             used.extend(tasks.iter().map(|t| t.path.to_lowercase()));
-            let open = if is_files { A::FileManager } else { A::Open(p.clone()) };
+            let open = if is_files {
+                A::FileManager
+            } else {
+                A::Open(p.clone())
+            };
             let action = tasks
                 .first()
                 .map(|t| A::Task(t.clone(), false))
                 .unwrap_or(open);
-            let title = if is_files { "文件管理器".into() } else { shell::label(p) };
+            let title = if is_files {
+                "文件管理器".into()
+            } else {
+                shell::label(p)
+            };
             items.push(DockItem {
                 status: self.app_status(p, &title, &tasks, background),
                 title,
@@ -784,7 +811,8 @@ impl Desktop {
         );
         let ms = self.original.duration.clamp(60, 500) as f32
             * if cursor.is_some() { 1. } else { 35. / 24. };
-        let (mut frame, animating) = self.motion.step(aim, ms, now);
+        let reduced = crate::motion::reduced(cx) || self.attention.reduced();
+        let (mut frame, animating) = self.motion.step(aim, if reduced { 0. } else { ms }, now);
         for (cell, shift) in cells.iter().zip(&mut frame) {
             if cell.icon {
                 shift.extra *= cell.width / size;
@@ -860,7 +888,8 @@ impl Desktop {
             || reveal
             || cx.has_active_drag()
             || (!self.layout.auto_hide && !blocked);
-        match self.motion.slide.step(hide, force, delay, now) {
+        let slide = self.motion.slide.step(hide, force, delay, now);
+        match self.motion.slide.presentation(slide, reduced) {
             dock_slide::Frame::Rest => {}
             dock_slide::Frame::Animate => w.on_next_frame(|w, _| w.refresh()),
             dock_slide::Frame::Wake(wait) => {
@@ -884,7 +913,7 @@ impl Desktop {
         let mut lift = None;
         if let Some((idx, start)) = self.motion.launch {
             let elapsed = now.saturating_duration_since(start).as_secs_f32() * 1000.;
-            if elapsed < 820. {
+            if elapsed < 820. && !self.layout.experience.no_bounce && !reduced {
                 lift = Some((
                     idx,
                     motion::hop(elapsed) * size * self.original.bounce.clamp(10, 100) as f32 * 0.01,
@@ -1178,18 +1207,21 @@ impl Desktop {
                     }),
                 )
                 .child(face)
-                .when(it.status.running, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .bottom(px(2.))
-                            .left(px(1. + s * 0.5 - 1.7))
-                            .size(px(3.4))
-                            .opacity(slot.fraction)
-                            .rounded_full()
-                            .bg(rgb(0xffffff)),
-                    )
-                });
+                .when(
+                    it.status.running && !self.layout.experience.no_running_dot,
+                    |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .bottom(px(2.))
+                                .left(px(1. + s * 0.5 - 1.7))
+                                .size(px(3.4))
+                                .opacity(slot.fraction)
+                                .rounded_full()
+                                .bg(rgb(0xffffff)),
+                        )
+                    },
+                );
             if let Some(path) = it.path.clone()
                 && self.layout.pinned.contains(&path)
             {

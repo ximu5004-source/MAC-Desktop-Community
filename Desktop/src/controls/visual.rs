@@ -838,8 +838,11 @@ pub(super) fn page_icon(p: Page, icon: Icon, color: u32, size: f32) -> AnyElemen
         DeskPage => system_symbol("\u{e7f4}", size, 0x17171b),
         Input => system_symbol("\u{e765}", size, 0x757882),
         Power => system_symbol("\u{e83f}", size, 0x20b84b),
-        Apps => system_symbol("\u{ea8f}", size, 0xe63950),
+        Apps => tile(Icon::ViewGrid, size, 0x177ceb),
         More => system_symbol("\u{e90f}", size, 0x656974),
+        Page::MenuBar => system_symbol("\u{e700}", size, 0x212736),
+        Page::Notifications => system_symbol("\u{ea8f}", size, 0xf43f55),
+        Page::Accessibility => system_symbol("\u{e776}", size, 0x1673f2),
         Page::Index => system_symbol("\u{e71d}", size, 0x087cde),
         _ => tile(icon, size, color),
     }

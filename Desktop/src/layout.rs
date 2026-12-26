@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Layout {
+    pub experience: crate::experience::Experience,
     pub stacks: BTreeMap<String, crate::stacks::Options>,
     pub launch_folders: BTreeMap<String, crate::favorites::Folder>,
     pub organizer: crate::organizer::Data,

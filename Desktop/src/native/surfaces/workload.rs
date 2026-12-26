@@ -229,11 +229,39 @@ fn live_desktop_event_load() {
             || std::env::var_os("MAC_DESKTOP_UNFOCUSED_ONLY").is_some();
         let hover_only = std::env::var_os("MAC_DESKTOP_HOVER_ONLY").is_some();
         let launch_drag_only = std::env::var_os("MAC_DESKTOP_LAUNCH_DRAG_ONLY").is_some();
+        let presentation_only = std::env::var_os("MAC_DESKTOP_PRESENTATION_ONLY").is_some();
         let fullscreen_only = std::env::var_os("MAC_DESKTOP_FULLSCREEN_ONLY").is_some();
+        if launch_drag_only && let [screen] = crate::display::screens().as_slice() {
+            stress::assert_worker_desktop();
+            let mut extra = *screen;
+            extra.primary = false;
+            extra.width = screen.width.min(1920);
+            extra.left = screen.left - extra.width;
+            extra.top = screen.top + 64;
+            extra.handle = -2;
+            extra.device = [0; 32];
+            for (slot, ch) in extra
+                .device
+                .iter_mut()
+                .zip("Test adjacent screen".encode_utf16())
+            {
+                *slot = ch;
+            }
+            crate::display::EXTRA_SCREEN.set(extra).unwrap();
+            println!(
+                "display_fixture physical=1 simulated=1 left={} top={}",
+                extra.left, extra.top
+            );
+        }
         let profile = PathBuf::from(std::env::var_os("MAC_DESKTOP_PROFILE").unwrap());
         fs::create_dir(&profile).unwrap();
         assert!(config().starts_with(&profile));
-        if !typing_only && !hover_only && !launch_drag_only && !fullscreen_only {
+        if !typing_only
+            && !hover_only
+            && !launch_drag_only
+            && !fullscreen_only
+            && !presentation_only
+        {
             let plain = run_editor("bare_single", item.handle, editor, Input::Single);
             assert_eq!(plain.0, plain.1);
             let baseline = run_editor("bare", item.handle, editor, Input::Burst);
@@ -299,7 +327,10 @@ fn live_desktop_event_load() {
                 timer.timer(Duration::from_millis(3200)).await;
                 assert_eq!(native::shortcut_state(), (0, false));
                 report("setup");
-                let counts = if typing_only {
+                let counts = if presentation_only {
+                    presentation(handle, cx).await;
+                    None
+                } else if typing_only {
                     if std::env::var_os("MAC_DESKTOP_UNFOCUSED_ONLY").is_some() {
                         hover::run(item.handle, displays, cx).await;
                         hover::transitions(handle, cx).await;
@@ -1517,4 +1548,101 @@ async fn typing_isolation(handle: WindowHandle<Desktop>, cx: &mut AsyncApp) {
         total[0] <= 6 && total[2] <= 6,
         "typing leaked into unrelated windows: {total:?}"
     );
+}
+
+/// Trigger the actual switches and read the file back, including reversing
+/// each choice. Neither user settings nor the real pointer are changed.
+async fn presentation(handle: WindowHandle<Desktop>, cx: &mut AsyncApp) {
+    use crate::controls::{MESSAGE_SETTINGS, MOTION_SETTINGS, Page, SECONDS_SETTINGS};
+    use gpui::MouseButton;
+    let timer = cx.background_executor().clone();
+    let wait = |ms| timer.timer(Duration::from_millis(ms));
+    handle
+        .update(cx, |d, _, cx| d.present_settings(cx))
+        .unwrap();
+    wait(950).await;
+    let settings = cx.update(|cx| crate::settings_window::handle(cx)).unwrap();
+    for (page, button, file) in [
+        (Page::MenuBar, &SECONDS_SETTINGS, "menu"),
+        (Page::Notifications, &MESSAGE_SETTINGS, "notifications"),
+        (Page::Accessibility, &MOTION_SETTINGS, "accessibility"),
+    ] {
+        handle
+            .update(cx, |d, _, cx| d.select_page(page, cx))
+            .unwrap();
+        wait(450).await;
+        #[cfg(feature = "visual-tests")]
+        if std::env::var_os("MAC_DESKTOP_CAPTURE_CAP").is_some() {
+            settings
+                .update(cx, |_, w, _| {
+                    let image = w.render_to_image().unwrap();
+                    image
+                        .save(
+                            config()
+                                .parent()
+                                .unwrap()
+                                .join(format!("settings-{file}.png")),
+                        )
+                        .unwrap();
+                })
+                .unwrap();
+        }
+        for expected in [true, false] {
+            let position = button.get().expect("presentation switch");
+            settings
+                .update(cx, |_, w, cx| {
+                    crate::test_input::press(w, cx, position, MouseButton::Left, true)
+                })
+                .unwrap();
+            wait(340).await;
+            let restored: Layout = serde_json::from_slice(&fs::read(config()).unwrap()).unwrap();
+            let value = &restored.experience;
+            handle
+                .update(cx, |d, _, _| {
+                    assert_eq!(&d.layout.experience, value);
+                    match page {
+                        Page::MenuBar => {
+                            assert_eq!(value.seconds, expected);
+                            assert_eq!(d.clock.matches(':').count(), if expected { 2 } else { 1 });
+                        }
+                        Page::Notifications => {
+                            assert_eq!(value.no_wechat, expected);
+                            assert_eq!(value.island_clients([true; 3]), [!expected, true, true]);
+                        }
+                        Page::Accessibility => {
+                            assert_eq!(value.reduce_motion, expected);
+                            assert_eq!(!desktop_kit::theme::motion_enabled(), expected);
+                        }
+                        _ => unreachable!(),
+                    }
+                })
+                .unwrap();
+            println!("presentation page={file} changed={expected} persisted=true");
+        }
+    }
+    #[cfg(feature = "visual-tests")]
+    if std::env::var_os("MAC_DESKTOP_CAPTURE_CAP").is_some() {
+        settings
+            .update(cx, |_, w, _| {
+                w.resize(gpui::size(gpui::px(740.), gpui::px(520.)))
+            })
+            .unwrap();
+        handle
+            .update(cx, |d, _, cx| {
+                d.select_page(Page::Notifications, cx);
+                d.layout.dark = Some(false);
+                crate::controls::sync_appearance(Some(false));
+                cx.refresh_windows();
+            })
+            .unwrap();
+        wait(680).await;
+        settings
+            .update(cx, |_, w, _| {
+                let image = w.render_to_image().unwrap();
+                image
+                    .save(config().parent().unwrap().join("settings-narrow.png"))
+                    .unwrap();
+            })
+            .unwrap();
+    }
 }

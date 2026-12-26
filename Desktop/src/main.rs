@@ -16,6 +16,7 @@ mod frost;
 mod glass;
 use desktop_kit::gpu;
 mod audio_policy;
+mod experience;
 #[cfg(test)]
 mod icon_checks;
 mod input;
@@ -188,6 +189,7 @@ struct Desktop {
     attention: tray::Attention,
     maximized_notices: HashMap<isize, Task<()>>,
     island_messages: HashMap<isize, native::IslandMessage>,
+    demo_generation: u32,
     tray_press: Option<tray::Press>,
     tray_context: Option<Task<()>>,
     loading_tray: bool,
@@ -282,6 +284,8 @@ impl Desktop {
         let icon_paths = std::mem::take(&mut original.icons);
         theme::set_dark(layout.dark.unwrap_or_else(system::dark));
         theme::set_accent(Some(layout.accent.unwrap_or(controls::DEFAULT_ACCENT)));
+        layout.experience.apply();
+        let clock = layout.experience.clock();
         glass::set_tint(layout.glass_tint);
         glass::refresh_accessibility();
         cx.observe_window_activation(window, |d, w, cx| {
@@ -451,7 +455,7 @@ impl Desktop {
             menu: None,
             exporting_logs: false,
             log_status: None,
-            clock: system::time(),
+            clock,
             island: island::State::default(),
             power_choice: None,
             power_modes: power::Modes::default(),
@@ -493,6 +497,7 @@ impl Desktop {
             attention: Default::default(),
             maximized_notices: HashMap::new(),
             island_messages: HashMap::new(),
+            demo_generation: 0,
             tray_press: None,
             tray_context: None,
             loading_tray: false,
@@ -659,12 +664,15 @@ impl Desktop {
                                 d.refresh_bin(cx);
                             }
                         }
-                        if ticks.is_multiple_of(10) && !sliding {
-                            let now = system::time();
+                        if (d.layout.experience.seconds || ticks.is_multiple_of(5)) && !sliding {
+                            let now = d.layout.experience.clock();
                             if d.clock != now {
                                 d.clock = now;
                                 cx.emit(Redraw::Menu);
+                                if d.visible_settings_page(cx)==Some(Page::MenuBar){cx.emit(Redraw::Settings);}
                             }
+                        }
+                        if ticks.is_multiple_of(10) && !sliding {
                             if matches!(d.panel, Panel::Quick | Panel::Audio)
                                 || d.visible_settings_page(cx) == Some(Page::Sound)
                             {

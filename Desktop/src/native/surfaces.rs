@@ -361,6 +361,10 @@ pub(super) fn create(model: &Entity<Desktop>, cx: &mut App) -> bool {
             let state = model.clone();
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(area)),
+                #[cfg(test)]
+                display_id: (crate::display::EXTRA_SCREEN.get() != Some(&screen))
+                    .then(|| screen.id()),
+                #[cfg(not(test))]
                 display_id: Some(screen.id()),
                 window_background: WindowBackgroundAppearance::Transparent,
                 kind: if board {

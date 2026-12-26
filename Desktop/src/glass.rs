@@ -13,6 +13,7 @@ struct Appearance {
     solid: bool,
 }
 thread_local! {
+    static LOCAL_SOLID: Cell<bool> = const {Cell::new(false)};
     static APPEARANCE: Cell<Appearance> = const {Cell::new(Appearance{tint:DEFAULT_TINT,solid:false})};
 }
 
@@ -25,6 +26,10 @@ pub fn set_tint(value: Option<u8>) {
         tint: tint(value),
         ..APPEARANCE.get()
     });
+}
+
+pub fn local_solid(solid: bool) {
+    LOCAL_SOLID.set(solid);
 }
 
 pub fn refresh_accessibility() -> bool {
@@ -48,7 +53,9 @@ pub fn refresh_accessibility() -> bool {
         .is_ok()
     } && high.dwFlags.contains(HCF_HIGHCONTRASTON);
     let old = APPEARANCE.get();
-    let solid = contrast || crate::preferences::access("transparent", None).ok() == Some(false);
+    let solid = LOCAL_SOLID.get()
+        || contrast
+        || crate::preferences::access("transparent", None).ok() == Some(false);
     APPEARANCE.set(Appearance { solid, ..old });
     old.solid != solid
 }

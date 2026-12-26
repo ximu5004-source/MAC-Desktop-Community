@@ -1,8 +1,11 @@
 use std::time::Instant;
 
-/// One entrance per mounted element. GPUI's request_animation_frame notifies
-/// the current view. The overlay's view is also the model observed by every
-/// monitor, so queue only the window that actually contains the animation.
+pub(crate) fn reduced(cx: &gpui::App) -> bool {
+    cx.reduce_motion() || !desktop_kit::theme::motion_enabled()
+}
+
+/// The overlay's view is shared by every monitor. Queue only the window
+/// rendering this animation, keeping unrelated surfaces idle.
 pub(crate) fn enter(
     id: impl Into<gpui::ElementId>,
     duration_ms: u32,
@@ -13,7 +16,7 @@ pub(crate) fn enter(
     window.with_global_id(id.into(), |id, w| {
         w.with_element_state(id, |start, w| {
             let start = start.unwrap_or(now);
-            let progress = if cx.reduce_motion() || duration_ms == 0 {
+            let progress = if reduced(cx) || duration_ms == 0 {
                 1.
             } else {
                 (now.saturating_duration_since(start).as_secs_f32() * 1000. / duration_ms as f32)

@@ -945,7 +945,8 @@ impl Desktop {
                         .child(button("完成", A::AllApps(true), cx).bg(rgba(0x087fffe6))),
                 );
             } else {
-                let selection = animation::selection(w, self.favorites, cx.reduce_motion(), now);
+                let selection =
+                    animation::selection(w, self.favorites, crate::motion::reduced(cx), now);
                 let mut tabs = div()
                     .id("launch-tabs")
                     .absolute()

@@ -260,7 +260,7 @@ impl State {
         self.picking
     }
     fn progress(&self, original: &legacy::Original) -> (f32, f32, bool) {
-        if self.no_motion {
+        if self.no_motion || !theme::motion_enabled() {
             return (1., 1., false);
         }
         if let Some((start, from)) = self.closing {
@@ -366,7 +366,7 @@ impl Desktop {
         self.island.suppress_hover = f32::from(pos.y) <= 30.
             && (f32::from(pos.x) - self.screen[0] * 0.5).abs()
                 <= self.island.cap_width.get().max(126.) * 0.5;
-        if self.island.no_motion {
+        if self.island.no_motion || !theme::motion_enabled() {
             return false;
         }
         if self.island.closing.is_some() {
@@ -671,14 +671,16 @@ impl Desktop {
                     .justify_between()
                     .child(s.record())
             })
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(rgb(0xc2c2c9))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_size(px(11.))
-                    .child(date.to_owned()),
-            )
+            .when(!date.is_empty(), |v| {
+                v.child(
+                    div()
+                        .flex_none()
+                        .text_color(rgb(0xc2c2c9))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_size(px(11.))
+                        .child(date.to_owned()),
+                )
+            })
             .child(div().flex_none().child(time.to_owned()));
         let mut badge = div()
             .min_w_0()
@@ -729,20 +731,23 @@ impl Desktop {
         cap.when(s.playing(), |v| v.child(s.wave()))
     }
     fn playing_cap_width(&self) -> f32 {
-        if self.island.has_timer() {
+        let compact = self.layout.experience.no_date;
+        let expanded = self.layout.experience.seconds || self.layout.experience.twelve_hour;
+        let base: f32 = if self.island.has_timer() {
             260.
         } else if self.pending_tasks() > 0 {
             236.
         } else {
             200.
-        }
+        };
+        (base + if expanded { 36. } else { 0. } - if compact { 36. } else { 0. }).clamp(160., 260.)
     }
     pub(crate) fn island_cap_width(&self) -> Rc<Cell<f32>> {
         self.island.cap_width.clone()
     }
     /// The banner shares the capsule's background, hit bounds and width measurement.
     /// The date, active timer and playback state remain mounted throughout the transition.
-    fn readout_with_message(&self, message: Option<native::MessageFrame>) -> Div {
+    pub(crate) fn readout_with_message(&self, message: Option<native::MessageFrame>) -> Div {
         let cap = self.readout();
         let Some(native::MessageFrame { label, progress }) = message else {
             return cap;
@@ -882,7 +887,7 @@ impl Desktop {
         };
         let height = self.island_height();
         let width = cap + (520. - cap) * k;
-        let animate = !s.no_motion && !cx.reduce_motion();
+        let animate = !s.no_motion && !crate::motion::reduced(cx);
         let body_height = displayed_height(height, w, animate);
         let h = 26. + (body_height - 26.) * k;
         let tab_opacity = motion::enter(

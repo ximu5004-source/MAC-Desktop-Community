@@ -572,7 +572,7 @@ impl Attention {
         std::array::from_fn(|i| ids[i] && self.clients[i].active(now))
     }
     pub(crate) fn reduced(&self) -> bool {
-        self.reduced
+        self.reduced || !desktop_kit::theme::motion_enabled()
     }
     pub(crate) fn reveal_dock(&self, app: Messenger, now: Instant) -> bool {
         self.dock_pulse(app, now)
@@ -586,13 +586,13 @@ impl Attention {
     }
     pub fn animating(&self) -> bool {
         let now = Instant::now();
-        !self.reduced && self.clients.iter().any(|p| p.active(now))
+        !self.reduced() && self.clients.iter().any(|p| p.active(now))
     }
     pub fn flashing(&self, icon: &Item) -> bool {
         client(&icon.path, &icon.name).is_some_and(|i| self.clients[i].active(Instant::now()))
     }
     pub fn alpha(&self, icon: &Item) -> Option<f32> {
-        if self.reduced {
+        if self.reduced() {
             return None;
         }
         let pulse = &self.clients[client(&icon.path, &icon.name)?];

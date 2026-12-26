@@ -54,17 +54,6 @@ pub fn set_dark(on: bool) -> Res<()> {
     Ok(())
 }
 
-pub fn time() -> String {
-    let t = unsafe { GetLocalTime() };
-    format!(
-        "{}月{}日周{}  {:02}:{:02}",
-        t.wMonth,
-        t.wDay,
-        ["日", "一", "二", "三", "四", "五", "六"][t.wDayOfWeek as usize],
-        t.wHour,
-        t.wMinute
-    )
-}
 pub fn physical_memory() -> Option<(u64, u64)> {
     let mut m = MEMORYSTATUSEX {
         dwLength: size_of::<MEMORYSTATUSEX>() as _,

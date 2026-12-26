@@ -18,6 +18,9 @@ impl Appearance {
     }
 
     fn amount(&self, now: Instant) -> f32 {
+        if !theme::motion_enabled() && self.since.is_some() {
+            return 1.;
+        }
         self.since.map_or(0., |t| {
             (now.saturating_duration_since(t).as_secs_f32() / FADE.as_secs_f32()).min(1.)
         })
@@ -38,6 +41,9 @@ impl Desktop {
     }
 
     pub fn animate_widgets(&self, w: &mut Window) {
+        if !theme::motion_enabled() {
+            return;
+        }
         if self
             .widgets
             .appearance

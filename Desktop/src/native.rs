@@ -11,7 +11,7 @@ pub fn watch_preview(window: &Window) {
 }
 mod fullscreen;
 mod fullscreen_notices;
-pub(crate) use fullscreen_notices::{IslandMessage, MessageFrame};
+pub(crate) use fullscreen_notices::{IslandMessage, MessageFrame, demo_frame};
 mod game;
 mod notice_strip;
 pub use fullscreen::sync_fullscreen;
@@ -320,7 +320,13 @@ pub fn context(owner: isize, path: &str) -> windows::core::Result<()> {
     unsafe {
         let h = HWND(owner as _);
         let mut pidl = std::ptr::null_mut();
-        SHParseDisplayName(&desktop_kit::shell::parsing_name(path), None, &mut pidl, 0, None)?;
+        SHParseDisplayName(
+            &desktop_kit::shell::parsing_name(path),
+            None,
+            &mut pidl,
+            0,
+            None,
+        )?;
         let mut child = std::ptr::null_mut();
         let result = SHBindToParent::<IShellFolder>(pidl, Some(&mut child))
             .and_then(|parent| parent.GetUIObjectOf::<IContextMenu>(h, &[child], None));

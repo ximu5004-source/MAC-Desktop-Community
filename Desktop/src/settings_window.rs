@@ -29,7 +29,15 @@ pub(super) fn sidebar_expansion(open: bool, w: &mut Window, cx: &App) -> f32 {
     let now = cx.background_executor().now();
     w.with_global_id("settings-sidebar-motion".into(), |id, w| {
         w.with_element_state(id, |previous, w| {
-            let state = Slide::update(if cx.reduce_motion() { None } else { previous }, open, now);
+            let state = Slide::update(
+                if crate::motion::reduced(cx) {
+                    None
+                } else {
+                    previous
+                },
+                open,
+                now,
+            );
             let k = state.at(now);
             if k != state.to {
                 w.on_next_frame(|w, _| w.refresh());

@@ -31,7 +31,10 @@ impl Desktop {
             return;
         }
         if let Announcement::Messages(clients) = event {
-            self.announce_in_island(clients, cx);
+            let allowed = self.layout.experience.island_clients(clients);
+            if allowed.contains(&true) {
+                self.announce_in_island(allowed, cx);
+            }
             return;
         }
         let reduced = self.attention.reduced();
@@ -142,6 +145,44 @@ impl Envelope {
     }
 }
 
+/// Use the real envelope in Settings, with no Win32 toast, badge change,
+/// synthetic unread counts or access to any message data.
+pub(crate) fn demo_frame(
+    w: &mut Window,
+    cx: &gpui::App,
+    generation: u32,
+    clients: [bool; 3],
+) -> Option<MessageFrame> {
+    let label = message_label(clients)?;
+    w.with_global_id("island-example".into(), |key, w| {
+        w.with_element_state(
+            key,
+            |last: Option<(u32, &'static str, Envelope, Task<()>)>, w| {
+                let now = Instant::now();
+                let reduced = motion::reduced(cx);
+                let state = last
+                    .filter(|s| s.0 == generation && s.1 == label && s.2.reduced == reduced)
+                    .unwrap_or_else(|| {
+                        let animation = Envelope::begin(now, reduced, None);
+                        let wait = animation.release.saturating_duration_since(now);
+                        let task = w.spawn(cx, async move |cx| {
+                            cx.background_executor().timer(wait).await;
+                            let _ = cx.update(|w, _| w.refresh());
+                        });
+                        (generation, label, animation, task)
+                    });
+                let frame = state.2.sample(now).map(|progress| {
+                    if !reduced && (progress < 1. || now >= state.2.release) {
+                        w.on_next_frame(|w, _| w.refresh());
+                    }
+                    MessageFrame { label, progress }
+                });
+                (frame, state)
+            },
+        )
+    })
+}
+
 pub(crate) struct IslandMessage {
     clients: [bool; 3],
     animation: Envelope,
@@ -206,6 +247,7 @@ impl Desktop {
             let clients = self
                 .attention
                 .unacknowledged(message.clients, message.animation.start);
+            let clients = self.layout.experience.island_clients(clients);
             let retain = !self.layout.quiet_badges
                 && clients.contains(&true)
                 && message.animation.sample(now).is_some()
