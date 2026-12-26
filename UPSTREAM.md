@@ -1,38 +1,28 @@
-# MAC Desktop 1.0.0 源码出处
+# MAC Desktop 1.1 组件来源
 
-## Seelen UI 版本对照
+## 应用
 
-| 核对项 | [v2.3.6 · b1ac670](https://github.com/eythaann/Seelen-UI/tree/b1ac670ab86738708d296dde42536f66f2be7d2e) | [MAC UI 来源记录所列版本 · 3907ad6](https://github.com/eythaann/Seelen-UI/tree/3907ad68c08a49f71a6649c7d5dc3e61e74623f8) |
+| 源码 | 生成内容 | 与桌面的连接 |
 | --- | --- | --- |
-| Windows 夜间模式 | 全量存档中未检出 nightlight、bluelightreduction、CompactBinaryReader 或 cloudstore_unwrap 等标识 | 下表 7 个夜间模式辅助文件内容相同 |
-| 默认播放设备 | [media/domain.rs](https://github.com/eythaann/Seelen-UI/blob/v2.3.6/src/background/modules/media/domain.rs) 包含 IPolicyConfig，和本项目音频接口最长有 48 行连续相同的代码。文件整体不同 | 音频接口文件内容相同 |
-| GPU | 未找到同路径文件 | 未找到同路径文件 |
+| Desktop | mac-desktop.exe | 启动台、桌面、Dock、菜单栏、系统设置与通知 |
+| DesktopKit | desktop-kit | 界面控件、输入、窗口、用户配置和本机通信 |
+| Files | desktop-files.exe 和 desktop-files 库 | 文件窗口通过启动参数和进程间请求打开，桌面直接调用搜索库 |
+| Activity | desktop-activity.exe | 独立窗口及文件占用查询，按需提供只读的本机查询 |
 
-对照用于说明相同内容，不据此推断作者、移植先后或上游是否展示了同名界面。夜间模式指 Windows 屏幕色温，深色主题由外观设置控制。
+桌面延续 JONA 的 MAC Desktop 项目。以 [Arke](https://github.com/Koimsurai/Arke) 与 [Argus](https://github.com/Ray-lea/Argus) 为功能对照，新应用采用独立的数据结构、交互实现和本地接口。Rust 工作区不把旧版 Arke、Argus 或 MAC UI 的应用库作为编译依赖，安装包也不携带这些程序。保留旧配置中工具名称、路径与搜索别名，以便读取用户的既有选择。旧版本的来源记录见 [1.0.0 组件说明](https://github.com/ximu5004-source/MAC-Desktop-Community/blob/f423374/UPSTREAM.md)。
 
-桌面 [night.rs](Desktop/src/night.rs) 引用了 bond 和 cloudstore，[controls.rs](Desktop/src/controls.rs) 调用 night::get_enabled 和 night::set_enabled。[main.rs](Desktop/src/main.rs) 导入 audio_policy，[system.rs](Desktop/src/system.rs) 在 set_default 中使用 IPolicyConfig。[版本来源](MAC-UI/SOURCE-PROVENANCE.json) 和 [上游声明](MAC-UI/NOTICE.md) 随附。
+桌面的夜间模式使用有限的 Windows 数据格式识别，遇到未知格式时拒绝写入。音频默认设备通过 Windows 端点接口切换。两部分均依赖可能随系统更新而变化的 Windows 行为。应用内置图形位于 DesktopKit/assets。外部应用优先读取本机图标。
 
-## 编译依赖
+## 第三方基础组件
 
-[Desktop/Cargo.toml](Desktop/Cargo.toml) 直接链接 [arke-ui](Arke/crates/ui/Cargo.toml) 和 [desktop-app-icons](Arke-Tahoe-Glass/Arke/crates/app-icons/Cargo.toml)，两个工作区分别为 Arke 0.12.3 和 0.14.0。文件管理器可执行程序来自后者。Argus 是单独运行的程序，见 [Argus/SOURCE.md](Argus/SOURCE.md)。
+| 目录 | 来源 | 许可 |
+| --- | --- | --- |
+| Runtime/gpui-pre | [gpui-pre 0.3.14](https://crates.io/crates/gpui-pre/0.3.14) | Apache-2.0 |
+| Runtime/gpui-pre-windows | [gpui-pre-windows 0.3.14](https://crates.io/crates/gpui-pre-windows/0.3.14) | Apache-2.0 |
+| Runtime/accesskit_windows | [accesskit_windows 0.34.0](https://crates.io/crates/accesskit_windows/0.34.0) | MIT 或 Apache-2.0 |
 
-## 对照文件
+Runtime/UPSTREAM-PATCHES.md 记录 Windows 窗口合成、输入、重绘和可访问性补丁的来源。本分支还在 Windows 平台层处理了文件拖放与虚拟附件。这些修改随对应运行库使用其原有许可。
 
-下列路径相对于源码中的 MAC-UI 目录，Git blob 以仓库换行规范计算。对照版本为 3907ad68c08a49f71a6649c7d5dc3e61e74623f8。
+依赖版本以 Cargo.lock 为准。tools/Write-Notices.ps1 根据 Windows x64 目标的依赖信息、各包的许可材料、tools/notices 中的补充文件和 NSIS 发行包中的 COPYING 生成 THIRD-PARTY-NOTICES.txt。
 
-| 路径 | Git blob |
-| --- | --- |
-| [src/background/modules/system_settings/nightlight/bond/mod.rs](https://github.com/eythaann/Seelen-UI/blob/3907ad68c08a49f71a6649c7d5dc3e61e74623f8/src/background/modules/system_settings/nightlight/bond/mod.rs) | 5f1f6d266070ca9a03777b460155a38b5cd405ec |
-| [src/background/modules/system_settings/nightlight/bond/reader.rs](https://github.com/eythaann/Seelen-UI/blob/3907ad68c08a49f71a6649c7d5dc3e61e74623f8/src/background/modules/system_settings/nightlight/bond/reader.rs) | d086efd9f9cad023cf12bd7a33ba662e8b049fb2 |
-| [src/background/modules/system_settings/nightlight/bond/types.rs](https://github.com/eythaann/Seelen-UI/blob/3907ad68c08a49f71a6649c7d5dc3e61e74623f8/src/background/modules/system_settings/nightlight/bond/types.rs) | e3c6fe2b28dbff7082d735e1cdb6094785ce7ec8 |
-| [src/background/modules/system_settings/nightlight/bond/value.rs](https://github.com/eythaann/Seelen-UI/blob/3907ad68c08a49f71a6649c7d5dc3e61e74623f8/src/background/modules/system_settings/nightlight/bond/value.rs) | f65bc3d389a49c2874ca50fdf48a6ac92152fd92 |
-| [src/background/modules/system_settings/nightlight/bond/varint.rs](https://github.com/eythaann/Seelen-UI/blob/3907ad68c08a49f71a6649c7d5dc3e61e74623f8/src/background/modules/system_settings/nightlight/bond/varint.rs) | aeca69b2b95aa1857b8d3b5fd623eebe045b0013 |
-| [src/background/modules/system_settings/nightlight/bond/writer.rs](https://github.com/eythaann/Seelen-UI/blob/3907ad68c08a49f71a6649c7d5dc3e61e74623f8/src/background/modules/system_settings/nightlight/bond/writer.rs) | b199765c562b9b467fda1a78a57db1c49524ccd7 |
-| [src/background/modules/system_settings/nightlight/cloudstore.rs](https://github.com/eythaann/Seelen-UI/blob/3907ad68c08a49f71a6649c7d5dc3e61e74623f8/src/background/modules/system_settings/nightlight/cloudstore.rs) | 781602c92a42c8181ed720c018d5c8ca778e9baa |
-| [src/background/windows_api/undocumented/audio_policy_config.rs](https://github.com/eythaann/Seelen-UI/blob/3907ad68c08a49f71a6649c7d5dc3e61e74623f8/src/background/windows_api/undocumented/audio_policy_config.rs) | 3b2a3b1b8c370822062cbed2bb72ea9359fd8292 |
-
-## Arke 界面定制
-
-Arke 原作者为 Koimsurai。文件管理器基于 [Arke v0.14.0](https://github.com/Koimsurai/Arke/tree/9b32d3f2f003e0d6b50d49cf118b2f1f237bfdfc)，JONA 负责本版本的 Tahoe 风格界面美化与桌面整合，包括导航、工具栏、文件夹外观和玻璃效果。桌面还直接使用 Arke 的 Windows 窗框代码。详见 Arke-Tahoe-Glass/Arke/NOTICE。默认工具开关只切换打开方式，不删除编译时的依赖。
-
-本版发布页与对应源码位于 https://github.com/ximu5004-source/MAC-Desktop-Community/releases/tag/v1.0.0 。
+MAC Desktop 是独立的 Windows 应用，与 Apple、Microsoft 及引用的项目和应用厂商没有隶属关系。

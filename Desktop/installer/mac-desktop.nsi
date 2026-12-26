@@ -1,8 +1,7 @@
 Unicode true
 ManifestDPIAware true
 RequestExecutionLevel user
-SetCompressor /SOLID lzma
-SetCompressorDictSize 32
+SetCompressor /SOLID zlib
 SetDatablockOptimize on
 SetOverwrite on
 ShowInstDetails nevershow
@@ -14,19 +13,25 @@ ShowUninstDetails nevershow
 !include "x64.nsh"
 !include "WinVer.nsh"
 
-!define APP "MAC Desktop"
+!ifdef PREVIEW
+    !define APP "MAC Desktop 预览版"
+    !define ID "MACDesktopNativePreview"
+!else
+    !define APP "MAC Desktop"
+    !define ID "MACDesktopNative"
+!endif
 !define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
-!define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\MACDesktop"
+!define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${ID}"
 !define EXE "mac-desktop.exe"
 !define UNEXE "Uninstall MAC Desktop.exe"
-!define ICON_PATH "..\..\MAC-UI\src\static\icons\mac-ui\icon.ico"
+!define ICON_PATH "..\..\DesktopKit\assets\desktop.ico"
 !define MUI_ICON "${ICON_PATH}"
 !define MUI_UNICON "${ICON_PATH}"
 !define MUI_ABORTWARNING
 !define MUI_UNABORTWARNING
 Name "${APP} ${VERSION}"
 OutFile "${SETUP}"
-InstallDir "$LOCALAPPDATA\Programs\MAC Desktop"
+InstallDir "$LOCALAPPDATA\Programs\${APP}"
 BrandingText "MAC Desktop   |   Windows 11 x64"
 VIProductVersion "${WIN_VERSION}"
 VIAddVersionKey /LANG=2052 "ProductName" "${APP}"
@@ -37,7 +42,7 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "MAC Desktop contributors"
 VIAddVersionKey /LANG=2052 "OriginalFilename" "MAC-Desktop-${VERSION}-Windows-x64-Setup.exe"
 
 !define MUI_WELCOMEPAGE_TITLE "安装 MAC Desktop"
-!define MUI_WELCOMEPAGE_TEXT "版本 ${VERSION}  ·  Windows 11 x64$\r$\n$\r$\n安装桌面、顶栏、Dock、Arke 文件管理器和 Argus，仅供当前用户使用。$\r$\n$\r$\n安装不会修改开机启动项。启动新版前，请先退出原版 MAC UI 或正在运行的便携版。$\r$\n$\r$\n使用 Ctrl + Alt + Q 可退出 MAC Desktop，恢复 Windows 桌面。"
+!define MUI_WELCOMEPAGE_TEXT "版本 ${VERSION}  ·  Windows 11 x64$\r$\n$\r$\n安装桌面、顶栏、Dock、文件管理器和活动监视器，仅供当前用户使用。$\r$\n$\r$\n安装不会修改开机启动项。启动新版前，请先退出原版 MAC UI 或正在运行的便携版。$\r$\n$\r$\n使用 Ctrl + Alt + Q 可退出 MAC Desktop，恢复 Windows 桌面。"
 !insertmacro MUI_PAGE_WELCOME
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckDirectory
 !insertmacro MUI_PAGE_DIRECTORY
@@ -52,7 +57,7 @@ VIAddVersionKey /LANG=2052 "OriginalFilename" "MAC-Desktop-${VERSION}-Windows-x6
 !define MUI_FINISHPAGE_SHOWREADME_FUNCTION DesktopShortcut
 !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
 !insertmacro MUI_PAGE_FINISH
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "将移除 MAC Desktop、随附的 Arke 和 Argus、本安装版的快捷方式及开机启动项。个人设置、文件和独立安装的应用将保留。$\r$\n$\r$\n请先退出安装目录中的 Arke 和 Argus，并用 Ctrl + Alt + Q 退出 MAC Desktop。"
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "将移除桌面、文件管理器、活动监视器及本安装版注册的右键菜单、快捷方式和登录项。个人设置、文件和独立安装的应用将保留。$\r$\n$\r$\n请先退出文件管理器和活动监视器，并用 Ctrl + Alt + Q 退出桌面。"
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_UNPAGE_FINISH
@@ -123,7 +128,7 @@ FunctionEnd
     ${If} ${FileExists} "$INSTDIR\${File}"
         System::Call 'kernel32::CreateFileW(w "$INSTDIR\${File}",i 0x40000000,i 0,p 0,i 3,i 0,p 0)p.r0'
         ${If} $0 == -1
-            !insertmacro Refuse "文件 ${File} 正在使用或不可写。请先退出此目录中的 MAC Desktop、Arke 和 Argus，确认文件夹可写后重试。"
+            !insertmacro Refuse "文件 ${File} 正在使用或不可写。请先退出此目录中的 MAC Desktop、文件管理器和活动监视器，确认文件夹可写后重试。"
         ${EndIf}
         System::Call 'kernel32::CloseHandle(p r0)'
     ${EndIf}
@@ -142,8 +147,8 @@ FunctionEnd
 Section "MAC Desktop"
     Call CheckDirectory
     !insertmacro CheckUnlocked "${EXE}"
-    !insertmacro CheckUnlocked "arke.exe"
-    !insertmacro CheckUnlocked "argus.exe"
+    !insertmacro CheckUnlocked "desktop-files.exe"
+    !insertmacro CheckUnlocked "desktop-activity.exe"
     !insertmacro CheckUnlocked "${UNEXE}"
     SetOutPath "$INSTDIR"
     File /r "${PAYLOAD}\*.*"
@@ -183,9 +188,27 @@ FunctionEnd
 
 Section "Uninstall"
     !insertmacro CheckUnlocked "${EXE}"
-    !insertmacro CheckUnlocked "arke.exe"
-    !insertmacro CheckUnlocked "argus.exe"
+    !insertmacro CheckUnlocked "desktop-files.exe"
+    !insertmacro CheckUnlocked "desktop-activity.exe"
     SetOutPath "$TEMP"
+    ; Each tool verifies the saved executable path. Never remove bindings
+    ; left by a standalone copy, or strand the default folder action.
+    ${If} ${FileExists} "$INSTDIR\desktop-files.exe"
+        ClearErrors
+        ExecWait '"$INSTDIR\desktop-files.exe" --remove-folder-menu' $0
+        ${If} ${Errors}
+        ${OrIf} $0 != 0
+            !insertmacro Refuse "未能还原文件夹打开方式。请在文件管理器的系统集成中检查并关闭本副本的菜单，然后重试。"
+        ${EndIf}
+    ${EndIf}
+    ${If} ${FileExists} "$INSTDIR\desktop-activity.exe"
+        ClearErrors
+        ExecWait '"$INSTDIR\desktop-activity.exe" --remove-login' $0
+        ${If} ${Errors}
+        ${OrIf} $0 != 0
+            !insertmacro Refuse "未能移除活动监视器登录项。请检查该程序的启动设置，然后重试。"
+        ${EndIf}
+    ${EndIf}
     ; Only delete known files from this package. Preserve all user-created files.
     !include "${REMOVE_FILES}"
     ReadRegDWORD $0 HKCU "${UNKEY}" "DesktopShortcut"
@@ -197,10 +220,10 @@ Section "Uninstall"
         Delete "$SMPROGRAMS\${APP}.lnk"
     ${EndIf}
     ; A portable copy may own the same value. Match the entire quoted command.
-    ReadRegStr $0 HKCU "${RUNKEY}" "${APP}"
+    ReadRegStr $0 HKCU "${RUNKEY}" "MAC Desktop"
     StrCpy $1 '"$INSTDIR\${EXE}"'
     ${If} $0 S== $1
-        DeleteRegValue HKCU "${RUNKEY}" "${APP}"
+        DeleteRegValue HKCU "${RUNKEY}" "MAC Desktop"
     ${EndIf}
     Delete "$INSTDIR\${UNEXE}"
     DeleteRegKey HKCU "${UNKEY}"

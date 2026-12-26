@@ -18,7 +18,7 @@ impl Browser {
         self.filter = 0;
         self.revision = self.revision.wrapping_add(1);
     }
-    #[cfg(test)]
+    #[cfg(all(test, feature = "visual-tests"))]
     pub(crate) fn loaded_flags(&self) -> Option<usize> {
         self.flags.as_ref().map(HashMap::len)
     }

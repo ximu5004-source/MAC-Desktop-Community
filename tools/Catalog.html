@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>设置索引 · MAC Desktop</title>
+<style>
+:root{color-scheme:light dark;--base:#f5f5f7;--ink:#181b21;--muted:#5f6570;--blue:#0864ce;--paper:#fff;--line:#e4e5e8;--tint:#e4effe}
+@media(prefers-color-scheme:dark){:root{--base:#161618;--ink:#f6f7fb;--muted:#b0b5c0;--blue:#72b4ff;--paper:#232426;--line:#36383e;--tint:#1d3c5e}}
+*{box-sizing:border-box}
+body{max-width:974px;margin:auto;padding:48px 4vw 90px;font:15px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif;color:var(--ink);background:var(--base)}
+header{font-weight:650;color:var(--muted);display:flex;align-items:center;gap:10px}
+a{margin-left:auto;text-decoration:none;color:var(--blue)}
+svg{fill:none;stroke:currentColor;stroke-width:1.7;flex:none}
+h1{font:700 clamp(29px,5vw,40px)/1.1 "Segoe UI","Microsoft YaHei UI",sans-serif;margin:34px 0 8px;letter-spacing:-1px}
+p,small,footer{color:var(--muted)}p{margin:0}
+section{position:sticky;top:0;margin:14px -4px 0;padding:13px 4px;background:var(--base);z-index:1}
+label{display:flex;align-items:center;color:var(--muted);padding:0 14px;background:var(--paper);border-radius:14px;flex:1;border:1px solid var(--line);min-width:152px;gap:8px}
+label:focus-within{outline:2px solid var(--blue);outline-offset:2px}
+button,select,input{font:inherit;border:none;color:inherit;background:transparent}
+input{width:100%;min-width:0;height:43px;outline:none;color:var(--ink)}select{max-width:145px;background:var(--paper);border:1px solid var(--line);padding:8px 10px;border-radius:14px}
+.controls{display:flex;gap:10px}
+nav{display:flex;gap:5px;overflow-x:auto;scrollbar-width:thin;margin:14px -3px 0;padding:3px}
+button{font-size:14px;cursor:pointer;white-space:nowrap;border-radius:22px;padding:6px 13px}
+button span{opacity:.8;font-variant-numeric:tabular-nums;margin-left:6px}
+button:hover{background:var(--tint)}button[aria-pressed=true]{background:#0864ce;color:white}
+footer{margin:4px 4px 12px;font-size:13px}
+main{background:var(--paper);border-radius:18px;padding:0 20px}
+article{display:grid;grid-template-columns:1fr auto;align-items:center;gap:16px;padding:14px 0}
+article+article{border-top:1px solid var(--line)}
+strong{display:block;font-weight:600}
+em{font-size:13px;font-style:normal;background:var(--base);color:var(--muted);padding:3px 10px;border-radius:12px}
+em[data-mode="1"],em[data-mode="2"]{color:var(--blue);background:var(--tint)}
+#empty{padding:4em 8px;text-align:center}
+@media(max-width:550px){body{padding-top:24px}label{padding:0 9px}select{max-width:34%}main{padding:0 12px}article{gap:6px}em{font-size:12px}button{padding:5px 9px}}
+</style>
+<header><svg width="22" height="22" viewBox="0 0 24 24"><path d="M3 4h18v13H3zM8 21h8M12 17v4"/></svg> MAC Desktop <a href="使用说明.html">使用说明 ↗</a></header>
+<h1>设置索引</h1>
+<p>按关键词查找对应设置。部分功能取决于 Windows 版本、设备和账户权限。</p>
+<section>
+<div class="controls">
+<label><svg width="19" height="19" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.8"/><path d="m15 15 6 6"/></svg><input aria-label="搜索设置" type="search" placeholder="搜索设置或关键词" autocomplete="off"></label>
+<select aria-label="设置分类"><option value="">全部分类</option></select>
+</div>
+<nav aria-label="操作方式"></nav>
+</section>
+<footer role="status" aria-live="polite"></footer>
+<main></main><p id="empty" hidden>没有符合条件的设置。请缩短关键词或切换分类。</p>
+<noscript>请启用 JavaScript 或打开 MAC Desktop 的“全部设置”。此清单可离线使用。</noscript>
+<script>
+'use strict';
+const entries=/* catalogue */[];
+const labels=['全部','直接开关','应用内页面','Windows 管理','待接入'];
+const node=(name,txt)=>{const el=document.createElement(name);el.textContent=txt;return el};
+const search=document.querySelector('input'),category=document.querySelector('select'),nav=document.querySelector('nav'),list=document.querySelector('main');
+for(const group of new Set(entries.map(item=>item[0]))) category.add(new Option(group,group));
+let selected=0;
+const filters=labels.map((text,index)=>{
+    const button=node('button',text);
+    button.append(node('span',''));
+    button.onclick=()=>{selected=index; render()};
+    nav.append(button);
+    return button;
+});
+const keys=entries.map(([group,page,title,hints,,route])=>[group,page,title,hints,route].join(' ').toLowerCase());
+function render(){
+    const words=search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const counts=labels.map(()=>0),fragment=document.createDocumentFragment();
+    entries.forEach(([group,page,title,,mode,route],i)=>{
+        if((category.value && group!==category.value)||!words.every(w=>keys[i].includes(w))) return;
+        counts[0]++; counts[mode]++;
+        if(selected && mode!==selected) return;
+        const row=document.createElement('article'),info=document.createElement('div'),tag=node('em',labels[mode]);
+        if(entries[i][6]) tag.textContent='桌面 / Windows';
+        info.append(node('strong',title),node('small',[group,page].filter((s,n,a)=>s!==title&&n===a.indexOf(s)).join('  ›  ')));
+        tag.dataset.mode=mode;
+        if(mode===3 || entries[i][6]) tag.title=route;
+        row.append(info,tag);fragment.append(row);
+    });
+    list.replaceChildren(fragment);
+    filters.forEach((btn,index)=>{
+        btn.setAttribute('aria-pressed',String(selected===index));
+        btn.lastChild.textContent=counts[index];
+    });
+    document.querySelector('footer').textContent='显示 '+counts[selected]+' 项，共 '+entries.length+' 项';
+    document.querySelector('#empty').hidden=counts[selected]>0;
+    const header=document.querySelector('section');
+    if(header.getBoundingClientRect().top<=0)window.scrollTo(0,document.querySelector('footer').offsetTop-header.offsetHeight);
+}
+search.oninput=category.onchange=render;
+render();
+</script></html>
