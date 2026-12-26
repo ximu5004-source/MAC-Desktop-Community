@@ -31,14 +31,15 @@ fn index(app: Messenger) -> Option<usize> {
     match app {
         Messenger::WeChat => Some(0),
         Messenger::WeCom => Some(1),
-        _ => None,
+        Messenger::Feishu => Some(2),
+        Messenger::DingTalk => None,
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Announcement {
     System,
-    Messages([bool; 2]),
+    Messages([bool; 3]),
 }
 
 pub(crate) struct Update {
@@ -52,12 +53,14 @@ pub(super) fn client(path: &str, name: &str) -> Option<usize> {
         Some(1)
     } else if wechat_file(path) {
         Some(0)
+    } else if Messenger::from_path(path) == Some(Messenger::Feishu) {
+        Some(2)
     } else if wecom_label(name) {
         Some(1)
     } else if wechat_label(name) {
         Some(0)
     } else {
-        None
+        Messenger::from_label(name).and_then(index)
     }
 }
 
@@ -350,12 +353,13 @@ impl Drop for Watch {
 }
 #[derive(Default)]
 pub struct Attention {
-    clients: [Pulse; 2],
+    clients: [Pulse; 3],
     known: Option<std::collections::HashSet<(Option<usize>, u32, i64)>>,
     system_arrival: bool,
+    fresh_toasts: [bool; 3],
     revealing: bool,
     watch: Option<Watch>,
-    visible: [Option<Instant>; 2],
+    visible: [Option<Instant>; 3],
     reduced: bool,
 }
 impl Attention {
@@ -432,6 +436,7 @@ impl Attention {
                     .any(|key| key.0 == Some(id) && !previous.contains(key))
             {
                 state.arrival(now);
+                self.fresh_toasts[id] = true;
                 state.toast = Some(now + PULSE);
             }
             if !current.iter().any(|key| key.0 == Some(id)) {
@@ -442,7 +447,7 @@ impl Attention {
     }
     pub(crate) fn titles(&mut self, tasks: &[shell::Task], previous: &[shell::Task]) {
         let now = Instant::now();
-        let mut present = [false; 2];
+        let mut present = [false; 3];
         CHAT_WINDOWS.with_borrow_mut(|handles| {
             handles.clear();
             for task in tasks {
@@ -472,13 +477,13 @@ impl Attention {
             }
         }
     }
-    pub(crate) fn reported_counts(&self) -> [(dock_apps::Messenger, Option<u32>); 2] {
-        use dock_apps::Messenger::{WeChat, WeCom};
-        let [chat, work] = self
+    pub(crate) fn reported_counts(&self) -> [(dock_apps::Messenger, Option<u32>); 3] {
+        use dock_apps::Messenger::{Feishu, WeChat, WeCom};
+        let [chat, work, feishu] = self
             .clients
             .each_ref()
             .map(|p| p.previous.and_then(Unread::positive));
-        [(WeChat, chat), (WeCom, work)]
+        [(WeChat, chat), (WeCom, work), (Feishu, feishu)]
     }
     pub(super) fn tray(&mut self, icons: &[Item]) -> bool {
         let mut changed = false;
@@ -528,13 +533,14 @@ impl Attention {
             .each_ref()
             .map(|p| p.burst.filter(|_| p.active(now)));
         let changed = active != self.visible;
-        let new = active
-            .iter()
-            .zip(self.visible)
-            .any(|(&current, previous)| current.is_some() && current != previous);
+        // Do not replay another client's earlier pulse when a new message arrives.
+        let toasts = std::mem::take(&mut self.fresh_toasts);
+        let arrivals = std::array::from_fn(|i| {
+            active[i].is_some() && (toasts[i] || active[i] != self.visible[i])
+        });
         let system = std::mem::take(&mut self.system_arrival);
-        let announcement = if new {
-            Some(Announcement::Messages(active.map(|p| p.is_some())))
+        let announcement = if arrivals.contains(&true) {
+            Some(Announcement::Messages(arrivals))
         } else {
             system.then_some(Announcement::System)
         };
@@ -555,16 +561,15 @@ impl Attention {
         let Announcement::Messages(ids) = announcement else {
             return Some("有新通知");
         };
-        let now = Instant::now();
-        match (
-            ids[0] && self.clients[0].active(now),
-            ids[1] && self.clients[1].active(now),
-        ) {
-            (true, true) => Some("微信、企业微信 · 新消息"),
-            (true, false) => Some("微信 · 新消息"),
-            (false, true) => Some("企业微信 · 新消息"),
-            _ => None,
-        }
+        message_label(self.active_clients(ids, Instant::now()))
+    }
+    // A temporary disappearance from Explorer's tray or the notification history
+    // is not an acknowledgement. Keep the five-second read time independent of it.
+    pub(crate) fn unacknowledged(&self, ids: [bool; 3], since: Instant) -> [bool; 3] {
+        std::array::from_fn(|i| ids[i] && self.clients[i].acknowledged.is_none_or(|at| at < since))
+    }
+    fn active_clients(&self, ids: [bool; 3], now: Instant) -> [bool; 3] {
+        std::array::from_fn(|i| ids[i] && self.clients[i].active(now))
     }
     pub(crate) fn reduced(&self) -> bool {
         self.reduced
@@ -599,6 +604,20 @@ impl Attention {
     }
 }
 
+/// A closed set of public labels. Never include sender, message body or account data.
+pub(crate) fn message_label(ids: [bool; 3]) -> Option<&'static str> {
+    match ids {
+        [true, false, false] => Some("微信 · 新消息"),
+        [false, true, false] => Some("企业微信 · 新消息"),
+        [false, false, true] => Some("飞书 · 新消息"),
+        [true, true, false] => Some("微信、企业微信 · 新消息"),
+        [true, false, true] => Some("微信、飞书 · 新消息"),
+        [false, true, true] => Some("企业微信、飞书 · 新消息"),
+        [true, true, true] => Some("微信、企业微信、飞书 · 新消息"),
+        _ => None,
+    }
+}
+
 fn opacity(elapsed: Duration) -> f32 {
     const MIN: f32 = 0.22;
     let phase = elapsed.subsec_nanos() as f32 / 1_000_000_000.;
@@ -627,6 +646,75 @@ mod tests {
             assert_eq!(unread(tip).activity(), count);
         }
     }
+    #[test]
+    fn feishu_matches_paths_localized_names_and_separate_bursts() {
+        use super::Announcement::Messages;
+        for (path, name) in [
+            (r"C:\Apps\Lark.exe", "workspace"),
+            ("Feishu.exe", ""),
+            ("", "飞书 - 通知"),
+            ("", "Lark"),
+            ("", "飛書"),
+        ] {
+            assert_eq!(client(path, name), Some(2));
+        }
+        assert_eq!(client("", "飞书文档"), None);
+        assert_eq!(client("LarkHelper.exe", ""), None);
+        assert_eq!(client("Lark.exe", "微信"), Some(2));
+        let mut state = Attention::default();
+        let t = Instant::now();
+        state.clients[0].alert(t);
+        assert_eq!(
+            state.update(t).announcement,
+            Some(Messages([true, false, false]))
+        );
+        state.clients[2].tooltip(Some(Unread::None), t);
+        state.clients[2].tooltip(Some(Unread::Count(2)), t);
+        assert_eq!(
+            state.update(t).announcement,
+            Some(Messages([false, false, true]))
+        );
+        assert_eq!(
+            state.reported_counts()[2],
+            (super::Messenger::Feishu, Some(2))
+        );
+        assert!(state.update(t).announcement.is_none());
+        assert_eq!(
+            state.label(Messages([true, false, true])),
+            Some("微信、飞书 · 新消息")
+        );
+        state.open("Lark.exe", "");
+        assert_eq!(state.label(Messages([false, false, true])), None);
+    }
+
+    #[test]
+    fn privacy_safe_label_even_when_a_toast_reuses_its_id() {
+        let note = |created| Notice {
+            id: 3,
+            name: "飞书".into(),
+            title: "private contact".into(),
+            text: "private message".into(),
+            target: None,
+            created,
+        };
+        let mut a = Attention::default();
+        a.notices(&[note(1)]);
+        assert!(a.update(Instant::now()).announcement.is_none());
+        a.notices(&[note(2)]);
+        let event = a.update(Instant::now()).announcement.unwrap();
+        assert_eq!(a.label(event), Some("飞书 · 新消息"));
+        a.notices(&[note(2)]);
+        assert!(a.update(Instant::now()).announcement.is_none());
+        a.notices(&[note(3)]);
+        assert_eq!(a.update(Instant::now()).announcement, Some(event));
+        let start = Instant::now();
+        a.notices(&[]);
+        let feishu = [false, false, true];
+        assert_eq!(a.unacknowledged(feishu, start), feishu);
+        a.open("Feishu.exe", "");
+        assert_eq!(a.unacknowledged(feishu, start), [false; 3]);
+    }
+
     #[test]
     fn only_explicit_unread_counts_make_a_badge() {
         for (tip, count) in [
@@ -674,7 +762,7 @@ mod tests {
         let mut a = Attention::default();
         a.notices(&[note(1, "微信")]);
         assert!(!a.clients[0].active(Instant::now()));
-        let fresh = [note(2, "微信"), note(3, "企业微信")];
+        let fresh = [note(2, "微信"), note(3, "企业微信"), note(4, "飞书")];
         a.notices(&fresh);
         let now = Instant::now();
         assert!(
@@ -721,7 +809,7 @@ mod tests {
         a.notices(&[note("微信", 1, 81)]);
         let event = a.update(Instant::now());
         assert!(event.changed);
-        assert_eq!(event.announcement, Some(Messages([true, false])));
+        assert_eq!(event.announcement, Some(Messages([true, false, false])));
         assert!(a.dock_pulse(Messenger::WeChat, Instant::now()).is_some());
         assert!(a.dock_pulse(Messenger::WeCom, Instant::now()).is_none());
         a.notices(&[note("微信", 1, 81)]);
@@ -743,7 +831,7 @@ mod tests {
         a.clients[0].alert(t);
         let event = a.update(t);
         assert!(event.changed);
-        assert_eq!(event.announcement, Some(Messages([true, true])));
+        assert_eq!(event.announcement, Some(Messages([true, true, false])));
         assert!(a.reported_counts().iter().all(|x| x.1.is_none()));
         a.reduced = true;
         assert!(!a.animating());
@@ -765,7 +853,10 @@ mod tests {
         a.clients[1].tooltip(Some(Unread::Hint), t);
         assert!(a.update(t).announcement.is_none());
         a.clients[1].tooltip(Some(Unread::Count(3)), t);
-        assert_eq!(a.update(t).announcement, Some(Messages([false, true])));
+        assert_eq!(
+            a.update(t).announcement,
+            Some(Messages([false, true, false]))
+        );
         assert!(a.update(t + PULSE).changed);
         assert!(!a.update(t + PULSE).changed);
     }
@@ -801,7 +892,7 @@ mod tests {
         a.titles(&next, &old);
         assert_eq!(
             a.update(Instant::now()).announcement,
-            Some(super::Announcement::Messages([false, true]))
+            Some(super::Announcement::Messages([false, true, false]))
         );
         a.titles(&old, &next);
         assert!(a.update(Instant::now()).announcement.is_none());

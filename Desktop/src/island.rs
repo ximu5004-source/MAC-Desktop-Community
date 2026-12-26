@@ -740,9 +740,67 @@ impl Desktop {
     pub(crate) fn island_cap_width(&self) -> Rc<Cell<f32>> {
         self.island.cap_width.clone()
     }
-    pub fn island_cap(&self, cx: &Context<Self>) -> impl IntoElement {
+    /// The banner shares the capsule's background, hit bounds and width measurement.
+    /// The date, active timer and playback state remain mounted throughout the transition.
+    fn readout_with_message(&self, message: Option<native::MessageFrame>) -> Div {
+        let cap = self.readout();
+        let Some(native::MessageFrame { label, progress }) = message else {
+            return cap;
+        };
+        let text_width: f32 = label
+            .chars()
+            .map(|ch| if ch.is_ascii() { 4. } else { 12. })
+            .sum();
+        let width = (text_width + 37.) * progress;
+        div()
+            .flex_none()
+            .flex()
+            .h(px(26.))
+            .items_center()
+            .bg(rgb(0x030305))
+            .rounded_full()
+            .overflow_hidden()
+            .child(cap)
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(width))
+                    .overflow_hidden()
+                    .opacity(progress)
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .h(px(15.))
+                            .pl(px(9.))
+                            .border_l_1()
+                            .border_color(rgb(0x39393e))
+                            .whitespace_nowrap()
+                            .font_family("Microsoft YaHei UI")
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(px(12.))
+                            .text_color(rgb(0xffffff))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .size(px(7.))
+                                    .rounded_full()
+                                    .bg(rgb(0xff453a)),
+                            )
+                            .child(div().flex_none().child(label)),
+                    ),
+            )
+    }
+
+    pub fn island_cap(
+        &self,
+        message: Option<native::MessageFrame>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let width = self.island_cap_width();
-        self.readout()
+        self.readout_with_message(message)
             .id("clock")
             .occlude()
             .cursor_pointer()
@@ -810,6 +868,7 @@ impl Desktop {
         height.min(self.screen[1] - 12.)
     }
     pub fn island_view(&self, w: &mut Window, cx: &Context<Self>) -> AnyElement {
+        let message = native::overlay_screen().and_then(|m| self.island_message(m.handle, w));
         let s = &self.island;
         let (k, opacity, moving) = s.progress(&self.original);
         if moving {
@@ -986,7 +1045,7 @@ impl Desktop {
                     .flex()
                     .justify_center()
                     .child(
-                        self.readout()
+                        self.readout_with_message(message)
                             .id("collapse-island")
                             .relative()
                             .child(

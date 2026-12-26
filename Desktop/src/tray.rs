@@ -1033,7 +1033,8 @@ mod tests {
             attention.reported_counts(),
             [
                 (super::Messenger::WeChat, Some(4)),
-                (super::Messenger::WeCom, Some(3))
+                (super::Messenger::WeCom, Some(3)),
+                (super::Messenger::Feishu, None)
             ]
         );
         icons.pop();

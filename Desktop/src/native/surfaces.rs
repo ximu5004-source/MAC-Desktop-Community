@@ -674,7 +674,7 @@ impl Render for Surface {
                 Role::Menu => {
                     let mode = super::fullscreen::menu_mode(screen.handle);
                     frame
-                        .child(self.menu.render(d, mode, w, cx))
+                        .child(self.menu.render(d, screen.handle, mode, w, cx))
                         .into_any_element()
                 }
                 Role::Dock if !super::fullscreen::edge_allowed(screen.handle) => {

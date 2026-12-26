@@ -11,6 +11,7 @@ pub fn watch_preview(window: &Window) {
 }
 mod fullscreen;
 mod fullscreen_notices;
+pub(crate) use fullscreen_notices::{IslandMessage, MessageFrame};
 mod game;
 mod notice_strip;
 pub use fullscreen::sync_fullscreen;

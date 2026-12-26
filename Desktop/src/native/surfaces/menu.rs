@@ -57,6 +57,7 @@ impl Presentation {
     pub(super) fn render(
         &mut self,
         desktop: &mut Desktop,
+        monitor: isize,
         mode: MenuMode,
         window: &mut Window,
         cx: &Context<Desktop>,
@@ -68,6 +69,18 @@ impl Presentation {
         let keep =
             !hidden || (mode == MenuMode::Maximized && !desktop.layout.hide_island_with_menu);
         let cap = self.island.update(keep, reduced, now);
+        let expanded_here = desktop.panel == Panel::Island
+            && crate::native::overlay_screen().is_none_or(|s| s.handle == monitor);
+        let message = if expanded_here {
+            None
+        } else {
+            desktop.island_message(monitor, window)
+        };
+        let cap = if expanded_here {
+            0.
+        } else {
+            cap.max(message.map_or(0., |m| m.progress))
+        };
         if mode == MenuMode::Fullscreen {
             let empty = Mask::default();
             if self.region.borrow().as_ref() != Some(&empty)
@@ -86,11 +99,11 @@ impl Presentation {
 
         let region = self.region.clone();
         let measured = desktop.island_cap_width();
-        let draw_cap = cap > 0. && desktop.panel != Panel::Island;
+        let draw_cap = cap > 0.;
         div()
             .absolute()
             .inset_0()
-            .child(desktop.menu_frame(sides, cap, cx))
+            .child(desktop.menu_frame(sides, cap, message, cx))
             // This canvas runs after the capsule has measured its exact width.
             // Keep side controls out of the input region once they disappear.
             .child(

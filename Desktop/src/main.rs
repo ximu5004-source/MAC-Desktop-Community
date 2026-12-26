@@ -197,6 +197,7 @@ struct Desktop {
     tray_reloading: bool,
     attention: tray::Attention,
     maximized_notices: HashMap<isize, Task<()>>,
+    island_messages: HashMap<isize, native::IslandMessage>,
     tray_press: Option<tray::Press>,
     tray_context: Option<Task<()>>,
     loading_tray: bool,
@@ -514,6 +515,7 @@ impl Desktop {
             tray_reloading: false,
             attention: Default::default(),
             maximized_notices: HashMap::new(),
+            island_messages: HashMap::new(),
             tray_press: None,
             tray_context: None,
             loading_tray: false,
@@ -639,6 +641,9 @@ impl Desktop {
                         // A single trailing check catches transitions completed after the
                         // event. No task enumeration or fullscreen scan on idle ticks.
                         d.check_modes(false, moved, cx);
+                        if !d.island_messages.is_empty() {
+                            d.prune_island_messages(now, cx);
+                        }
                         if let Some(event) = attention.announcement {
                             d.announce_maximized(event, cx);
                         }

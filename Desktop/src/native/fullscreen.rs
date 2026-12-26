@@ -29,6 +29,7 @@ struct Visibility {
     // Only a native maximize may change the monitor's work area. A player
     // covered by another app can also obstruct the Dock, but needs no resize.
     released: BTreeSet<isize>,
+    maximized: BTreeSet<isize>,
 }
 
 impl Visibility {
@@ -36,6 +37,10 @@ impl Visibility {
         self.detected
             .get(&id)
             .filter(|&&mode| !self.keep_bars || mode == Mode::Maximized)
+    }
+
+    fn accepts_messages(&self, id: isize) -> bool {
+        self.maximized.contains(&id) && !is_fullscreen(self.detected.get(&id))
     }
 
     fn menu(&self, id: isize) -> MenuMode {
@@ -62,7 +67,7 @@ pub(super) enum MenuMode {
 }
 
 thread_local! {
-    static SCREENS: RefCell<Visibility> = const { RefCell::new(Visibility { detected: BTreeMap::new(), keep_bars: false, released: BTreeSet::new() }) };
+    static SCREENS: RefCell<Visibility> = const { RefCell::new(Visibility { detected: BTreeMap::new(), keep_bars: false, released: BTreeSet::new(), maximized: BTreeSet::new() }) };
 }
 
 fn covers_work(frame: RECT, work: RECT, scale: f32) -> bool {
@@ -78,6 +83,9 @@ fn is_fullscreen(mode: Option<&Mode>) -> bool {
 }
 pub(super) fn edge_allowed(monitor: isize) -> bool {
     SCREENS.with_borrow(|screens| !is_fullscreen(screens.mode(monitor)))
+}
+pub(super) fn accepts_messages(monitor: isize) -> bool {
+    SCREENS.with_borrow(|state| state.accepts_messages(monitor))
 }
 pub(super) fn menu_mode(monitor: isize) -> MenuMode {
     SCREENS.with_borrow(|screens| screens.menu(monitor))
@@ -181,6 +189,7 @@ impl Observed {
         Visibility {
             detected: self.screens,
             keep_bars: settings.keep_bars_in_fullscreen,
+            maximized: self.maximized.clone(),
             released: if settings.keep_menu_when_maximized {
                 BTreeSet::new()
             } else {
@@ -464,6 +473,13 @@ pub fn sync_fullscreen(desktop: &mut Desktop, cx: &mut Context<Desktop>) {
         );
     }
     SCREENS.replace(screens);
+    let previous = desktop.island_messages.len();
+    desktop
+        .island_messages
+        .retain(|id, _| accepts_messages(*id));
+    if desktop.island_messages.len() != previous {
+        desktop.refresh_island_messages(cx);
+    }
     update_reservations(&reservations);
     if menu_changed {
         desktop
@@ -531,6 +547,9 @@ mod tests {
                     ..Default::default()
                 };
                 let vis = seen.visibility(&settings);
+                assert!(vis.accepts_messages(1));
+                assert!(!vis.accepts_messages(2));
+                assert!(!vis.accepts_messages(3));
                 assert_eq!(vis.menu_hidden(1), !keep_menu);
                 assert_eq!(vis.menu_hidden(2), !keep_full);
                 assert!(!vis.menu_hidden(3));

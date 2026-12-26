@@ -65,6 +65,45 @@ fn visible_cues() -> usize {
     n
 }
 
+fn capsule(cx: &mut AsyncApp, id: isize, label: &str) -> i32 {
+    let menu = cx
+        .update(|cx| {
+            cx.windows().into_iter().find_map(|h| {
+                let view = h.downcast::<Surface>()?;
+                let s = view.read(cx).ok()?;
+                (s.screen.handle == id && s.role == Role::Menu).then_some(view)
+            })
+        })
+        .unwrap();
+    menu.update(cx, |s, w, _| {
+        let mut bounds = RECT::default();
+        unsafe { GetWindowRgnBox(HWND(s.raw as _), &mut bounds) };
+        let width = bounds.right - bounds.left;
+        assert!(
+            (bounds.left + bounds.right - s.screen.width).abs() <= 2,
+            "off-centre {bounds:?}"
+        );
+        #[cfg(not(feature = "visual-tests"))]
+        let _ = (w, label);
+        #[cfg(feature = "visual-tests")]
+        if std::env::var_os("MAC_DESKTOP_CAPTURE_CAP").is_some() {
+            let image = w.render_to_image().unwrap();
+            let mut image = image::DynamicImage::ImageRgba8(image);
+            image = image.crop_imm(
+                image.width().saturating_sub(680) / 2,
+                0,
+                680,
+                image.height(),
+            );
+            image
+                .save(config().parent().unwrap().join(format!("cap-{label}.png")))
+                .unwrap();
+        }
+        width
+    })
+    .unwrap()
+}
+
 fn bars(cx: &mut AsyncApp, full: isize) {
     check_bars(cx, full, full, full);
 }
@@ -230,28 +269,58 @@ pub(super) async fn run(handle: WindowHandle<Desktop>, frame: isize, cx: &mut As
             assert!(!saved.keep_bars_in_fullscreen && !saved.hide_dock_on_maximize());
             check_bars(cx, 0, if keep { 0 } else { id }, 0);
         }
+        let base = capsule(cx, id, "idle");
+        let send = |cx: &mut AsyncApp, number: u32, names: &[&str]| {
+            let batch = names
+                .iter()
+                .enumerate()
+                .map(|(j, name)| crate::system::Notice {
+                    id: 1000 + 10 * number + j as u32,
+                    name: (*name).into(),
+                    title: "private sender".into(),
+                    text: "private body".into(),
+                    target: None,
+                    created: number as i64,
+                })
+                .collect::<Vec<_>>();
+            handle
+                .update(cx, |d, _, _| d.attention.notices(&batch))
+                .unwrap();
+        };
+        send(cx, 1, &["微信"]);
+        wait(600).await;
+        assert_eq!(visible_cues(), 0, "chat still spawned a native strip");
+        let wechat = capsule(cx, id, "wechat");
+        assert!(wechat > base + 55, "{wechat} vs {base}");
         handle
             .update(cx, |d, _, _| {
-                d.attention.notices(&[crate::system::Notice {
-                    id: 100 + i as u32,
-                    name: "微信".into(),
-                    title: String::new(),
-                    text: String::new(),
-                    target: None,
-                    created: 119,
-                }])
+                assert_eq!(d.island_messages.len(), 1);
+                assert!(d.island_messages.contains_key(&id));
             })
             .unwrap();
-        wait(540).await;
-        assert_eq!(visible_cues(), 1);
-        check_bars(cx, 0, id, 0);
-        println!("maximized display={i} switch_clicks=2 persisted=true dock_visible=true cue=true");
+        wait(4350).await;
+        assert_eq!(capsule(cx, id, "hold"), wechat);
+        wait(1060).await;
+        assert_eq!(capsule(cx, id, "restored"), base);
+        send(cx, 2, &["飞书", "企业微信"]);
+        wait(610).await;
+        let both = capsule(cx, id, "pair");
+        assert!(both > wechat);
+        assert_eq!(visible_cues(), 0);
+        println!(
+            "maximized display={i} switch_clicks=2 persisted=true base={base} wechat={wechat} feishu_wecom={both} duration_checked=true"
+        );
         // Go directly from a maximized editor with a live cue to an edge-to-edge
         // WS_POPUP. The old cue has not yet reached its natural expiration.
         set(id, false);
         wait(900).await;
         bars(cx, id);
         assert_eq!(visible_cues(), 0, "an existing cue survived fullscreen");
+        assert!(
+            handle
+                .update(cx, |d, _, _| d.island_messages.is_empty())
+                .unwrap()
+        );
         for keep in [true, false] {
             let button = crate::controls::FULLSCREEN_BUTTON
                 .get()
@@ -307,6 +376,7 @@ pub(super) async fn run(handle: WindowHandle<Desktop>, frame: isize, cx: &mut As
         wait(900).await;
         check_bars(cx, 0, id, id);
         assert_eq!(visible_cues(), 0, "fullscreen cue replayed on exit");
+        assert_eq!(capsule(cx, id, "after-fullscreen"), base);
         queue_edge(cx, id);
         wait(550).await;
         check_bars(cx, 0, id, 0);

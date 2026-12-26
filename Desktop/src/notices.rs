@@ -288,9 +288,9 @@ impl Desktop {
                                     d.layout.quiet_badges = !d.layout.quiet_badges;
                                     d.save();
                                     d.report(if d.layout.quiet_badges {
-                                        "已隐藏顶栏和 Dock 通知角标"
+                                        "已隐藏灵动岛提醒和通知角标"
                                     } else {
-                                        "已显示顶栏和 Dock 通知角标"
+                                        "已显示灵动岛提醒和通知角标"
                                     });
                                     cx.notify();
                                 })),
@@ -311,7 +311,7 @@ impl Desktop {
                                 }),
                         ),
                 )
-                .when(quiet, |d| d.child(sub("已隐藏顶栏通知角标")))
+                .when(quiet, |d| d.child(sub("已隐藏灵动岛提醒和通知角标")))
                 .map(|s| motion::popover(self.panel, 41., w, cx, s))
                 .when_some(self.dismiss_issue.clone(), |d, msg| d.child(sub(msg)));
         let now = chrono::Utc::now().timestamp();

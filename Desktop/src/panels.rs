@@ -211,15 +211,26 @@ impl Desktop {
             })
     }
     pub fn bar(&mut self, cx: &Context<Self>) -> AnyElement {
-        self.menu_frame(1., 1., cx)
+        self.menu_frame(
+            1.,
+            if self.panel == Panel::Island { 0. } else { 1. },
+            None,
+            cx,
+        )
     }
 
-    pub(crate) fn menu_frame(&mut self, sides: f32, cap: f32, cx: &Context<Self>) -> AnyElement {
+    pub(crate) fn menu_frame(
+        &mut self,
+        sides: f32,
+        cap: f32,
+        message: Option<native::MessageFrame>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let mut root = div().absolute().left_0().right_0().top_0().h(px(33.));
         if sides > 0. {
             root = root.child(self.menu_controls(sides, cx));
         }
-        if cap > 0. && self.panel != Panel::Island {
+        if cap > 0. {
             root = root.child(
                 div()
                     .absolute()
@@ -228,7 +239,7 @@ impl Desktop {
                     .items_center()
                     .justify_center()
                     .opacity(cap)
-                    .child(self.island_cap(cx)),
+                    .child(self.island_cap(message, cx)),
             );
         }
         root.into_any_element()
