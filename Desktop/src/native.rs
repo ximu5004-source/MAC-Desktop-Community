@@ -39,10 +39,9 @@ use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
         Storage::FileSystem::*,
-        System::Com::CoTaskMemFree,
         UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
-    core::{HSTRING, PCSTR, w},
+    core::{HSTRING, w},
 };
 thread_local! {
     static TASKS_CHANGED: Cell<bool> = const { Cell::new(false) };
@@ -315,55 +314,6 @@ pub fn drives() -> Vec<DriveSpace> {
         }
     }
     list
-}
-pub fn context(owner: isize, path: &str) -> windows::core::Result<()> {
-    unsafe {
-        let h = HWND(owner as _);
-        let mut pidl = std::ptr::null_mut();
-        SHParseDisplayName(
-            &desktop_kit::shell::parsing_name(path),
-            None,
-            &mut pidl,
-            0,
-            None,
-        )?;
-        let mut child = std::ptr::null_mut();
-        let result = SHBindToParent::<IShellFolder>(pidl, Some(&mut child))
-            .and_then(|parent| parent.GetUIObjectOf::<IContextMenu>(h, &[child], None));
-        CoTaskMemFree(Some(pidl.cast()));
-        let context = result?;
-        let mut p = POINT::default();
-        GetCursorPos(&mut p)?;
-        let menu = CreatePopupMenu()?;
-        let result = context
-            .QueryContextMenu(menu, 0, 1, 0x7fff, CMF_NORMAL)
-            .ok()
-            .and_then(|_| {
-                let cmd = TrackPopupMenu(
-                    menu,
-                    TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                    p.x,
-                    p.y,
-                    None,
-                    h,
-                    None,
-                )
-                .0;
-                if cmd > 0 {
-                    let info = CMINVOKECOMMANDINFO {
-                        cbSize: size_of::<CMINVOKECOMMANDINFO>() as _,
-                        hwnd: h,
-                        lpVerb: PCSTR((cmd - 1) as usize as _),
-                        nShow: SW_SHOWNORMAL.0,
-                        ..Default::default()
-                    };
-                    context.InvokeCommand(&info)?;
-                }
-                Ok(())
-            });
-        let _ = DestroyMenu(menu);
-        result
-    }
 }
 pub fn open_notifications() {
     unsafe {

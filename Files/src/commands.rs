@@ -540,15 +540,19 @@ impl Browser {
                 if !files.is_empty()
                     && let Some(hwnd) = ui::hwnd(w)
                 {
-                    // Avoid entering a nested Shell message loop while this entity is mutably borrowed.
-                    let weak = cx.weak_entity();
-                    w.defer(cx, move |_, cx| {
-                        let r = native::show_menu(hwnd, &files);
+                    let request = desktop_files::menu_host::Request::capture(hwnd, files);
+                    cx.spawn(async move |weak, cx| {
+                        let r = match request {
+                            Ok(req) => req.open().await,
+                            Err(e) => Err(e),
+                        };
                         let _ = weak.update(cx, |s, cx| {
-                            s.report(r, cx);
-                            s.refresh(cx)
+                            if s.report(r, cx) == Some(true) {
+                                s.refresh(cx)
+                            }
                         });
                     })
+                    .detach();
                 }
             }
             ShowFolder => {

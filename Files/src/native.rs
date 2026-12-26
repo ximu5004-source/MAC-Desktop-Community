@@ -1,4 +1,4 @@
-//! Shell interoperability. UI thread for native menus and OLE drag/drop;
+//! Shell interoperability. UI thread for OLE drag/drop;
 //! blocking file launches, property probes, and thumbnails on COM workers.
 use crate::jobs::Transfer;
 use anyhow::{Context, Result, ensure};
@@ -14,7 +14,7 @@ use windows::{
         System::{Com::*, DataExchange::RegisterClipboardFormatW, Memory::*, Ole::*},
         UI::{Shell::*, WindowsAndMessaging::*},
     },
-    core::{Interface, PCSTR, PCWSTR},
+    core::{Interface, PCWSTR},
 };
 pub fn apartment<T>(job: impl FnOnce() -> T) -> T {
     struct Joined;
@@ -61,48 +61,6 @@ pub fn properties(owner: Option<HWND>, files: &[PathBuf]) -> Result<()> {
         unsafe { SHObjectProperties(owner, SHOP_FILEPATH, &parsing_name(&files[0]), None).ok()? }
     } else {
         unsafe { SHMultiFileProperties(&file_selection(files)?, 0)? }
-    }
-    Ok(())
-}
-pub fn show_menu(owner: HWND, paths: &[PathBuf]) -> Result<()> {
-    let selection = file_selection(paths)?;
-    let items: IShellItemArray = unsafe { SHCreateShellItemArrayFromDataObject(&selection)? };
-    let handler: IContextMenu = unsafe { items.BindToHandler(None, &BHID_SFUIObject)? };
-    let mut point = POINT::default();
-    struct Popup(HMENU);
-    impl Drop for Popup {
-        fn drop(&mut self) {
-            unsafe {
-                let _ = DestroyMenu(self.0);
-            }
-        }
-    }
-    unsafe {
-        GetCursorPos(&mut point)?;
-        let menu = Popup(CreatePopupMenu()?);
-        handler
-            .QueryContextMenu(menu.0, 0, 1, 0x6fff, CMF_NORMAL)
-            .ok()?;
-        let answer = TrackPopupMenu(
-            menu.0,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            point.x,
-            point.y,
-            None,
-            owner,
-            None,
-        )
-        .0;
-        if (1..=0x6fff).contains(&answer) {
-            let command = CMINVOKECOMMANDINFO {
-                cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32,
-                hwnd: owner,
-                lpVerb: PCSTR((answer as usize - 1) as *const u8),
-                nShow: SW_SHOWNORMAL.0,
-                ..Default::default()
-            };
-            handler.InvokeCommand(&command)?;
-        }
     }
     Ok(())
 }

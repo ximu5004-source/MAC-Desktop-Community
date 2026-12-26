@@ -23,6 +23,7 @@ pub mod model;
 
 pub mod listing;
 
+pub mod menu_host;
 pub mod native;
 
 pub mod preview;

@@ -658,10 +658,25 @@ impl Desktop {
                 shell::reveal(&p)
             }
             A::ShellMenu(p) => {
-                let owner = self.main_handle;
-                Self::shell_dialog(cx, move || {
-                    native::context(owner, &p).map_err(|e| e.to_string())
-                });
+                let request = desktop_files::menu_host::Request::capture(
+                    windows::Win32::Foundation::HWND(self.main_handle as _),
+                    vec![p.into()],
+                );
+                cx.spawn(async move |weak, cx| {
+                    let result = match request {
+                        Ok(request) => request.open().await,
+                        Err(e) => Err(e),
+                    };
+                    let _ = weak.update(cx, |d, cx| match result {
+                        Ok(true) => d.refresh_desktop_files(cx),
+                        Ok(false) => {}
+                        Err(e) => {
+                            d.report(e.to_string());
+                            cx.notify()
+                        }
+                    });
+                })
+                .detach();
                 Ok(())
             }
             A::CopyPath(p) => {

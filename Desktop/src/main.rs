@@ -1364,6 +1364,12 @@ impl Desktop {
 
 fn main() {
     let args = std::env::args().collect::<Vec<_>>();
+    if args
+        .get(1)
+        .is_some_and(|a| a == desktop_files::menu_host::HOST)
+    {
+        std::process::exit(desktop_files::menu_host::host())
+    }
     if args.get(1).is_some_and(|a| a == "--export-logs") {
         diagnostics::export_cli(args.iter().any(|a| a == "--no-open"));
         return;

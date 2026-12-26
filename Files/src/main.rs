@@ -165,6 +165,12 @@ impl Start {
 }
 fn main() {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if args
+        .first()
+        .is_some_and(|a| a == desktop_files::menu_host::HOST)
+    {
+        std::process::exit(desktop_files::menu_host::host())
+    }
     if args.first().is_some_and(|a| a == "--remove-folder-menu") {
         if integration::uninstall().is_err() {
             std::process::exit(1)
