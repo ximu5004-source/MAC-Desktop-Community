@@ -149,28 +149,10 @@ pub(super) async fn transitions(handle: WindowHandle<Desktop>, cx: &mut AsyncApp
     }
     println!("widget_focus changes=4 regions={} stable=true", solid.len());
     for (view, _, _) in boards.iter().filter(|(_, primary, _)| !primary) {
-        use gpui::{MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, point, px};
+        let point = gpui::point(gpui::px(490.), gpui::px(300.));
         for _ in 0..8 {
             view.update(cx, |_, w, cx| {
-                let position = point(px(490.), px(300.));
-                w.dispatch_event(
-                    PlatformInput::MouseDown(MouseDownEvent {
-                        position,
-                        button: MouseButton::Left,
-                        click_count: 1,
-                        ..Default::default()
-                    }),
-                    cx,
-                );
-                w.dispatch_event(
-                    PlatformInput::MouseUp(MouseUpEvent {
-                        position,
-                        button: MouseButton::Left,
-                        click_count: 1,
-                        ..Default::default()
-                    }),
-                    cx,
-                );
+                crate::test_input::press(w, cx, point, gpui::MouseButton::Left, false)
             })
             .unwrap();
             delay(65).await;

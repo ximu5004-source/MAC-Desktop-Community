@@ -77,28 +77,28 @@ impl Layout {
         if self.windows_files {
             "文件资源管理器"
         } else {
-            "Arke"
+            "文件管理器"
         }
     }
     pub fn open_manager_label(&self) -> &'static str {
         if self.windows_files {
             "打开文件资源管理器"
         } else {
-            "打开 Arke"
+            "打开文件管理器"
         }
     }
     pub fn monitor_name(&self) -> &'static str {
         if self.windows_task_manager {
             "Windows 任务管理器"
         } else {
-            "活动监视器 · Argus"
+            "活动监视器"
         }
     }
     pub fn monitor_target(&self) -> &'static str {
         if self.windows_task_manager {
             "taskmgr.exe"
         } else {
-            crate::shell::ARGUS
+            crate::shell::ACTIVITY
         }
     }
     pub fn close_explorer_at_login(&self) -> bool {

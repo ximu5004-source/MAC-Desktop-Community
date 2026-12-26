@@ -360,7 +360,7 @@ mod tests {
                     index: 1,
                     path: path.to_owned(),
                     click: AppClick::Primary(0),
-                    arke: false,
+                    is_files: false,
                 }
                 .read(path, &[]);
                 assert!(snapshot.running);

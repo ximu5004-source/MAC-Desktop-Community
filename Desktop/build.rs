@@ -1,7 +1,7 @@
 fn main() {
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=desktop.rc");
-    println!("cargo:rerun-if-changed=../MAC-UI/src/static/icons/mac-ui/icon.ico");
+    println!("cargo:rerun-if-changed=../DesktopKit/assets/desktop.ico");
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     let revision = env!("CARGO_PKG_VERSION_PRE")
         .rsplit('.')

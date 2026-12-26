@@ -15,7 +15,7 @@ pub enum Action {
     Page(Page),
     Open(String),
     EmptyBin,
-    Arke,
+    FileManager,
     Search(String),
     Folder(String),
     CurrentFolder,
@@ -267,12 +267,12 @@ impl Desktop {
             A::Keyboard(_) => "action.keyboard",
             A::Open(_) => "action.open",
             A::EmptyBin => "action.empty_bin",
-            A::Arke | A::Search(_) | A::Folder(_) | A::CurrentFolder
+            A::FileManager | A::Search(_) | A::Folder(_) | A::CurrentFolder
                 if self.layout.windows_files =>
             {
                 "action.explorer"
             }
-            A::Arke | A::Search(_) | A::Folder(_) | A::CurrentFolder => "action.arke",
+            A::FileManager | A::Search(_) | A::Folder(_) | A::CurrentFolder => "action.files",
             A::Device(_) => "action.device",
             A::TestDisplay | A::KeepDisplay(_) | A::Choose(_) => "action.display",
             A::Task(..) | A::CloseWindow(_) | A::QuitApp(_) => "action.window",
@@ -321,7 +321,7 @@ impl Desktop {
                 self.show(Panel::Settings, w, cx);
                 Ok(())
             }
-            A::Arke => {
+            A::FileManager => {
                 self.show(Panel::Home, w, cx);
                 shell::file_manager(None, None)
             }
@@ -406,7 +406,7 @@ impl Desktop {
             A::CloseWindow(task) => shell::close_window(&task),
             A::Open(p)
                 if !self.layout.windows_files
-                    && shell::is_arke(self.targets.get(&p).unwrap_or(&p)) =>
+                    && shell::is_manager(self.targets.get(&p).unwrap_or(&p)) =>
             {
                 self.show(Panel::Home, w, cx);
                 shell::file_manager(None, None)
@@ -833,7 +833,7 @@ impl Desktop {
                 list
             }
             "文件" => vec![
-                item(self.layout.open_manager_label(), A::Arke),
+                item(self.layout.open_manager_label(), A::FileManager),
                 item("新建桌面文件夹", A::NewFolder),
                 item("搜索文件    F2", A::Panel(Panel::Search)),
                 item("下载项目", A::Folder(shell::downloads())),
@@ -890,8 +890,8 @@ impl Desktop {
                 item("打开回收站", A::Open(shell::RECYCLE_BIN.into())),
                 item("清空回收站…", A::EmptyBin),
             ],
-            "Arke" => vec![
-                item(self.layout.open_manager_label(), A::Arke),
+            "文件管理器" => vec![
+                item(self.layout.open_manager_label(), A::FileManager),
                 item("搜索文件", A::Panel(Panel::Search)),
                 item("下载", A::Open(shell::downloads())),
             ],
@@ -921,11 +921,11 @@ impl Desktop {
                     if self.layout.windows_files {
                         "搜索文件    F2"
                     } else {
-                        "Arke 搜索    F2"
+                        "搜索文件    F2"
                     },
                     A::Panel(Panel::Search),
                 ),
-                item(self.layout.open_manager_label(), A::Arke),
+                item(self.layout.open_manager_label(), A::FileManager),
                 item(
                     self.layout.monitor_name(),
                     A::Open(self.layout.monitor_target().into()),
@@ -1057,7 +1057,7 @@ impl Desktop {
             );
         }
         items.push(item("复制路径", A::CopyPath(path.clone())));
-        if !self.layout.windows_files && Path::new(p).is_absolute() && shell::arke().is_some() {
+        if !self.layout.windows_files && Path::new(p).is_absolute() && shell::manager_exe().is_some() {
             items.push(item("属性", A::Properties(path.clone())));
             items.push(item("Windows 属性…", A::WindowsProperties(path.clone())));
         } else {

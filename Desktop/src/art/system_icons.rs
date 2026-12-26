@@ -32,8 +32,8 @@ impl SystemIcon {
     }
     fn source(self) -> &'static [u8] {
         match self {
-            Self::Finder => include_bytes!("../../assets/MacTahoe/file-manager.svg"),
-            Self::Settings => include_bytes!("../../assets/MacTahoe/preferences-system.svg"),
+            Self::Finder => include_bytes!("../../../DesktopKit/assets/finder.svg"),
+            Self::Settings => include_bytes!("../../../DesktopKit/assets/settings.svg"),
         }
     }
     pub fn image(self) -> Picture {
@@ -97,7 +97,7 @@ mod tests {
             Some(SystemIcon::Settings)
         );
         for path in [
-            r"D:\Program Files\Arke\arke.exe",
+            r"D:\Program Files\Arke\desktop-files.exe",
             r"D:\Other\explorer.exe",
             r"D:\Other\SystemSettings.exe",
             r"设置.lnk",

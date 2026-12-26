@@ -3,7 +3,7 @@ use super::*;
 pub struct ScrollRegion {
     last: Cell<usize>,
     handle: ScrollHandle,
-    drag: arke_ui::scrollbar::ScrollbarDrag,
+    drag: desktop_kit::scrollbar::ScrollbarDrag,
 }
 impl ScrollRegion {
     pub fn wrap(&self, content: Stateful<Div>, key: usize, fill: bool) -> Div {
@@ -17,7 +17,7 @@ impl ScrollRegion {
             .min_h_0()
             .when(fill, |v| v.flex_1())
             .child(content.track_scroll(&self.handle))
-            .child(arke_ui::scrollbar::scrollbar(
+            .child(desktop_kit::scrollbar::scrollbar(
                 self.handle.clone(),
                 self.drag.clone(),
             ))
@@ -250,8 +250,8 @@ mod navigation_tests {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Toggle {
-    ArkeFiles,
-    ArgusTasks,
+    BuiltInFiles,
+    BuiltInTasks,
     Taskbar,
     GlobalShortcuts,
     RegisteredHotkeysOnly,
@@ -288,12 +288,12 @@ impl Toggle {
     pub fn name(self) -> &'static str {
         match self {
             Taskbar => "隐藏 Windows 任务栏",
-            ArkeFiles => "使用 Arke 作为文件管理器",
-            ArgusTasks => "使用 Argus 作为任务管理器",
+            BuiltInFiles => "使用内置文件管理器",
+            BuiltInTasks => "使用内置活动监视器",
             GlobalShortcuts => "全局快捷键",
             RegisteredHotkeysOnly => "仅使用 Ctrl + Alt 快捷键",
             Start => "按 Win 键打开启动台",
-            Search => "按 Win + S 使用 Arke 搜索",
+            Search => "按 Win + S 搜索文件",
             InputSwitcher => "按 Win + 空格直接切换输入法",
             CloseExplorerOnStart => "启动桌面时关闭资源管理器窗口",
             Snap => "整理盒吸附网格",
@@ -558,8 +558,8 @@ impl Desktop {
     fn state_at(&self, t: Toggle, binding: Option<readouts::Binding>) -> Option<bool> {
         match t {
             Taskbar => Some(!self.layout.keep_taskbar),
-            ArkeFiles => Some(!self.layout.windows_files),
-            ArgusTasks => Some(!self.layout.windows_task_manager),
+            BuiltInFiles => Some(!self.layout.windows_files),
+            BuiltInTasks => Some(!self.layout.windows_task_manager),
             GlobalShortcuts => Some(!self.layout.disable_global_shortcuts),
             RegisteredHotkeysOnly => Some(self.layout.registered_hotkeys_only),
             Start => Some(!self.layout.keep_start),
@@ -618,8 +618,8 @@ impl Desktop {
                     native::taskbar(old)
                 }
             }
-            ArkeFiles | ArgusTasks => {
-                if t == ArkeFiles {
+            BuiltInFiles | BuiltInTasks => {
+                if t == BuiltInFiles {
                     self.layout.windows_files = old;
                     self.search_generation += 1;
                     self.hits.clear();
@@ -628,7 +628,7 @@ impl Desktop {
                     self.layout.windows_task_manager = old;
                 }
                 shell::configure_tools(&self.layout);
-                if t == ArkeFiles && !self.preview {
+                if t == BuiltInFiles && !self.preview {
                     native::routing(&self.layout);
                 }
                 cx.emit(Redraw::Menu);
@@ -729,8 +729,8 @@ impl Desktop {
         if matches!(
             t,
             Taskbar
-                | ArkeFiles
-                | ArgusTasks
+                | BuiltInFiles
+                | BuiltInTasks
                 | AutoHide
                 | HideWhenMaximized
                 | HideMenuWhenMaximized
@@ -780,10 +780,10 @@ impl Desktop {
                 let _ = weak.update(cx, |d, cx| d.toggle_at(t, binding, cx));
             });
         let caption = match t {
-            ArkeFiles if value => "用 Arke 打开文件夹、回收站、文件位置和属性。",
-            ArkeFiles => "使用 Windows 资源管理器，Win + S 交给 Windows。",
-            ArgusTasks if value => "从顶栏、灵动岛和设置打开活动监视器。系统快捷键保持不变。",
-            ArgusTasks => "从顶栏、灵动岛和设置打开 Windows 任务管理器。",
+            BuiltInFiles if value => "用内置文件管理器打开文件夹、回收站、文件位置和属性。",
+            BuiltInFiles => "使用 Windows 资源管理器，Win + S 交给 Windows。",
+            BuiltInTasks if value => "从顶栏、灵动岛和设置打开活动监视器。系统快捷键保持不变。",
+            BuiltInTasks => "从顶栏、灵动岛和设置打开 Windows 任务管理器。",
             HideMenuWhenMaximized => "仅隐藏窗口所在显示器的顶栏，窗口还原后重新显示。",
             HideBarsInFullscreen => "全屏和无边框游戏中同时隐藏灵动岛和桌面提醒，触碰边缘不唤出。",
             KeepIslandVisible => "仅在窗口最大化并隐藏顶栏时生效。",

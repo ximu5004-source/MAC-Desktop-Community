@@ -170,7 +170,7 @@ impl Desktop {
                 display_id: target,
                 window_background: WindowBackgroundAppearance::Transparent,
                 window_min_size: Some(size(px(740.), px(520.))),
-                window_decorations: Some(arke_ui::chrome::DECORATIONS),
+                window_decorations: Some(desktop_kit::chrome::DECORATIONS),
                 titlebar: Some(TitlebarOptions {
                     title: Some("MAC Desktop 设置".into()),
                     appears_transparent: true,

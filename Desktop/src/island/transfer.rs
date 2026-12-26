@@ -1,44 +1,13 @@
 use super::*;
+use desktop_kit::shell::file_selection as data;
 use windows::{
     Win32::{
-        Foundation::{E_INVALIDARG, HWND},
-        System::{
-            Com::{CoTaskMemFree, IDataObject},
-            Ole::{DROPEFFECT_COPY, OleFlushClipboard, OleSetClipboard},
-        },
-        UI::Shell::{
-            BHID_DataObject, Common::ITEMIDLIST, SHCreateShellItemArrayFromIDLists, SHDoDragDrop,
-            SHParseDisplayName,
-        },
+        Foundation::HWND,
+        System::Ole::{DROPEFFECT_COPY, OleFlushClipboard, OleSetClipboard},
+        UI::Shell::SHDoDragDrop,
     },
-    core::{HSTRING, Result},
+    core::Result,
 };
-
-struct Ids(Vec<*const ITEMIDLIST>);
-impl Drop for Ids {
-    fn drop(&mut self) {
-        for id in self.0.drain(..) {
-            unsafe { CoTaskMemFree(Some(id.cast())) }
-        }
-    }
-}
-fn data(paths: &[PathBuf]) -> Result<IDataObject> {
-    if paths.is_empty() {
-        return Err(E_INVALIDARG.into());
-    }
-    let mut ids = Ids(Vec::with_capacity(paths.len()));
-    unsafe {
-        for path in paths {
-            if !path.is_absolute() || path.as_os_str().as_encoded_bytes().contains(&0) {
-                return Err(E_INVALIDARG.into());
-            }
-            let mut id = std::ptr::null_mut();
-            SHParseDisplayName(&HSTRING::from(path.as_os_str()), None, &mut id, 0, None)?;
-            ids.0.push(id);
-        }
-        SHCreateShellItemArrayFromIDLists(&ids.0)?.BindToHandler(None, &BHID_DataObject)
-    }
-}
 pub(super) fn copy(paths: &[PathBuf]) -> Result<()> {
     let files = data(paths)?;
     unsafe {
@@ -157,7 +126,7 @@ mod tests {
             {
                 let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
                 let object =
-                    data(&[here.join("Cargo.toml"), here.join("src").join("island.rs")]).unwrap();
+                    data(&[here.join("Cargo.toml"), here.join("src/island.rs")]).unwrap();
                 let format = FORMATETC {
                     cfFormat: CF_HDROP.0,
                     dwAspect: DVASPECT_CONTENT.0,

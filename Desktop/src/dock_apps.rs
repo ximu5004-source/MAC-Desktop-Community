@@ -236,7 +236,7 @@ fn route(
     {
         return Route::Activate(t.clone());
     }
-    if tray_count == 1 && is_app(target) && !chrome(target) && !shell::is_arke(target) {
+    if tray_count == 1 && is_app(target) && !chrome(target) && !shell::is_manager(target) {
         return Route::Tray;
     }
     if !is_app(target) || tray_count > 0 || running() {
@@ -290,8 +290,8 @@ impl Desktop {
     }
     pub fn dock_target<'a>(&'a self, path: &'a str) -> &'a str {
         let target = self.targets.get(path).map_or(path, String::as_str);
-        if !self.layout.windows_files && shell::is_arke(target) {
-            self.bundled_arke
+        if !self.layout.windows_files && shell::is_manager(target) {
+            self.bundled_manager
                 .as_deref()
                 .and_then(Path::to_str)
                 .unwrap_or(target)
@@ -380,8 +380,8 @@ impl Desktop {
             self.show(crate::Panel::Home, w, cx);
             return;
         }
-        let arke = matches!(action, Action::Arke);
-        if arke && self.layout.windows_files {
+        let is_files = matches!(action, Action::FileManager);
+        if is_files && self.layout.windows_files {
             self.window_requests.cancel();
             // Use folder windows only. Explorer also owns the taskbar, desktop
             // and unrelated notification icons, none of which is a launch target.
@@ -401,12 +401,12 @@ impl Desktop {
             self.dispatch(action, w, cx);
             return;
         }
-        if matches!(action, Action::Folder(_)) || (!arke && path.is_none()) {
+        if matches!(action, Action::Folder(_)) || (!is_files && path.is_none()) {
             self.dispatch(action, w, cx);
             return;
         }
         let Some(path) = path
-            .or_else(|| self.bundled_arke.as_deref().and_then(Path::to_str))
+            .or_else(|| self.bundled_manager.as_deref().and_then(Path::to_str))
             .map(str::to_owned)
         else {
             self.dispatch(action, w, cx);
@@ -417,7 +417,7 @@ impl Desktop {
                 index,
                 path,
                 click,
-                arke,
+                is_files,
             },
             w,
             cx,
@@ -428,7 +428,7 @@ impl Desktop {
             index,
             path,
             click,
-            arke,
+            is_files,
         } = snapshot.press;
         let middle = click == AppClick::Middle;
         if let Some(target) = snapshot.link {
@@ -493,7 +493,7 @@ impl Desktop {
         if !middle
             && group.is_empty()
             && !chrome(&target)
-            && !shell::is_arke(&target)
+            && !shell::is_manager(&target)
             && (tray.len() > 1
                 || (tray.is_empty() && icons.iter().any(|item| item.ambiguous_for(&target))))
         {
@@ -509,8 +509,8 @@ impl Desktop {
                 || self.tasks.iter().any(|t| t.matches(&target))
                 || snapshot.running
         });
-        let open = if arke || (!self.layout.windows_files && shell::is_arke(&target)) {
-            Action::Arke
+        let open = if is_files || (!self.layout.windows_files && shell::is_manager(&target)) {
+            Action::FileManager
         } else {
             Action::Open(path.clone())
         };
@@ -519,7 +519,7 @@ impl Desktop {
                 let (window, minimize) = window_action(&group, &task, click);
                 Action::Task(window, minimize)
             }
-            Route::Tray if !middle && !arke => Action::DockTray(tray[0].clone(), target, path),
+            Route::Tray if !middle && !is_files => Action::DockTray(tray[0].clone(), target, path),
             Route::Launch => {
                 self.motion.launch = Some((index, Instant::now()));
                 open

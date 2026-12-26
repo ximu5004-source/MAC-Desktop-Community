@@ -321,8 +321,8 @@ fn real_launchpad_workers() {
                 width,
                 height,
                 coverage,
-                desktop_app_icons::is_app(&path),
-                target.as_ref().map(|t| desktop_app_icons::is_app(t)),
+                desktop_kit::application::is_app(&path),
+                target.as_ref().map(|t| desktop_kit::application::is_app(t)),
             ));
         }
         if first.remove(&path) && first.is_empty() {

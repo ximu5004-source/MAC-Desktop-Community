@@ -242,14 +242,7 @@ pub fn devices(input: bool) -> Res<Vec<(String, String, bool)>> {
     }
 }
 pub fn set_default(id: &str) -> Res<()> {
-    use crate::audio_policy::{IPolicyConfig, PolicyConfig};
-    unsafe {
-        let p: IPolicyConfig = CoCreateInstance(&PolicyConfig, None, CLSCTX_ALL)?;
-        for role in [eMultimedia, eConsole] {
-            p.SetDefaultEndpoint(&HSTRING::from(id), role)?;
-        }
-    }
-    Ok(())
+    crate::audio_policy::select(id)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

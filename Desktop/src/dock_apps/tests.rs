@@ -232,7 +232,7 @@ fn a_single_hidden_app_prefers_its_tray_action_except_for_specific_clients() {
     let app = r"C:\Fixture\notes.exe";
     assert_eq!(route(&[], app, 1, || panic!()), Route::Tray);
     assert_eq!(route(&[], app, 2, || panic!()), Route::Open);
-    for exe in ["chrome.exe", "Arke.exe"] {
+    for exe in ["chrome.exe", "desktop-files.exe"] {
         assert_eq!(route(&[], exe, 1, || panic!()), Route::Open);
     }
 }

@@ -171,7 +171,7 @@ impl Desktop {
         };
         let typed = !input.read(cx).text().trim().is_empty();
         let focused = input.focus_handle(cx).is_focused(w);
-        arke_ui::components::search_frame(focused, typed)
+        desktop_kit::components::search_frame(focused, typed)
             .h(px(if settings { 31. } else { 35. }))
             .rounded(px(if settings { 9. } else { 11. }))
             .when(settings && !focused, |s| {
@@ -301,7 +301,7 @@ impl Desktop {
                 if self.layout.windows_files {
                     picture(art::SystemIcon::Finder.image(), 15.)
                 } else {
-                    picture(self.arke.clone(), 15.)
+                    picture(self.manager_icon.clone(), 15.)
                 },
                 self.layout.manager_name().into(),
                 "桌面".into(),
@@ -541,7 +541,7 @@ impl Desktop {
 
     fn dock_items(&self, cx: &App) -> (Vec<DockItem>, usize) {
         let mut items = vec![
-            DockItem::new(self.layout.manager_name(), A::Arke, Icon::Folder, false),
+            DockItem::new(self.layout.manager_name(), A::FileManager, Icon::Folder, false),
             DockItem::new(
                 "启动台",
                 A::Panel(if self.panel == Panel::Launch {
@@ -562,19 +562,19 @@ impl Desktop {
         {
             let tasks = self.tasks_for(p);
             let target = self.targets.get(p).unwrap_or(p).to_lowercase();
-            let arke = !self.layout.windows_files && target.ends_with(r"\arke.exe");
+            let is_files = !self.layout.windows_files && target.ends_with(r"\desktop-files.exe");
             used.insert(target);
             let background = self.background_for(p);
             if let Some(app) = background {
                 used.insert(app.path.to_lowercase());
             }
             used.extend(tasks.iter().map(|t| t.path.to_lowercase()));
-            let open = if arke { A::Arke } else { A::Open(p.clone()) };
+            let open = if is_files { A::FileManager } else { A::Open(p.clone()) };
             let action = tasks
                 .first()
                 .map(|t| A::Task(t.clone(), false))
                 .unwrap_or(open);
-            let title = if arke { "Arke".into() } else { shell::label(p) };
+            let title = if is_files { "文件管理器".into() } else { shell::label(p) };
             items.push(DockItem {
                 status: self.app_status(p, &title, &tasks, background),
                 title,
@@ -591,7 +591,7 @@ impl Desktop {
                 .find(|t| t.matches(path) && !dock_apps::auxiliary(t))
             else {
                 if let Some(app) = self.background_for(path)
-                    && (self.layout.windows_files || !shell::is_arke(&app.path))
+                    && (self.layout.windows_files || !shell::is_manager(&app.path))
                     && used.insert(app.path.to_lowercase())
                 {
                     let title = shell::label(&app.path);
@@ -609,7 +609,7 @@ impl Desktop {
             let manager = if self.layout.windows_files {
                 shell::is_explorer(task)
             } else {
-                shell::is_arke(&path)
+                shell::is_manager(&path)
             };
             if manager {
                 // dock_order is one entry per executable, not per window.
@@ -1059,7 +1059,7 @@ impl Desktop {
             let pin = it.path.clone();
             let builtin_menu = match it.icon {
                 Icon::Trash => "回收站",
-                Icon::Folder => "Arke",
+                Icon::Folder => "文件管理器",
                 Icon::ViewGrid => "启动台",
                 Icon::Settings => "系统设置",
                 _ => "窗口",
@@ -1380,7 +1380,7 @@ impl Desktop {
                     if self.layout.windows_files {
                         "按回车在文件资源管理器中搜索".to_string()
                     } else if self.search_status.is_empty() {
-                        "由 Arke 执行全盘搜索".to_string()
+                        "在文件管理器中搜索".to_string()
                     } else {
                         self.search_status.clone()
                     }

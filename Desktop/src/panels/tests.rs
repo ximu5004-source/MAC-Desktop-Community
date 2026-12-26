@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 fn dock_items(apps: &[&str]) -> Vec<DockItem> {
     let mut items = vec![
-        DockItem::new("Finder", A::Arke, Icon::Folder, false),
+        DockItem::new("Finder", A::FileManager, Icon::Folder, false),
         DockItem::new("Launchpad", A::Panel(Panel::Launch), Icon::ViewGrid, false),
     ];
     for &app in apps {
@@ -221,7 +221,7 @@ fn crowded_dock_more_preserves_hidden_order_and_keeps_every_action_reachable() {
         app_id: None,
     };
     let mut items = vec![
-        DockItem::new("Arke", A::Arke, Icon::Folder, false),
+        DockItem::new("文件管理器", A::FileManager, Icon::Folder, false),
         DockItem::new("启动台", A::Panel(Panel::Launch), Icon::ViewGrid, false),
         app_item(
             "固定应用（保留）",
@@ -257,7 +257,7 @@ fn crowded_dock_more_preserves_hidden_order_and_keeps_every_action_reachable() {
 
     assert_eq!(divider, 3);
     assert_eq!(items.len(), 6);
-    assert!(matches!(&items[0].action, A::Arke));
+    assert!(matches!(&items[0].action, A::FileManager));
     assert!(matches!(&items[1].action, A::Panel(Panel::Launch)));
     assert!(matches!(
         &items[2].action,

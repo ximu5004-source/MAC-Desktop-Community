@@ -16,7 +16,7 @@ use crate::{
     text_input,
 };
 use gpui::{
-    AppContext, AsyncApp, EntityInputHandler, WindowBackgroundAppearance, WindowBounds,
+    AppContext, AsyncApp, EntityInputHandler, Focusable, WindowBackgroundAppearance, WindowBounds,
     WindowHandle, WindowOptions,
 };
 use std::time::Instant;
@@ -225,13 +225,15 @@ fn live_desktop_event_load() {
         println!("private_tray {tray}");
         assert!(tray.contains("main_ready=false overflow_ready=false"));
         let editor = edit.0 as isize;
+        let typing_only = std::env::var_os("MAC_DESKTOP_TYPING_ONLY").is_some()
+            || std::env::var_os("MAC_DESKTOP_UNFOCUSED_ONLY").is_some();
         let hover_only = std::env::var_os("MAC_DESKTOP_HOVER_ONLY").is_some();
         let launch_drag_only = std::env::var_os("MAC_DESKTOP_LAUNCH_DRAG_ONLY").is_some();
         let fullscreen_only = std::env::var_os("MAC_DESKTOP_FULLSCREEN_ONLY").is_some();
         let profile = PathBuf::from(std::env::var_os("MAC_DESKTOP_PROFILE").unwrap());
         fs::create_dir(&profile).unwrap();
         assert!(config().starts_with(&profile));
-        if !hover_only && !launch_drag_only && !fullscreen_only {
+        if !typing_only && !hover_only && !launch_drag_only && !fullscreen_only {
             let plain = run_editor("bare_single", item.handle, editor, Input::Single);
             assert_eq!(plain.0, plain.1);
             let baseline = run_editor("bare", item.handle, editor, Input::Burst);
@@ -297,7 +299,14 @@ fn live_desktop_event_load() {
                 timer.timer(Duration::from_millis(3200)).await;
                 assert_eq!(native::shortcut_state(), (0, false));
                 report("setup");
-                let counts = if fullscreen_only {
+                let counts = if typing_only {
+                    if std::env::var_os("MAC_DESKTOP_UNFOCUSED_ONLY").is_some() {
+                        hover::run(item.handle, displays, cx).await;
+                        hover::transitions(handle, cx).await;
+                    }
+                    typing_isolation(handle, cx).await;
+                    None
+                } else if fullscreen_only {
                     fullscreen::run(handle, item.handle, cx).await;
                     None
                 } else if launch_drag_only {
@@ -1017,7 +1026,7 @@ async fn exercise_login_switch(
     cx: &mut AsyncApp,
 ) {
     use crate::settings_data::login::{self, State};
-    use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
+    use gpui::MouseButton;
     let timer = cx.background_executor().clone();
     assert_eq!(login::read().unwrap(), State::Off);
     for expected in [State::On, State::Off] {
@@ -1026,31 +1035,7 @@ async fn exercise_login_switch(
             .expect("General page login switch");
         settings
             .update(cx, |_, w, cx| {
-                w.dispatch_event(
-                    PlatformInput::MouseMove(MouseMoveEvent {
-                        position,
-                        ..Default::default()
-                    }),
-                    cx,
-                );
-                w.dispatch_event(
-                    PlatformInput::MouseDown(MouseDownEvent {
-                        position,
-                        button: MouseButton::Left,
-                        click_count: 1,
-                        ..Default::default()
-                    }),
-                    cx,
-                );
-                w.dispatch_event(
-                    PlatformInput::MouseUp(MouseUpEvent {
-                        position,
-                        button: MouseButton::Left,
-                        click_count: 1,
-                        ..Default::default()
-                    }),
-                    cx,
-                );
+                crate::test_input::press(w, cx, position, MouseButton::Left, true)
             })
             .unwrap();
         timer.timer(Duration::from_millis(260)).await;
@@ -1135,29 +1120,9 @@ fn dock_press(
     button: gpui::MouseButton,
     cx: &mut AsyncApp,
 ) {
-    use gpui::{MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point, px};
-    let position = point(px(x), px(y));
+    let position = gpui::point(gpui::px(x), gpui::px(y));
     dock.update(cx, |_, w, cx| {
-        for event in [
-            PlatformInput::MouseMove(MouseMoveEvent {
-                position,
-                ..Default::default()
-            }),
-            PlatformInput::MouseDown(MouseDownEvent {
-                position,
-                button,
-                click_count: 1,
-                ..Default::default()
-            }),
-            PlatformInput::MouseUp(MouseUpEvent {
-                position,
-                button,
-                click_count: 1,
-                ..Default::default()
-            }),
-        ] {
-            w.dispatch_event(event, cx);
-        }
+        crate::test_input::press(w, cx, position, button, true)
     })
     .unwrap();
 }
@@ -1466,4 +1431,90 @@ async fn exercise_marquee(handle: WindowHandle<Desktop>, cx: &mut AsyncApp) {
     );
     assert_eq!(selected.len(), 3);
     assert!((0..3).all(|i| selected.contains(&format!("::marquee-{i}"))));
+}
+
+/// Probe each part of an edit separately, so a regression identifies whether
+/// the fan-out came from native refresh, a field, a listener or the search.
+async fn typing_isolation(handle: WindowHandle<Desktop>, cx: &mut AsyncApp) {
+    let clock = cx.background_executor().clone();
+    let wait = |ms| clock.timer(Duration::from_millis(ms));
+    handle
+        .update(cx, |d, w, cx| {
+            if std::env::var_os("MAC_DESKTOP_UNFOCUSED_ONLY").is_some() {
+                d.panel = Panel::Launch;
+                unsafe {
+                    let _ = ShowWindow(HWND(d.main_handle as _), SW_SHOWNOACTIVATE);
+                }
+                cx.notify();
+            } else {
+                d.show(Panel::Launch, w, cx);
+            }
+            println!(
+                "focus overlay={} input={} preview={}",
+                d.main_handle,
+                d.input.focus_handle(cx).is_focused(w),
+                d.preview
+            );
+        })
+        .unwrap();
+    wait(850).await;
+    report("typing_setup");
+    let mut total = [0; 3];
+    for mode in ["noop", "window", "field", "change", "edit", "compose"] {
+        // Paint another surface last. This catches callbacks that accidentally
+        // follow the most recent reader of the shared Desktop model.
+        if matches!(mode, "change" | "edit" | "compose") {
+            handle.update(cx, |d, _, cx| d.refresh_board(cx)).unwrap();
+            wait(130).await;
+            report("force_board_last");
+        }
+        crate::workspace::OVERLAY_FRAMES.set(0);
+        for i in 0..14 {
+            handle
+                .update(cx, |d, w, cx| match mode {
+                    "window" => w.refresh(),
+                    "field" => d.input.update(cx, |_, cx| cx.notify()),
+                    "change" => d
+                        .input
+                        .update(cx, |_, cx| cx.emit(crate::InputEvent::Changed)),
+                    "edit" => d.input.update(cx, |field, cx| {
+                        field.replace_text_in_range(None, ["测", " ", "S", "试"][i % 4], w, cx)
+                    }),
+                    "compose" => d.input.update(cx, |field, cx| {
+                        if i % 2 == 0 {
+                            field.replace_and_mark_text_in_range(None, "cheng", Some(5..5), w, cx);
+                        } else {
+                            field.replace_text_in_range(None, "程", w, cx);
+                        }
+                    }),
+                    _ => {}
+                })
+                .unwrap();
+            wait(32).await;
+        }
+        wait(140).await;
+        let views = report(mode);
+        if mode == "change" {
+            assert!(
+                crate::workspace::OVERLAY_FRAMES.get() > 0,
+                "overlay never received its own redraw"
+            );
+        }
+        println!(
+            "mode={mode} overlay_frames={}",
+            crate::workspace::OVERLAY_FRAMES.get()
+        );
+        for i in 0..3 {
+            total[i] += views[i];
+        }
+    }
+    handle
+        .update(cx, |d, _, cx| {
+            assert_eq!(d.query(cx), "测 S试测 S试测 S试测 程程程程程程程")
+        })
+        .unwrap();
+    assert!(
+        total[0] <= 6 && total[2] <= 6,
+        "typing leaked into unrelated windows: {total:?}"
+    );
 }

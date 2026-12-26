@@ -661,8 +661,8 @@ impl Desktop {
             .child(section("默认工具"))
             .child(
                 settings_group()
-                    .child(self.toggle_row(ArkeFiles, cx))
-                    .child(self.toggle_row(ArgusTasks, cx)),
+                    .child(self.toggle_row(BuiltInFiles, cx))
+                    .child(self.toggle_row(BuiltInTasks, cx)),
             )
             .child(section("登录选项"))
             .child(settings_group().child(self.login_row(cx)))
@@ -712,11 +712,11 @@ impl Desktop {
                         cx,
                     ))
                     .child(quick_link(
-                        "arke-files",
+                        "desktop-files",
                         self.layout.open_manager_label(),
                         Icon::Folder,
                         0xde7342,
-                        Action::Arke,
+                        Action::FileManager,
                         cx,
                     ))
                     .child(quick_link(

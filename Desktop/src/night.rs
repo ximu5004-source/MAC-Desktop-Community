@@ -1,167 +1,116 @@
-//! Night Light (blue light reduction) settings/state, read from and written to the
-//! registry blobs decoded by [`cloudstore`] and [`bond`].
-//!
-//! Field layouts adapted from <https://github.com/kvnxiao/win-nightlight-cli>.
+//! Night Light on Windows. Accept a single known CloudStore record shape
+//! observed on Windows 11. Leave unfamiliar records and scheduling data alone.
+//! The only mutable fields are a presence flag and the two modification times.
+use winreg::{RegKey,RegValue,enums::*};
 
-#[path = "../../MAC-UI/src/background/modules/system_settings/nightlight/bond/mod.rs"]
-#[allow(dead_code)]
-pub(crate) mod bond;
-#[path = "../../MAC-UI/src/background/modules/system_settings/nightlight/cloudstore.rs"]
-mod cloudstore;
-use bond::{BondType, CompactBinaryReader, CompactBinaryWriter, FieldHeader};
-use winreg::{RegKey, enums::HKEY_CURRENT_USER};
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const NIGHT_LIGHT_STATE_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current\default$windows.data.bluelightreduction.bluelightreductionstate\windows.data.bluelightreduction.bluelightreductionstate";
-const NIGHT_LIGHT_REG_VALUE_NAME: &str = "Data";
-/// Seconds between the Windows FILETIME epoch (1601-01-01) and the Unix epoch (1970-01-01).
-const FILETIME_UNIX_EPOCH_OFFSET_SECS: u64 = 11_644_473_600;
-/// Number of 100-nanosecond intervals per second.
-const FILETIME_TICKS_PER_SEC: u64 = 10_000_000;
+type Answer<T>=Result<T,Box<dyn std::error::Error>>;
+const RECORD:&str="windows.data.bluelightreduction.bluelightreductionstate";
+const START:&[u8]=b"CB\x01\0\x0a\x02\x01\0\x2a\x06";
+const LIST:&[u8]=&[42,43,14];
+const HEADER:&[u8]=b"CB\x01\0";
+const ACTIVE:&[u8]=&[16,0];
+const FORMAT:&str="无法识别当前版本的夜间模式数据，未更改设置";
 
-/// Converts a Unix timestamp (seconds + sub-second nanoseconds) into a Windows FILETIME:
-/// the number of 100-nanosecond intervals since 1601-01-01 UTC.
-fn unix_to_filetime(secs: u64, subsec_nanos: u32) -> u64 {
-    (secs + FILETIME_UNIX_EPOCH_OFFSET_SECS) * FILETIME_TICKS_PER_SEC
-        + u64::from(subsec_nanos / 100)
-}
-
-fn now_unix() -> (u64, u32) {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    (now.as_secs(), now.subsec_nanos())
-}
-
-fn read_reg_blob(subkey: &str) -> Result<Vec<u8>> {
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let key = hkcu.open_subkey(subkey)?;
-    Ok(key
-        .get_raw_value(NIGHT_LIGHT_REG_VALUE_NAME)?
-        .bytes
-        .into_owned())
-}
-
-fn write_reg_blob(subkey: &str, bytes: &[u8]) -> Result<()> {
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let key = hkcu.open_subkey_with_flags(subkey, winreg::enums::KEY_SET_VALUE)?;
-    key.set_raw_value(
-        NIGHT_LIGHT_REG_VALUE_NAME,
-        &winreg::RegValue {
-            bytes: bytes.into(),
-            vtype: winreg::enums::REG_BINARY,
-        },
-    )?;
-    Ok(())
-}
-
-/// The Night Light *state* blob (force on/off), decoded from its CloudStore/Bond
-/// CompactBinary registry representation. Field layout:
-/// - Field 0:  int32  — enabled flag (presence = force-enabled)
-/// - Field 10: int32  — initialized marker (always 1)
-/// - Field 20: uint64 — last transition FILETIME
-struct NightLightStateBlob {
-    timestamp: u64,
-    is_enabled: bool,
-    initialized: i32,
-    last_transition_filetime: u64,
-}
-fn deserialize_night_light_state(data: &[u8]) -> Result<NightLightStateBlob> {
-    let (timestamp, inner_payload) = cloudstore::cloudstore_unwrap(data)?;
-
-    let mut reader = CompactBinaryReader::new(inner_payload);
-    reader.read_marshaled_header()?;
-
-    let mut is_enabled = false;
-    let mut initialized: i32 = 0;
-    let mut last_transition_filetime: u64 = 0;
-
-    loop {
-        match reader.read_field_header()? {
-            FieldHeader::Stop => break,
-            FieldHeader::StopBase => continue,
-            FieldHeader::Field {
-                id: 0,
-                bond_type: BondType::Int32,
-            } => {
-                let _ = reader.read_int32()?;
-                is_enabled = true; // presence is the signal
-            }
-            FieldHeader::Field {
-                id: 10,
-                bond_type: BondType::Int32,
-            } => {
-                initialized = reader.read_int32()?;
-            }
-            FieldHeader::Field {
-                id: 20,
-                bond_type: BondType::UInt64,
-            } => {
-                last_transition_filetime = reader.read_uint64()?;
-            }
-            FieldHeader::Field { bond_type, .. } => {
-                reader.skip_value(bond_type)?;
-            }
+struct Snapshot<'a>{enabled:bool,fields:&'a[u8],stamp:u64,revision:u64}
+fn number(input:&mut &[u8])->Option<u64>{
+    let mut result=0;
+    for shift in (0..=63).step_by(7){
+        let (byte,rest)=input.split_first()?;
+        if shift==63&&*byte>1{return None}
+        *input=rest;
+        result|=u64::from(byte&127)<<shift;
+        if byte&128==0{
+            if shift>0&&*byte==0{return None}
+            return Some(result)
         }
     }
-
-    Ok(NightLightStateBlob {
-        timestamp,
-        is_enabled,
-        initialized,
-        last_transition_filetime,
-    })
+    None
 }
-
-fn serialize_night_light_state(state: &NightLightStateBlob) -> Vec<u8> {
-    let mut inner = CompactBinaryWriter::new();
-    inner.write_marshaled_header();
-
-    if state.is_enabled {
-        inner.write_field_header(0, BondType::Int32);
-        inner.write_int32(0);
+fn put(buffer:&mut Vec<u8>,mut n:u64){
+    while n>=128{buffer.push((n as u8)|128);n>>=7}
+    buffer.push(n as u8)
+}
+impl<'a> Snapshot<'a>{
+    fn parse(data:&'a[u8])->Option<Self>{
+        let mut tail=data.strip_prefix(START)?;
+        let revision=number(&mut tail)?;
+        tail=tail.strip_prefix(LIST)?;
+        let size=usize::try_from(number(&mut tail)?).ok()?;
+        let payload=tail.strip_suffix(&[0,0,0])?;
+        if size!=payload.len(){return None}
+        let mut content=payload.strip_prefix(HEADER)?;
+        let enabled=content.starts_with(ACTIVE);
+        if enabled{content=&content[ACTIVE.len()..]}
+        let fields=content.get(..5)?;
+        if !matches!(fields,[208,10,0|2,198,20]){return None}
+        let mut time=&content[fields.len()..];
+        let stamp=number(&mut time)?;
+        (time==[0]).then_some(Self{enabled,fields,revision,stamp})
     }
-    inner.write_field_header(10, BondType::Int32);
-    inner.write_int32(state.initialized);
-    inner.write_field_header(20, BondType::UInt64);
-    inner.write_uint64(state.last_transition_filetime);
-    inner.write_stop();
-
-    cloudstore::cloudstore_wrap(state.timestamp, &inner.into_bytes())
-}
-
-pub fn get_enabled() -> Result<bool> {
-    let state = deserialize_night_light_state(&read_reg_blob(NIGHT_LIGHT_STATE_KEY)?)?;
-    Ok(state.is_enabled)
-}
-pub fn set_enabled(enabled: bool) -> Result<()> {
-    let blob = read_reg_blob(NIGHT_LIGHT_STATE_KEY)?;
-    let mut state = deserialize_night_light_state(&blob)?;
-    if state.is_enabled == enabled {
-        return Ok(());
+    fn bytes(&self,enabled:bool,revision:u64,stamp:u64)->Vec<u8>{
+        let mut inner=HEADER.to_vec();
+        if enabled{inner.extend(ACTIVE)}
+        inner.extend(self.fields);
+        put(&mut inner,stamp);inner.push(0);
+        let mut output=START.to_vec();
+        put(&mut output,revision);output.extend(LIST);put(&mut output,inner.len() as u64);
+        output.extend(inner);output.extend([0;3]);output
     }
-    if serialize_night_light_state(&state) != blob {
-        return Err("该系统的夜间模式数据格式不受支持".into());
-    }
-    let (s, ns) = now_unix();
-    state.timestamp = s;
-    state.last_transition_filetime = unix_to_filetime(s, ns);
-    state.is_enabled = enabled;
-    write_reg_blob(NIGHT_LIGHT_STATE_KEY, &serialize_night_light_state(&state))?;
-    crate::system::broadcast();
-    Ok(())
 }
-#[test]
-fn roundtrip() {
-    for enabled in [false, true] {
-        let x = NightLightStateBlob {
-            timestamp: 234,
-            is_enabled: enabled,
-            initialized: 1,
-            last_transition_filetime: 888,
-        };
-        let bytes = serialize_night_light_state(&x);
-        let y = deserialize_night_light_state(&bytes).unwrap();
-        assert_eq!(y.is_enabled, enabled);
-        assert_eq!(serialize_night_light_state(&y), bytes);
+fn state(writable:bool)->Answer<RegKey>{
+    let path=format!(r"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current\default${RECORD}\{RECORD}");
+    let rights=KEY_QUERY_VALUE|if writable{KEY_SET_VALUE}else{0};
+    Ok(RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(path,rights)?)
+}
+fn read(key:&RegKey)->Answer<Vec<u8>>{
+    let value=key.get_raw_value("Data")?;
+    if value.vtype!=REG_BINARY{return Err(FORMAT.into())}
+    Ok(value.bytes.into_owned())
+}
+pub fn get_enabled()->Answer<bool>{
+    let data=read(&state(false)?)?;
+    Ok(Snapshot::parse(&data).ok_or(FORMAT)?.enabled)
+}
+pub fn set_enabled(enabled:bool)->Answer<()>{
+    let key=state(true)?;
+    let data=read(&key)?;
+    let current=Snapshot::parse(&data).ok_or(FORMAT)?;
+    if enabled==current.enabled{return Ok(())}
+    if current.bytes(current.enabled,current.revision,current.stamp)!=data{return Err(FORMAT.into())}
+    let now=unsafe{windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime()};
+    let ticks=u64::from(now.dwLowDateTime)|(u64::from(now.dwHighDateTime)<<32);
+    let since_epoch=std::time::UNIX_EPOCH.elapsed()?.as_secs();
+    let out=current.bytes(enabled,since_epoch,ticks);
+    if read(&key)?!=data{return Err("夜间模式刚刚发生变化，请刷新后重试".into())}
+    key.set_raw_value("Data",&RegValue{vtype:REG_BINARY,bytes:out.into()})?;
+    if get_enabled()?!=enabled{return Err("Windows 未接受夜间模式更改".into())}
+    crate::system::broadcast();Ok(())
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn validate_layout_and_lengths_before_writing(){
+        let record=Snapshot{enabled:false,fields:&[208,10,2,198,20],revision:1,stamp:8};
+        for on in [true,false]{
+            let data=record.bytes(on,1_758_000_000,134_432_593_000_000_000);
+            let view=Snapshot::parse(&data).unwrap();
+            assert_eq!(view.enabled,on);
+            assert_eq!(view.bytes(on,view.revision,view.stamp),data);
+            for n in 0..data.len(){assert!(Snapshot::parse(&data[..n]).is_none())}
+            let mut bad=data.clone();bad[18]+=1;
+            assert!(Snapshot::parse(&bad).is_none());
+            let mut bad=data;bad.push(0);assert!(Snapshot::parse(&bad).is_none());
+        }
+    }
+    #[test]
+    #[ignore="host CloudStore probe, no writes"]
+    fn readonly_probe(){
+        let raw=read(&state(false).unwrap()).unwrap();
+        let v=Snapshot::parse(&raw).expect("unrecognized record");
+        assert_eq!(v.bytes(v.enabled,v.revision,v.stamp),raw);
+        let changed=v.bytes(!v.enabled,v.revision,v.stamp);
+        let back=Snapshot::parse(&changed).unwrap();
+        assert_ne!(back.enabled,v.enabled);assert_eq!(back.bytes(v.enabled,v.revision,v.stamp),raw);
     }
 }

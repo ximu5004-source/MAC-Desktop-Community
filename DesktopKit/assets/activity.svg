@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<defs>
+<clipPath id="tile"><path d="M68 0h120q68 0 68 68v120q0 68-68 68H68Q0 256 0 188V68Q0 0 68 0Z"/></clipPath>
+<linearGradient id="screen" x2="0%" y2="100%"><stop offset="0%" stop-color="#242932"/><stop offset="50%" stop-color="#10141c"/><stop offset="100%" stop-color="#0b0d11"/></linearGradient>
+<linearGradient id="signal" x2="0%" y2="100%"><stop offset="0%" stop-color="#b7ffe0"/><stop offset="50%" stop-color="#2effa4"/><stop offset="100%" stop-color="#05bce6"/></linearGradient>
+
+</defs>
+<g clip-path="url(#tile)">
+<rect width="256" height="256" fill="url(#screen)"/>
+<g stroke="#a6ddfb" opacity=".12" stroke-width="2"><path d="M0 16h256M16 0v256"/><path d="M0 44h256M44 0v256"/><path d="M0 72h256M72 0v256"/><path d="M0 100h256M100 0v256"/><path d="M0 128h256M128 0v256"/><path d="M0 156h256M156 0v256"/><path d="M0 184h256M184 0v256"/><path d="M0 212h256M212 0v256"/><path d="M0 240h256M240 0v256"/></g>
+<path d="M12 140h43l17-43 25 101 35-145 26 101 14-43 10 29h62" fill="none" stroke="url(#signal)" stroke-width="13" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M68 0h120q68 0 68 68v120q0 68-68 68H68Q0 256 0 188V68Q0 0 68 0Z" fill="none" stroke="#fff" stroke-opacity=".52" stroke-width="5"/>
+</g>
+</svg>

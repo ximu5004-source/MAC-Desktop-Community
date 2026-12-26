@@ -1,5 +1,5 @@
 use ::image;
-use arke_ui::assets::Icon;
+use desktop_kit::assets::Icon;
 use gpui::{RenderImage, *};
 use std::sync::Arc;
 mod cache;
@@ -56,7 +56,7 @@ pub fn load_icon(
             .and_then(|bytes| png(&bytes))
             .filter(visible)
     };
-    if !desktop_app_icons::is_app(path) || target.is_some_and(|t| !desktop_app_icons::is_app(t)) {
+    if !desktop_kit::application::is_app(path) || target.is_some_and(|t| !desktop_kit::application::is_app(t)) {
         return shell::thumbnail(path)
             .filter(visible)
             .or_else(|| legacy(path))
@@ -80,7 +80,7 @@ pub fn load_icon(
         p.0.swap(0, 2);
     }
     contrast_on_plate(&mut source);
-    Some(from_rgba(desktop_app_icons::compose(&source, 160)))
+    Some(from_rgba(desktop_kit::application::compose(&source, 160)))
 }
 /// Some Store entries supply only the white, transparent glyph intended for a
 /// dark tile. Give those marks contrast against the light MAC UI backing.
@@ -357,7 +357,7 @@ pub fn text_clip(text: &str, length: usize) -> String {
     }
 }
 pub fn surface() -> Rgba {
-    if arke_ui::theme::is_dark() {
+    if desktop_kit::theme::is_dark() {
         rgba(0x20232bf9)
     } else {
         rgba(0xf4f6fcfa)

@@ -16,12 +16,14 @@ impl EventEmitter<Redraw> for Desktop {}
 
 impl Desktop {
     pub(crate) fn observe_redraw(window: &mut Window, cx: &mut Context<Self>) {
-        cx.subscribe_in(&cx.entity(), window, |d, _, change: &Redraw, w, _| {
-            if d.draws_here(*change) {
-                w.refresh();
-            }
-        })
-        .detach();
+        // Bind to this HWND even when a different surface rendered Desktop last.
+        window
+            .subscribe(&cx.entity(), cx, |d, change: &Redraw, w, cx| {
+                if d.read(cx).draws_here(*change) {
+                    w.refresh();
+                }
+            })
+            .detach();
     }
 
     fn draws_here(&self, change: Redraw) -> bool {

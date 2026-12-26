@@ -2,8 +2,7 @@ use super::{Operation, Place, WifiAction, detail, wireless};
 use crate::{Assets, Desktop, Layout, Page, Panel, config, native, settings_window, text_input};
 use gpui::{
     AnyWindowHandle, AppContext, AsyncApp, Bounds, Focusable, KeyDownEvent, Keystroke, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, WindowBounds,
-    WindowHandle, WindowOptions, point, px, size,
+    Pixels, PlatformInput, Point, WindowBounds, WindowHandle, WindowOptions, point, px, size,
 };
 use std::{cell::Cell, fs, path::PathBuf, time::Duration};
 
@@ -89,28 +88,9 @@ fn wireless_windows() {
 fn click(target: AnyWindowHandle, position: Point<Pixels>, cx: &mut AsyncApp) {
     target
         .update(cx, |_, w, cx| {
-            for e in [
-                PlatformInput::MouseMove(MouseMoveEvent {
-                    position,
-                    ..Default::default()
-                }),
-                PlatformInput::MouseDown(MouseDownEvent {
-                    position,
-                    button: MouseButton::Left,
-                    click_count: 1,
-                    ..Default::default()
-                }),
-                PlatformInput::MouseUp(MouseUpEvent {
-                    position,
-                    button: MouseButton::Left,
-                    click_count: 1,
-                    ..Default::default()
-                }),
-            ] {
-                w.dispatch_event(e, cx);
-            }
+            crate::test_input::press(w, cx, position, MouseButton::Left, true)
         })
-        .unwrap()
+        .unwrap();
 }
 
 async fn exercise(handle: WindowHandle<Desktop>, cx: &mut AsyncApp) {

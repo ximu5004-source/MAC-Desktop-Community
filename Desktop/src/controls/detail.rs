@@ -286,7 +286,7 @@ impl Details {
     }
 }
 fn field(input: &Entity<TextInput>, is_search: bool, w: &Window, cx: &Context<Desktop>) -> Div {
-    arke_ui::components::search_frame(
+    desktop_kit::components::search_frame(
         input.focus_handle(cx).is_focused(w),
         !input.read(cx).text().is_empty(),
     )

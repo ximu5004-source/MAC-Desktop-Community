@@ -145,8 +145,8 @@ pub fn read(p: Pane, s: &mut Sheet) -> R<()> {
                 );
             } else {
                 s.head(
-                    line("活动监视器", "Argus  ·  查看进程和性能曲线")
-                        .button("打开 Argus", Op::External(shell::ARGUS.into())),
+                    line("活动监视器", "查看进程和性能曲线")
+                        .button("打开活动监视器", Op::External(shell::ACTIVITY.into())),
                 );
                 s.system(p, "性能图表、服务和进程的高级管理");
             }
