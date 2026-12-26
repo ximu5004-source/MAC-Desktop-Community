@@ -800,6 +800,49 @@ async fn exercise(h: Handle, root: PathBuf, profile: PathBuf, cx: &mut AsyncApp)
     .unwrap();
     delay(300).await;
     capture(h, &profile, "integrate", cx);
+    {
+        use desktop_files::library::Edit;
+        let test = tempfile::tempdir_in(profile.parent().unwrap()).unwrap();
+        let folder = test.path().join("作品素材");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("插画 草图.png"), "sample").unwrap();
+        h.update(cx, |s, _, cx| {
+            s.config = Some(Section::Search);
+            s.panel_scroll = Default::default();
+            s.index_action(Some(Edit::Include(folder)), cx);
+        })
+        .unwrap();
+        for _ in 0..80 {
+            delay(50).await;
+            if h.update(cx, |s, _, _| s.index.running.is_none()).unwrap() {
+                break;
+            }
+        }
+        delay(120).await;
+        h.update(cx, |s, _, _| {
+            assert_eq!(
+                s.index.status.as_ref().map(|v| v.entries),
+                Some(1),
+                "{}",
+                s.index.notice
+            )
+        })
+        .unwrap();
+        capture(h, &profile, "index", cx);
+        h.update(cx, |s, _, cx| s.index_action(Some(Edit::Clear), cx))
+            .unwrap();
+        for _ in 0..80 {
+            delay(50).await;
+            if h.update(cx, |s, _, _| s.index.running.is_none()).unwrap() {
+                break;
+            }
+        }
+        h.update(cx, |s, _, _| {
+            assert!(s.index.status.as_ref().unwrap().roots.is_empty())
+        })
+        .unwrap();
+        eprintln!("Search preferences: created, loaded and cleared disposable index");
+    }
     h.update(cx, |s, _, cx| {
         s.config = Some(Section::Transfer);
         cx.notify()

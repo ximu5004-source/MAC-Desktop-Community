@@ -70,7 +70,7 @@ impl Browser {
             ("键盘快捷键", Icon::Details, Section::Shortcuts),
             ("Windows 集成", Icon::External, Section::Windows),
             ("备份与还原", Icon::Download, Section::Transfer),
-            ("搜索帮助", Icon::Search, Section::Search),
+            ("搜索与索引", Icon::Search, Section::Search),
         ]
         .into_iter()
         .enumerate()
@@ -82,6 +82,8 @@ impl Browser {
                         s.config = Some(tab);
                         if tab == Section::Windows {
                             s.integration_action(None, cx)
+                        } else if tab == Section::Search {
+                            s.index_action(None, cx);
                         }
                         cx.notify()
                     },
@@ -338,6 +340,7 @@ impl Browser {
             Section::Windows => main = main.child(self.integration_panel(cx)),
             Section::Transfer => main = main.child(self.transfer_panel(cx)),
             Section::Search => {
+                main = main.child(self.index_preferences(cx));
                 let mut rows = Vec::new();
                 for (title, sample) in [
                     ("文件名", "合同 *.pdf"),

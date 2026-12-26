@@ -163,6 +163,7 @@ pub struct Search {
     hidden: bool,
     deadline: Option<Duration>,
     max_matches: usize,
+    library: Option<crate::library::Library>,
 }
 fn identity(p: &Path) -> String {
     p.to_string_lossy()
@@ -188,7 +189,11 @@ impl Search {
             roots.extend(locations().into_iter().map(|(_, p)| p).filter(|p| fixed(p)));
             roots.extend(disks);
         }
-        Self::roots(roots, scope, query)
+        let mut search = Self::roots(roots, scope, query);
+        if scope == Scope::Computer {
+            search.library = Some(Default::default());
+        }
+        search
     }
     pub fn roots(roots: Vec<PathBuf>, scope: Scope, query: Query) -> Self {
         Self {
@@ -198,6 +203,7 @@ impl Search {
             hidden: false,
             deadline: None,
             max_matches: 100_000,
+            library: None,
         }
     }
     pub fn with_hidden(mut self, t: bool) -> Self {
@@ -212,6 +218,46 @@ impl Search {
         self.max_matches = n.max(1);
         self
     }
+    fn priority_hits(&self, limit: usize, control: &ScanControl) -> Vec<(Hit, Item)> {
+        let Some(lib) = &self.library else {
+            return Vec::new();
+        };
+        let budget = Duration::from_millis(180);
+        lib.candidates(
+            &self.query,
+            &self.roots,
+            limit,
+            self.deadline.unwrap_or(budget).min(budget),
+            control,
+        )
+    }
+
+    /// The desktop popover can answer immediately from the selected folders.
+    /// Opening the file manager continues the full search.
+    pub fn preview(mut self, limit: usize, control: &ScanControl) -> (Vec<Item>, Summary) {
+        let start = Instant::now();
+        let quick = self.priority_hits(limit, control);
+        if !quick.is_empty() && !control.stopped() {
+            let found = quick.len();
+            return (
+                quick.into_iter().map(|(_, item)| item).collect(),
+                Summary {
+                    indexed: found as u64,
+                    examined: found as u64,
+                    found,
+                    incomplete: true,
+                    elapsed: start.elapsed(),
+                    ..Summary::default()
+                },
+            );
+        }
+        self.library = None;
+        self.deadline = self.deadline.map(|d| d.saturating_sub(start.elapsed()));
+        let (items, mut stats) = self.best(limit, control);
+        stats.elapsed = start.elapsed();
+        (items, stats)
+    }
+
     pub fn stream(
         &self,
         control: &ScanControl,
@@ -224,6 +270,22 @@ impl Search {
         for root in &self.roots {
             if visited.insert(identity(root)) {
                 queue.push_back(root.clone())
+            }
+        }
+        let mut seeded = HashSet::new();
+        let sample = self.priority_hits(self.max_matches.min(128), control);
+        if !sample.is_empty() && !control.stopped() {
+            seeded.extend(sample.iter().map(|(_, item)| item.path.clone()));
+            result.found = sample.len();
+            result.indexed = sample.len() as u64;
+            result.examined = result.indexed;
+            result.elapsed = start.elapsed();
+            result.incomplete = result.found >= self.max_matches;
+            if !progress(sample, result) {
+                result.cancelled = true;
+            }
+            if result.cancelled || result.incomplete {
+                return result;
             }
         }
         let index_names = self.scope != Scope::Here
@@ -286,6 +348,11 @@ impl Search {
                     } else if visited.insert(identity(&entry.path)) {
                         queue.push_back(entry.path.clone());
                     }
+                }
+                if !seeded.is_empty() && seeded.remove(&entry.path) {
+                    result.examined -= 1;
+                    result.indexed -= u64::from(warmed);
+                    continue;
                 }
                 if let Some(hit) = self.query.hit(&entry) {
                     result.found += 1;
@@ -444,5 +511,43 @@ mod shares {
         ));
         assert!(network_target(r"\device\WebDavRedirector\foo"));
         assert!(!network_target(r"\Device\HarddiskVolume3"));
+    }
+}
+
+#[cfg(test)]
+mod priorities {
+    use super::*;
+    #[test]
+    fn desktop_prefers_index_and_walks_additions_without_duplicate_hits() {
+        let d = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let root = d.path().join("fixture");
+        std::fs::create_dir_all(root.join("deep")).unwrap();
+        std::fs::write(root.join("deep").join("sketch v1.svg"), "one").unwrap();
+        let c = ScanControl::default();
+        let lib = crate::library::Library(d.path().join("store").join("index.mdi"));
+        lib.update(0, crate::library::Edit::Include(root.clone()), &c, |_| {})
+            .unwrap();
+        std::fs::write(root.join("sketch v2.svg"), "two").unwrap();
+        let q = || {
+            let mut s = Search::roots(
+                vec![root.clone()],
+                Scope::Computer,
+                Query::parse("sketch").unwrap(),
+            );
+            s.library = Some(lib.clone());
+            s
+        };
+        let (short, stats) = q().preview(6, &c);
+        assert!(stats.incomplete && stats.indexed == 1 && short[0].name == "sketch v1.svg");
+        let (all, stats) = q().best(6, &c);
+        assert_eq!(all.len(), 2);
+        assert_eq!(stats.found, 2);
+        assert_eq!(stats.examined, 3);
+        assert_eq!(all.iter().filter(|v| v.name == "sketch v1.svg").count(), 1);
+        let done = q().stream(&c, |_, _| false);
+        assert!(done.cancelled);
+        lib.update(0, crate::library::Edit::Clear, &c, |_| {})
+            .unwrap();
+        assert_eq!(q().preview(6, &c).0.len(), 2);
     }
 }

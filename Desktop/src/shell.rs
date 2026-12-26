@@ -240,7 +240,7 @@ pub fn find(
     let search = Search::new(&desktop_files::scan::home(), Scope::Computer, q)
         .with_deadline(std::time::Duration::from_millis(650))
         .with_limit(1000);
-    let (hits, status) = search.best(6, control);
+    let (hits, status) = search.preview(6, control);
     let entries = hits
         .into_iter()
         .filter_map(|item| {

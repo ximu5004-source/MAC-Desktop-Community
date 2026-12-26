@@ -52,6 +52,7 @@ mod operations;
 mod palette;
 mod reading;
 mod render;
+mod search_options;
 mod servers;
 
 #[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -177,6 +178,7 @@ fn main() {
         .with_assets(Assets)
         .run(move |cx| {
             ui::setup(cx);
+            search_options::start();
             open_window(start, cx);
             if let Some(rx) = inbox {
                 bridge::serve(rx, cx)
@@ -508,6 +510,7 @@ struct Browser {
     custom_area: usize,
     transfer: backup::TransferPanel,
     integration: integration::Options,
+    index: search_options::Options,
     progress: bool,
     inspector: Inspector,
     shelf_height: bool,

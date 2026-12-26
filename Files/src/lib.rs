@@ -4,6 +4,7 @@ mod catalog;
 pub mod columns;
 pub mod content;
 pub mod item;
+pub mod library;
 pub mod query;
 pub mod scan;
 pub use item::{Item, Kind};

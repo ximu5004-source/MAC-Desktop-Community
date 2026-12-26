@@ -675,6 +675,7 @@ impl Browser {
                     )
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.config = Some(Section::Search);
+                        s.index_action(None, cx);
                         cx.notify()
                     })),
                 )

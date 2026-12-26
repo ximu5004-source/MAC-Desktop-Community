@@ -125,6 +125,7 @@ impl Browser {
             custom_area: 0,
             transfer: Default::default(),
             integration: Default::default(),
+            index: Default::default(),
             progress: false,
             inspector: Default::default(),
             shelf_height: false,
