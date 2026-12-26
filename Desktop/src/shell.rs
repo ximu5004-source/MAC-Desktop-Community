@@ -381,21 +381,58 @@ pub(crate) fn open_on_worker(path: &str) -> Result<(), String> {
     );
     result
 }
-fn open_with_mask(path: &str, mask: u32) -> Result<(), String> {
-    if path == ACTIVITY || path == "macdesktop:argus" {
+#[derive(Clone, Copy)]
+pub(crate) enum ActivityView {
+    Resume,
+    Tasks,
+    Performance,
+    Services,
+    Startup,
+    Network,
+    History,
+    Process(u32, u64),
+}
+impl ActivityView {
+    fn arguments(self) -> Option<(&'static str, String)> {
+        Some((
+            "--page",
+            match self {
+                Self::Resume => return None,
+                Self::Tasks => 1,
+                Self::Performance => 2,
+                Self::Services => 3,
+                Self::Startup => 4,
+                Self::Network => 5,
+                Self::History => 6,
+                Self::Process(pid, created) => {
+                    return Some(("--process", format!("{pid}@{created}")));
+                }
+            }
+            .to_string(),
+        ))
+    }
+    pub(crate) fn open(self, mask: u32) -> Result<(), String> {
         if windows_tasks() {
             return execute_native("taskmgr.exe", mask);
         }
         let exe =
             activity_exe().ok_or("没有找到随桌面提供的 desktop-activity.exe，请检查安装目录。")?;
         let mut cmd = Command::new(&exe);
+        if let Some((key, n)) = self.arguments() {
+            cmd.arg(key).arg(n);
+        }
         if let Some(parent) = exe.parent() {
             cmd.current_dir(parent);
         }
-        return cmd.spawn().map(|_| ()).map_err(|e| {
+        cmd.spawn().map(|_| ()).map_err(|e| {
             crate::diagnostics::io_error("activity.launch", &e);
             format!("无法打开活动监视器，{e}")
-        });
+        })
+    }
+}
+fn open_with_mask(path: &str, mask: u32) -> Result<(), String> {
+    if path == ACTIVITY || path == "macdesktop:argus" {
+        return ActivityView::Resume.open(mask);
     }
     let current = current_system_shortcut(path)
         .or_else(|| packaged::installed(path).map(|app| app.entry.unwrap_or(app.file)));
@@ -1057,6 +1094,21 @@ pub fn icon(path: &str) -> Option<Arc<gpui::RenderImage>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn activity_actions_match_the_local_cli_without_launching_another_program() {
+        use ActivityView::*;
+        assert_eq!(Resume.arguments(), None);
+        for (i, view) in [Tasks, Performance, Services, Startup, Network, History]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(view.arguments(), Some(("--page", (i + 1).to_string())));
+        }
+        assert_eq!(
+            Process(1234, 987654321).arguments(),
+            Some(("--process", "1234@987654321".into()))
+        );
+    }
     #[test]
     fn only_ordinary_explorer_directory_arguments_are_redirected() {
         let path = std::env::temp_dir();

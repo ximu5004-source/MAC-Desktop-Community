@@ -198,6 +198,15 @@ impl Outline {
             .then(if self.descending { cmp.reverse() } else { cmp })
             .then(a.id.cmp(&b.id))
     }
+    /// Direct navigation is bound to the original creation stamp. Keep
+    /// persistent filters intact and let explicit edits resume ordinary search.
+    pub fn target(&self, snap: &Snapshot, id: Identity) -> Option<Row> {
+        let t = snap.task(id)?;
+        Some(Row::single(
+            t,
+            !self.watched.is_empty() && self.watched.contains(&t.key()),
+        ))
+    }
     pub fn rows(&self, snap: &Snapshot, query: &str) -> Vec<Row> {
         let q = query.trim().to_lowercase();
         let exact_pid = q
@@ -399,7 +408,27 @@ mod tests {
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].members, vec![frame.tasks[1].id]);
             assert!(o.rows(&frame, "pid:1").is_empty());
-            assert!(o.rows(&frame, "11").len() > 1)
+            assert!(o.rows(&frame, "11").len() > 1);
+            let restricted = Outline {
+                watched_only: true,
+                hide_system: true,
+                ..o
+            };
+            assert!(restricted.rows(&frame, "").is_empty());
+            let id = frame.tasks[1].id;
+            assert_eq!(restricted.target(&frame, id).unwrap().id, id);
+            assert!(
+                restricted
+                    .target(
+                        &frame,
+                        Identity {
+                            created: id.created + 1,
+                            ..id
+                        }
+                    )
+                    .is_none()
+            );
+            assert!(restricted.rows(&frame, "pid:11").is_empty());
         }
     }
     #[test]

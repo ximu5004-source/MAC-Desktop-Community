@@ -110,6 +110,14 @@ pub fn choose(ext: &str, protocol: bool) -> R<String> {
     }
 }
 fn startup_rows(s: &mut Sheet) {
+    if !shell::windows_tasks() {
+        s.head(
+            line("登录时启动", "按来源筛选，查看计划任务和应用包").button(
+                "在活动监视器中查看",
+                Op::Activity(shell::ActivityView::Startup),
+            ),
+        );
+    }
     s.system(
         Pane::Startup,
         "管理所有用户、应用包和由系统策略控制的启动项",

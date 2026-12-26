@@ -73,6 +73,7 @@ pub enum Op {
     Pane(Pane),
     Monitor(display::Mode),
     External(String),
+    Activity(shell::ActivityView),
     Clipboard(String),
     FontSample(String),
     SelectExe,

@@ -55,10 +55,8 @@ impl Monitor {
         self.page = Page::Tasks;
         self.menu = None;
         self.panel = None;
-        self.prefs.outline.watched_only = false;
-        if self.get(id).is_some_and(Process::system) {
-            self.prefs.outline.hide_system = false
-        }
+        self.grid.follow = None;
+        self.grid.direct = Some(id);
         self.search = format!("pid:{}", id.pid);
         self.find.update(cx, |f, cx| f.set_text(&self.search, cx));
         self.rebuild(cx);
@@ -367,6 +365,8 @@ impl Monitor {
                     self.prefs.outline.watched_only,
                 )
                 .on_click(cx.listener(|s, _, _, cx| {
+                    s.grid.direct = None;
+                    s.grid.follow = None;
                     s.prefs.outline.watched_only = !s.prefs.outline.watched_only;
                     s.list.reset();
                     s.rebuild(cx);
@@ -381,6 +381,8 @@ impl Monitor {
                     self.prefs.outline.hide_system,
                 )
                 .on_click(cx.listener(|s, _, _, cx| {
+                    s.grid.direct = None;
+                    s.grid.follow = None;
                     s.prefs.outline.hide_system = !s.prefs.outline.hide_system;
                     s.list.reset();
                     s.changed(cx)

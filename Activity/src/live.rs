@@ -455,9 +455,31 @@ async fn exercise(h: Handle, path: &Path, cx: &mut AsyncApp) {
             Page::Services => h
                 .update(cx, |s, _, _| assert!(!s.sys.service_rows.is_empty()))
                 .unwrap(),
-            Page::Startup => h
-                .update(cx, |s, _, _| assert!(s.sys.startup.warnings.is_empty()))
-                .unwrap(),
+            Page::Startup => {
+                for (x, loc) in [
+                    (302., startup::Location::Registry),
+                    (366., startup::Location::Folder),
+                    (440., startup::Location::Scheduler),
+                    (505., startup::Location::Package),
+                    (233., startup::Location::All),
+                ] {
+                    click(h, x, 79., MouseButton::Left, cx);
+                    wait(170).await;
+                    h.update(cx, |s, _, _| {
+                        assert!(s.sys.startup.warnings.is_empty());
+                        assert_eq!(s.prefs.startup_location, loc);
+                        let expected = s
+                            .sys
+                            .startup
+                            .items
+                            .iter()
+                            .filter(|it| loc == startup::Location::All || it.location() == loc)
+                            .count();
+                        assert_eq!(s.sys.start_rows.len(), expected);
+                    })
+                    .unwrap();
+                }
+            }
             Page::Connections => h
                 .update(cx, |s, _, _| assert!(!s.sys.endpoints.is_empty()))
                 .unwrap(),
@@ -706,6 +728,40 @@ async fn exercise(h: Handle, path: &Path, cx: &mut AsyncApp) {
         }
         eprintln!("File manager owner requests: same minimized monitor, locked then released");
     }
+    for (i, page) in Page::ALL.iter().copied().take(6).enumerate() {
+        let request = bridge::Open::args(&["--page".into(), (i + 1).to_string().into()]);
+        let sent = cx
+            .background_spawn(async move { bridge::forward(&request) })
+            .await;
+        assert!(sent);
+        until!(|s: &Monitor| s.page == page);
+        h.update(cx, |_, w, _| {
+            assert_eq!(ui::hwnd(w).unwrap().0 as usize, original)
+        })
+        .unwrap();
+        if page == Page::Startup {
+            shot(h, path, "narrow-startup", cx)
+        }
+    }
+    for valid in [true, false] {
+        let stamp = if valid { me.created } else { me.created + 1 };
+        let request =
+            bridge::Open::args(&["--process".into(), format!("{}@{stamp}", me.pid).into()]);
+        assert!(matches!(request, bridge::Open::Process(_)));
+        assert!(
+            cx.background_spawn(async move { bridge::forward(&request) })
+                .await
+        );
+        until!(|s: &Monitor| s.page == Page::Tasks && s.grid.follow.is_none());
+        h.update(cx, |s, _, _| {
+            assert_eq!(s.grid.selected.contains(&me), valid);
+            assert_eq!(s.grid.rows.len(), usize::from(valid));
+        })
+        .unwrap()
+    }
+    eprintln!(
+        "Settings links: six routes in the same window, exact identity accepted and reused PID rejected"
+    );
     let sent = cx
         .background_spawn(async { bridge::forward(&bridge::Open::Page(2)) })
         .await;

@@ -83,7 +83,12 @@ impl Monitor {
         let rows = &self.sys.start_rows;
         let i = rows
             .iter()
-            .find(|&&i| Some(&self.sys.startup.items[i].source) == self.sys.start_key.as_ref())
+            .find(|&&i| {
+                self.sys
+                    .start_key
+                    .as_ref()
+                    .is_some_and(|key| key.matches(&self.sys.startup.items[i]))
+            })
             .or(rows.first())?;
         self.sys.startup.items.get(*i).cloned()
     }
@@ -129,9 +134,8 @@ impl Monitor {
             Page::Startup => {
                 let active = self.prefs.startup_active_only;
                 let mut fg = caps();
-                for (i, (name, which)) in [("全部启动项", false), ("已启用", true)]
-                    .into_iter()
-                    .enumerate()
+                for (i, (name, which)) in
+                    [("全部", false), ("已启用", true)].into_iter().enumerate()
                 {
                     fg = fg.child(chip(("startup", i), name, active == which).on_click(
                         cx.listener(move |s, _, _, cx| {
@@ -141,10 +145,32 @@ impl Monitor {
                         }),
                     ))
                 }
-                bar = bar.child(fg).child(space()).child(
-                    Button::new("os-startup", "系统启动应用")
-                        .icon(Icon::External)
-                        .on_click(|_, _, cx| cx.open_url("ms-settings:startupapps")),
+                let mut locations = caps();
+                for (i, (source, name)) in startup::Location::ALL.into_iter().enumerate() {
+                    locations = locations.child(
+                        chip(
+                            ("login-location", i),
+                            name,
+                            self.prefs.startup_location == source,
+                        )
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.prefs.startup_location = source;
+                            s.list.reset();
+                            s.changed(cx)
+                        })),
+                    );
+                }
+                bar = bar.child(locations).child(fg).child(space()).child(
+                    Button::new(
+                        "os-startup",
+                        if self.main_width() < 710. {
+                            "系统设置"
+                        } else {
+                            "系统启动应用"
+                        },
+                    )
+                    .icon(Icon::External)
+                    .on_click(|_, _, cx| cx.open_url("ms-settings:startupapps")),
                 )
             }
             _ => {
@@ -344,7 +370,13 @@ impl Monitor {
                     }
                 };
                 let enabled = entry.enabled == Some(true);
-                let mut body = base(self.sys.start_key.as_ref() == Some(&entry.source)).child(
+                let mut body = base(
+                    self.sys
+                        .start_key
+                        .as_ref()
+                        .is_some_and(|key| key.matches(entry)),
+                )
+                .child(
                     column()
                         .flex_1()
                         .gap(px(2.))
@@ -393,7 +425,7 @@ impl Monitor {
                             MouseButton::Left,
                             cx.listener(move |s, _, w, cx| {
                                 s.focus.focus(w, cx);
-                                s.sys.start_key = Some(open.source.clone());
+                                s.sys.start_key = Some(open.selection());
                                 s.grid.pressed = true;
                                 cx.notify()
                             }),
@@ -401,7 +433,7 @@ impl Monitor {
                         .on_mouse_down(
                             MouseButton::Right,
                             cx.listener(move |s, e: &MouseDownEvent, w, cx| {
-                                s.sys.start_key = Some(right.source.clone());
+                                s.sys.start_key = Some(right.selection());
                                 s.popup(Menu::Startup(right.clone()), e.position, w, cx)
                             }),
                         ),

@@ -6,7 +6,9 @@ impl Monitor {
         }
         self.menu = None;
         self.grid.pressed = false;
+        self.grid.follow = None;
         if self.page != page {
+            self.grid.direct = None;
             self.page = page;
             self.entered = Instant::now();
             self.list = Default::default();
@@ -38,6 +40,8 @@ impl Monitor {
     }
     pub(super) fn clear_find(&mut self, w: &mut Window, cx: &mut Cx) {
         self.search.clear();
+        self.grid.direct = None;
+        self.grid.follow = None;
         self.find.update(cx, |t, cx| t.set_text("", cx));
         self.list.reset();
         self.focus.focus(w, cx);

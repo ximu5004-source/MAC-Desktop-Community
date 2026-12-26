@@ -526,6 +526,12 @@ impl Desktop {
             Op::Monitor(mode) => {
                 self.select_monitor(mode.device, cx);
             }
+            Op::Activity(view) => {
+                if let Err(e) = view.open(0) {
+                    self.details.message = e;
+                }
+                cx.notify();
+            }
             Op::External(path) => {
                 if let Err(e) = shell::open(&path) {
                     self.details.message = e;

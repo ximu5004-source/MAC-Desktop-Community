@@ -10,6 +10,7 @@ pub(super) enum Open {
     Focus,
     Page(u8),
     Pid(u32),
+    Process(Identity),
     Files(Vec<PathBuf>),
 }
 impl Open {
@@ -20,6 +21,16 @@ impl Open {
                 && let Some(page) = value().and_then(|s| s.parse().ok())
             {
                 return Self::Page(page);
+            }
+            if cmd == "--process" {
+                if let Some((pid, created)) = value().and_then(|v| v.split_once('@'))
+                    && let (Ok(pid), Ok(created)) = (pid.parse::<u32>(), created.parse::<u64>())
+                    && pid != 0
+                    && created != 0
+                {
+                    return Self::Process(Identity { pid, created });
+                }
+                return Self::Focus;
             }
             if cmd == "--pid"
                 && let Some(pid) = value().and_then(|s| s.parse().ok())
@@ -73,6 +84,28 @@ pub(super) fn serve(inbox: instance::Inbox, h: WindowHandle<Monitor>, cx: &mut A
     .detach()
 }
 impl Monitor {
+    fn follow_process(&mut self, target: Identity, w: &mut Window, cx: &mut Cx) {
+        self.go(Page::Tasks, w, cx);
+        if let Some(t) = self
+            .frame
+            .pid(target.pid)
+            .filter(|t| target.created == 0 || t.id == target)
+        {
+            self.jump(t.id, cx)
+        } else {
+            self.grid.selected.clear();
+            self.grid.cursor = None;
+            self.grid.anchor = None;
+            self.grid.follow = Some(target);
+            self.grid.direct = Some(target);
+            self.search = format!("pid:{}", target.pid);
+            self.find.update(cx, |t, cx| t.set_text(&self.search, cx));
+            self.rebuild(cx);
+            self.paused = false;
+            self.ctrl_hold = false;
+            self.refresh(cx)
+        }
+    }
     pub(super) fn route(&mut self, start: Open, w: &mut Window, cx: &mut Cx) {
         if self.working || self.panel.is_some() {
             return;
@@ -84,15 +117,8 @@ impl Monitor {
                     self.go(p, w, cx)
                 }
             }
-            Open::Pid(pid) => {
-                self.go(Page::Tasks, w, cx);
-                if let Some(t) = self.frame.pid(pid) {
-                    self.jump(t.id, cx)
-                } else {
-                    self.grid.follow = Some(pid);
-                    self.refresh(cx)
-                }
-            }
+            Open::Pid(pid) => self.follow_process(Identity { pid, created: 0 }, w, cx),
+            Open::Process(target) if target.created != 0 => self.follow_process(target, w, cx),
             Open::Files(paths) if paths.len() <= 64 && paths.iter().all(|p| p.is_absolute()) => {
                 self.lock_files(paths, w, cx)
             }

@@ -13,6 +13,14 @@ pub fn read(p: Pane, s: &mut Sheet) -> R<()> {
             s.note = "添加新设备前，请先将设备置于配对模式。鼠标等低功耗设备由系统管理连接。".into()
         }
         Adapters => {
+            if !shell::windows_tasks() {
+                s.head(
+                    line("网络连接", "按应用查看正在使用的端口和远程地址").button(
+                        "在活动监视器中查看",
+                        Op::Activity(shell::ActivityView::Network),
+                    ),
+                );
+            }
             s.system(p, "更改 IP、DNS 和适配器属性");
             let mut rows = connections::adapters()?;
             rows.sort_by_key(|a| !a.up);

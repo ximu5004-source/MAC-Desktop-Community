@@ -22,6 +22,8 @@ impl Monitor {
                     let q = s.find.read(cx).committed_text();
                     if s.search != q {
                         s.search = q;
+                        s.grid.direct = None;
+                        s.grid.follow = None;
                         s.list.reset();
                         s.grid.cursor = None;
                         s.grid.anchor = None;
@@ -229,10 +231,16 @@ impl Monitor {
             .folded
             .retain(|id| lookup.get(&id.pid).is_some_and(|&i| tasks[i].id == *id));
         self.rebuild(cx);
-        if let Some(pid) = self.grid.follow.take()
-            && let Some(task) = self.frame.pid(pid)
-        {
-            self.jump(task.id, cx)
+        if let Some(target) = self.grid.follow.take() {
+            if let Some(task) = self
+                .frame
+                .pid(target.pid)
+                .filter(|t| target.created == 0 || t.id == target)
+            {
+                self.jump(task.id, cx);
+            } else {
+                self.toast("找不到原进程，可能已经退出或重新启动", true, cx);
+            }
         }
     }
     pub(super) fn get(&self, id: Identity) -> Option<&Process> {
@@ -254,7 +262,15 @@ impl Monitor {
                     .cursor
                     .and_then(|i| g.rows.get(i))
                     .map(|row| (row.id, row.depth));
-                g.rows = self.prefs.outline.rows(&self.frame, &q);
+                g.rows = if let Some(id) = g.direct {
+                    self.prefs
+                        .outline
+                        .target(&self.frame, id)
+                        .into_iter()
+                        .collect()
+                } else {
+                    self.prefs.outline.rows(&self.frame, &q)
+                };
                 // A collapsed group can change membership between snapshots.
                 // Never leave an invisible or newly arrived process targeted.
                 if !g.selected.is_empty() {
@@ -297,7 +313,11 @@ impl Monitor {
                     .iter()
                     .enumerate()
                     .filter(|(_, s)| {
-                        (!self.prefs.startup_active_only || s.enabled == Some(true)) && s.search(&q)
+                        s.visible(
+                            self.prefs.startup_location,
+                            self.prefs.startup_active_only,
+                            &q,
+                        )
                     })
                     .map(|(i, _)| i)
                     .collect()

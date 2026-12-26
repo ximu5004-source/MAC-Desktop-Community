@@ -42,6 +42,7 @@ pub struct Preferences {
     pub owned_network: bool,
     pub service_active_only: bool,
     pub startup_active_only: bool,
+    pub startup_location: crate::startup::Location,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -84,6 +85,7 @@ impl Default for Preferences {
             owned_network: false,
             service_active_only: false,
             startup_active_only: false,
+            startup_location: crate::startup::Location::All,
         }
     }
 }

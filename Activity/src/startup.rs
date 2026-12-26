@@ -41,6 +41,36 @@ pub enum Source {
         task: String,
     },
 }
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Location {
+    #[default]
+    All,
+    Registry,
+    Folder,
+    Scheduler,
+    Package,
+}
+impl Location {
+    pub const ALL: [(Self, &'static str); 5] = [
+        (Self::All, "全部来源"),
+        (Self::Registry, "注册表"),
+        (Self::Folder, "启动文件夹"),
+        (Self::Scheduler, "计划任务"),
+        (Self::Package, "应用包"),
+    ];
+}
+/// A revision verifies the content, but two login items can launch the same
+/// command. Also compare the registered name before highlighting a row.
+#[derive(Clone, Debug)]
+pub struct Selection {
+    key: String,
+    source: Source,
+}
+impl Selection {
+    pub fn matches(&self, item: &Entry) -> bool {
+        self.key == item.key && self.source == item.source
+    }
+}
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub title: String,
@@ -50,6 +80,28 @@ pub struct Entry {
     pub target: Option<PathBuf>,
 }
 impl Entry {
+    pub fn selection(&self) -> Selection {
+        Selection {
+            key: self.key.clone(),
+            source: self.source.clone(),
+        }
+    }
+    pub fn location(&self) -> Location {
+        match self.source {
+            Source::Task { .. } => Location::Scheduler,
+            Source::Package { .. } => Location::Package,
+            Source::Classic {
+                kind: "StartupFolder",
+                ..
+            } => Location::Folder,
+            Source::Classic { .. } => Location::Registry,
+        }
+    }
+    pub fn visible(&self, location: Location, enabled_only: bool, query: &str) -> bool {
+        (location == Location::All || self.location() == location)
+            && (!enabled_only || self.enabled == Some(true))
+            && self.search(query)
+    }
     pub fn kind(&self) -> &'static str {
         match &self.source {
             Source::Task { .. } => "计划任务",
@@ -82,6 +134,7 @@ impl Entry {
             || self.title.to_lowercase().contains(q)
             || self.key.to_lowercase().contains(q)
             || self.kind().contains(q)
+            || self.scope().contains(q)
             || self
                 .target
                 .as_ref()
@@ -492,6 +545,46 @@ pub fn toggle(item: &Entry) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn identical_commands_keep_distinct_names_and_composable_location_filters() {
+        let mut a = Entry {
+            title: "One".into(),
+            key: "1".into(),
+            enabled: Some(true),
+            target: None,
+            source: Source::Classic {
+                user: true,
+                kind: "Run32",
+                revision: 42,
+            },
+        };
+        let chosen = a.selection();
+        assert!(chosen.matches(&a));
+        a.key = "2".into();
+        assert!(!chosen.matches(&a));
+        assert!(a.visible(Location::Registry, true, "one"));
+        assert!(a.visible(Location::All, false, "当前账户"));
+        assert!(!a.visible(Location::Scheduler, true, ""));
+        a.source = Source::Classic {
+            user: false,
+            kind: "StartupFolder",
+            revision: 42,
+        };
+        assert!(a.visible(Location::Folder, false, "所有用户"));
+        a.source = Source::Task {
+            path: "test".into(),
+            revision: 42,
+        };
+        assert!(a.visible(Location::Scheduler, true, ""));
+        a.source = Source::Package {
+            family: "F".into(),
+            task: "T".into(),
+        };
+        a.enabled = None;
+        assert!(a.visible(Location::Package, false, ""));
+        assert!(!a.visible(Location::All, true, ""));
+        assert!(!a.visible(Location::Package, false, "unmatched"));
+    }
     #[test]
     fn package_tasks_and_windows_entries_are_not_writable() {
         let xml=br#"<app><u:StartupTask TaskId="open" DisplayName="A &amp; B"/><u:StartupTask TaskId="invalid\key"/><u:StartupTask TaskId="cursor"></u:StartupTask></app>"#;
