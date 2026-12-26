@@ -521,7 +521,7 @@ impl Render for Monitor {
                 .child(self.foot()),
         );
         if let Some(pop) = &self.panel {
-            root = root.child(self.sheet(pop, cx))
+            root = root.child(self.sheet(pop, w, cx))
         }
         if let Some(pop) = &self.menu {
             root = root.child(self.dropdown(pop, cx))

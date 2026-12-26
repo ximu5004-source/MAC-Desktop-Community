@@ -110,6 +110,7 @@ impl Monitor {
             self.unfreeze(cx);
             cx.notify();
         } else if self.menu.take().is_some() || self.panel.take().is_some() {
+            self.draft.reset(cx);
             self.details.read_id += 1;
             self.details.pending = false;
             self.focus.focus(w, cx);
@@ -164,6 +165,11 @@ impl Monitor {
         }
         let m = e.keystroke.modifiers;
         let key = e.keystroke.key.as_str();
+        if matches!(self.panel, Some(Panel::Run)) && key == "tab" && !m.control && !m.alt {
+            self.draft.focus_next(m.shift, w, cx);
+            cx.stop_propagation();
+            return;
+        }
         if key == "escape" && !m.control && !m.alt {
             self.escape(w, cx);
             cx.stop_propagation();

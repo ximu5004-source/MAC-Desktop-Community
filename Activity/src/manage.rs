@@ -15,44 +15,6 @@ fn reveal(path: &Path) -> Result<String> {
     }
     Ok("已打开文件所在位置".into())
 }
-fn launch(path: PathBuf) -> Result<String> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows::{
-        Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
-        core::{PCWSTR, w},
-    };
-    ensure!(
-        path.is_absolute() && path.is_file(),
-        "请选择可执行文件或快捷方式"
-    );
-    ensure!(
-        matches!(
-            path.extension()
-                .unwrap_or_default()
-                .to_ascii_lowercase()
-                .to_str(),
-            Some("exe" | "lnk" | "msi" | "msc" | "com")
-        ),
-        "请选择程序、管理控制台或快捷方式"
-    );
-    let encoded = path
-        .as_os_str()
-        .encode_wide()
-        .chain([0])
-        .collect::<Vec<_>>();
-    let result = unsafe {
-        ShellExecuteW(
-            None,
-            w!("open"),
-            PCWSTR(encoded.as_ptr()),
-            None,
-            None,
-            SW_SHOWNORMAL,
-        )
-    };
-    ensure!(result.0 as usize > 32, "Windows 未能启动所选程序");
-    Ok("已请求启动应用".into())
-}
 impl Monitor {
     pub(super) fn popup(&mut self, target: Menu, at: Point<Pixels>, w: &mut Window, cx: &mut Cx) {
         if self.working || self.panel.is_some() {
@@ -71,6 +33,10 @@ impl Monitor {
         self.grid.pressed = false;
         self.menu = None;
         self.alert = None;
+        if matches!(&panel, Panel::Run) {
+            self.draft.reset(cx);
+            self.draft.fields[0].focus_handle(cx).focus(w, cx);
+        }
         self.panel = Some(panel);
         cx.notify()
     }
@@ -232,27 +198,6 @@ impl Monitor {
             let result = files.await;
             let _ = weak.update_in(cx, |s, w, cx| match result {
                 Ok(Ok(Some(items))) => s.locks_or_close(items, w, cx),
-                Ok(Err(e)) => s.error(e, cx),
-                _ => (),
-            });
-        })
-        .detach()
-    }
-    pub(super) fn choose_program(&mut self, w: &mut Window, cx: &mut Cx) {
-        self.escape(w, cx);
-        let picker = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("打开程序".into()),
-        });
-        cx.spawn(async move |weak, cx| {
-            let items = picker.await;
-            let _ = weak.update(cx, |s, cx| match items {
-                Ok(Ok(Some(mut paths))) if !paths.is_empty() => {
-                    let path = paths.remove(0);
-                    s.background(move || launch(path), cx)
-                }
                 Ok(Err(e)) => s.error(e, cx),
                 _ => (),
             });

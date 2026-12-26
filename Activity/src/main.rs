@@ -51,6 +51,7 @@ mod processes;
 mod queries;
 mod resident;
 mod resources;
+mod run_task;
 mod settings;
 mod shortcut;
 mod system;
@@ -317,6 +318,7 @@ struct Monitor {
     palette: Palette,
     focus: FocusHandle,
     find: Entity<TextInput>,
+    draft: run_task::Draft,
     worker: Option<Worker>,
     page: Page,
     paused: bool,

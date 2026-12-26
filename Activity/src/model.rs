@@ -74,6 +74,7 @@ impl Monitor {
             palette,
             focus,
             find,
+            draft: run_task::Draft::new(w, cx),
             worker: None,
             page: Page::Tasks,
             paused: false,

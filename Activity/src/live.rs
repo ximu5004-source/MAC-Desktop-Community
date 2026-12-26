@@ -124,6 +124,44 @@ async fn exercise(h: Handle, path: &Path, cx: &mut AsyncApp) {
     }
     until!(|s: &Monitor| s.frame.tasks.len() > 1 && s.data.timeline.live.len() >= 2);
     shot(h, path, "tasks", cx);
+    key(h, "ctrl-n", cx);
+    wait(260).await;
+    for (i, text) in [
+        r"C:\项目文件\图标检查.exe",
+        r#""单个参数 也有空格" 26"#,
+        r"C:\项目文件",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if i != 0 {
+            key(h, "tab", cx);
+            wait(90).await;
+        }
+        h.update(cx, |s, w, cx| {
+            assert!(matches!(s.panel, Some(Panel::Run)));
+            let field = &s.draft.fields[i];
+            assert!(field.focus_handle(cx).is_focused(w), "run field {i}");
+            field.update(cx, |f, cx| f.replace_text_in_range(None, text, w, cx));
+        })
+        .unwrap();
+    }
+    wait(150).await;
+    shot(h, path, "launch", cx);
+    key(h, "shift-tab", cx);
+    wait(100).await;
+    h.update(cx, |s, w, cx| {
+        assert!(s.draft.fields[1].focus_handle(cx).is_focused(w))
+    })
+    .unwrap();
+    key(h, "escape", cx);
+    wait(200).await;
+    h.update(cx, |s, _, cx| {
+        assert!(s.panel.is_none());
+        assert!(s.draft.fields.iter().all(|f| f.read(cx).text().is_empty()));
+        assert!(s.search.is_empty());
+    })
+    .unwrap();
     {
         let mut child = window_list::fixture::launch("live::window_pair");
         let app = native::identity(child.0.id()).unwrap();

@@ -623,30 +623,49 @@ impl Monitor {
         }
         column().child(list)
     }
-    pub(super) fn sheet(&self, panel: &Panel, cx: &mut Cx) -> AnyElement {
-        let (title,content)=match panel{
-            Panel::Copy(ids)=>("复制进程",self.copy_card(ids,cx)),
-            Panel::Windows(id,windows)=>("应用窗口",self.window_card(*id,windows,cx)),
-            Panel::Inspect(id)=>("进程信息",self.inspect_card(*id,cx)),
-            Panel::Confirm(c)=>("确认操作",self.confirm(c,cx)),
-            Panel::Adjust(ids)=>("当前运行的进程",self.adjust(ids,false,cx)),
-            Panel::Rule(id)=>("每次启动时应用",self.adjust(&[*id],true,cx)),
-            Panel::Affinity(ids,bits,allow)=>("处理器关系",self.affinity_controls(ids,*bits,*allow,cx)),
-            Panel::Service(s)=>("服务",self.service_controls(s,cx)),
-            Panel::Endpoint(e)=>("连接",self.connection_controls(e,cx)),
-            Panel::Locks(name)=>("文件占用",self.file_locks(name,cx)),
-            Panel::Columns=>("进程列",self.columns(cx)),
-            Panel::Run=>("运行新任务",column().gap(px(17.)).child(explanatory("从本机选择一个应用、管理控制台或快捷方式。Windows 将按当前账户权限打开它。"))
-                .child(row().justify_end().child(Button::new("launch","选择并打开…").variant(ButtonVariant::Primary)
-                    .on_click(cx.listener(|s,_,w,cx|s.choose_program(w,cx)))))),
-            Panel::Bind{key,error,..}=>("更改全局快捷键",self.binding_card(*key,*error,cx)),
-            Panel::Shortcuts=>{
-                let chord=self.prefs.chord.text();
-                let mut commands=sheet_contents("shortcuts").gap(px(1.));
-                for (name,keys)in [("前往页面","Ctrl + 1 … 9"),("上一页或下一页","Ctrl + Shift + Tab / Ctrl + Tab"),("搜索","Ctrl + F"),("选择全部进程","Ctrl + A"),("复制进程表格","Ctrl + C"),("选择复制内容","Ctrl + Shift + C"),("临时暂停刷新","按住 Ctrl"),("恢复或暂停刷新","空格"),("重新读取","F5"),("详情","Enter"),("展开或折叠","← / →"),("结束进程","Alt + E / Delete"),("打开文件占用","Ctrl + O"),("运行新任务","Ctrl + N"),("切换主窗口 · 可选",chord.as_str()),("关闭窗口","Ctrl + W")]{
-                    commands=commands.child(entry(name,keys).min_h(px(31.)))
+    pub(super) fn sheet(&self, panel: &Panel, w: &Window, cx: &mut Cx) -> AnyElement {
+        let (title, content) = match panel {
+            Panel::Copy(ids) => ("复制进程", self.copy_card(ids, cx)),
+            Panel::Windows(id, windows) => ("应用窗口", self.window_card(*id, windows, cx)),
+            Panel::Inspect(id) => ("进程信息", self.inspect_card(*id, cx)),
+            Panel::Confirm(c) => ("确认操作", self.confirm(c, cx)),
+            Panel::Adjust(ids) => ("当前运行的进程", self.adjust(ids, false, cx)),
+            Panel::Rule(id) => ("每次启动时应用", self.adjust(&[*id], true, cx)),
+            Panel::Affinity(ids, bits, allow) => {
+                ("处理器关系", self.affinity_controls(ids, *bits, *allow, cx))
+            }
+            Panel::Service(s) => ("服务", self.service_controls(s, cx)),
+            Panel::Endpoint(e) => ("连接", self.connection_controls(e, cx)),
+            Panel::Locks(name) => ("文件占用", self.file_locks(name, cx)),
+            Panel::Columns => ("进程列", self.columns(cx)),
+            Panel::Run => ("运行新任务", self.run_card(w, cx)),
+            Panel::Bind { key, error, .. } => {
+                ("更改全局快捷键", self.binding_card(*key, *error, cx))
+            }
+            Panel::Shortcuts => {
+                let chord = self.prefs.chord.text();
+                let mut commands = sheet_contents("shortcuts").gap(px(1.));
+                for (name, keys) in [
+                    ("前往页面", "Ctrl + 1 … 9"),
+                    ("上一页或下一页", "Ctrl + Shift + Tab / Ctrl + Tab"),
+                    ("搜索", "Ctrl + F"),
+                    ("选择全部进程", "Ctrl + A"),
+                    ("复制进程表格", "Ctrl + C"),
+                    ("选择复制内容", "Ctrl + Shift + C"),
+                    ("临时暂停刷新", "按住 Ctrl"),
+                    ("恢复或暂停刷新", "空格"),
+                    ("重新读取", "F5"),
+                    ("详情", "Enter"),
+                    ("展开或折叠", "← / →"),
+                    ("结束进程", "Alt + E / Delete"),
+                    ("打开文件占用", "Ctrl + O"),
+                    ("运行新任务", "Ctrl + N"),
+                    ("切换主窗口 · 可选", chord.as_str()),
+                    ("关闭窗口", "Ctrl + W"),
+                ] {
+                    commands = commands.child(entry(name, keys).min_h(px(31.)))
                 }
-                ("快捷键",column().child(commands))
+                ("快捷键", column().child(commands))
             }
         };
         let frame = column()
