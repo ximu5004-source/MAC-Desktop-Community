@@ -88,19 +88,31 @@ impl Browser {
         })
         .detach();
     }
-    fn add_index_folder(&mut self, cx: &mut Cx) {
+    fn add_index_folder(&mut self, omit: bool, cx: &mut Cx) {
         let request = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("加入名称索引".into()),
+            prompt: Some(
+                if omit {
+                    "排除子文件夹"
+                } else {
+                    "加入名称索引"
+                }
+                .into(),
+            ),
         });
         cx.spawn(async move |weak, cx| {
             let Ok(result) = request.await else { return };
             let _ = weak.update(cx, |s, cx| match result {
-                Ok(Some(paths)) if !paths.is_empty() => {
-                    s.index_action(Some(Edit::Include(paths[0].clone())), cx)
-                }
+                Ok(Some(paths)) if !paths.is_empty() => s.index_action(
+                    Some(if omit {
+                        Edit::Omit(paths[0].clone())
+                    } else {
+                        Edit::Include(paths[0].clone())
+                    }),
+                    cx,
+                ),
                 Err(e) => {
                     s.index.notice = e.to_string();
                     cx.notify();
@@ -138,7 +150,7 @@ impl Browser {
                 )
                 .child(
                     Button::new("add-index", "添加文件夹…")
-                        .on_click(cx.listener(|s, _, _, cx| s.add_index_folder(cx))),
+                        .on_click(cx.listener(|s, _, _, cx| s.add_index_folder(false, cx))),
                 );
         }
         let mut rows = vec![tools];
@@ -182,6 +194,69 @@ impl Browser {
                         ),
                 );
             }
+            let fast_mode = if state.fast {
+                if state.fast_volumes() == 0 {
+                    "当前使用文件夹扫描".to_owned()
+                } else {
+                    format!("{} 个磁盘使用日志", state.fast_volumes())
+                }
+            } else {
+                "仅适用于整盘，无法读取时使用文件夹扫描".into()
+            };
+            let weak = cx.weak_entity();
+            rows.push(
+                row()
+                    .h(px(58.))
+                    .gap(px(8.))
+                    .child(
+                        column()
+                            .min_w_0()
+                            .flex_1()
+                            .child(label("NTFS 加速"))
+                            .child(quiet(fast_mode)),
+                    )
+                    .when(!busy, |d| {
+                        d.child(
+                            Switch::new("fast-index", state.fast)
+                                .label("NTFS 加速")
+                                .key_stop()
+                                .on_toggle(move |on, _, cx| {
+                                    let _ = weak.update(cx, |s, cx| {
+                                        s.index_action(Some(Edit::Fast(on)), cx)
+                                    });
+                                }),
+                        )
+                    }),
+            );
+            rows.push(
+                row()
+                    .h(px(45.))
+                    .child(label("不在全局搜索中显示").flex_1())
+                    .child(
+                        Button::new("omit-index", "排除子文件夹…")
+                            .disabled(busy)
+                            .on_click(cx.listener(|s, _, _, cx| s.add_index_folder(true, cx))),
+                    ),
+            );
+            for (i, path) in state.omitted.iter().cloned().enumerate() {
+                rows.push(
+                    row()
+                        .h(px(42.))
+                        .gap(px(8.))
+                        .child(
+                            quiet(path.to_string_lossy().into_owned())
+                                .min_w_0()
+                                .flex_1(),
+                        )
+                        .child(
+                            Button::new(("allow-index", i), "恢复")
+                                .disabled(busy)
+                                .on_click(cx.listener(move |s, _, _, cx| {
+                                    s.index_action(Some(Edit::Allow(path.clone())), cx)
+                                })),
+                        ),
+                );
+            }
             let weak = cx.weak_entity();
             rows.push(
                 row()
@@ -204,7 +279,14 @@ impl Browser {
                 row()
                     .h(px(45.))
                     .gap(px(6.))
-                    .child(quiet(format!("跳过 {} 项", state.skipped)).flex_1())
+                    .child(
+                        quiet(if state.incremental {
+                            format!("增量更新 · 跳过 {} 项", state.skipped)
+                        } else {
+                            format!("跳过 {} 项", state.skipped)
+                        })
+                        .flex_1(),
+                    )
                     .child(
                         Button::new("delete-index", "清除索引")
                             .disabled(busy)

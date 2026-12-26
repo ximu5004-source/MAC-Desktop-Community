@@ -2,7 +2,7 @@
 //! remains authoritative. A stale or corrupt index must never hide results,
 //! deliver deleted files, hydrate cloud objects or follow a network link.
 use super::{Hit, Item, Query, ScanControl, catalog, names};
-use anyhow::{Context as _, Result, bail, ensure};
+use anyhow::{Context as _, Result, ensure};
 use desktop_kit::profile;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -14,11 +14,15 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-const MAX_BYTES: usize = 40 * 1024 * 1024;
+mod journal;
+mod rows;
+mod walk;
+
+const MAX_BYTES: usize = 192 * 1024 * 1024;
 const MAX_HEADER: usize = 128 * 1024;
-const MAX_FOLDERS: usize = 24;
+const MAX_FOLDERS: usize = 64;
 const MAGIC: &str = "MDI-1 ";
-const LIMIT: usize = 1_000_000;
+const LIMIT: usize = 5_000_000;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Status {
@@ -29,15 +33,40 @@ pub struct Status {
     pub limited: bool,
     pub auto: bool,
     pub revision: u64,
+    #[serde(default)]
+    pub omitted: Vec<PathBuf>,
+    #[serde(default)]
+    pub fast: bool,
+    #[serde(default)]
+    pub incremental: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    cursors: Vec<journal::Cursor>,
 }
 impl Status {
+    pub fn fast_volumes(&self) -> usize {
+        self.cursors.len()
+    }
+    fn includes(&self, path: &Path) -> bool {
+        self.roots.iter().any(|p| equal_or_under(path, p)) && !self.omits(path)
+    }
+    pub(crate) fn omits(&self, path: &Path) -> bool {
+        self.omitted.iter().any(|p| equal_or_under(path, p))
+    }
     fn decode(buf: &str) -> Result<Self> {
         let raw = buf.strip_prefix(MAGIC).context("无法识别名称索引")?;
         let status: Self = serde_json::from_str(raw)?;
         ensure!(
             status.entries <= LIMIT
                 && status.roots.len() <= MAX_FOLDERS
-                && status.roots.iter().all(|p| local(p)),
+                && status.roots.iter().all(|p| local(p))
+                && status.omitted.len() <= MAX_FOLDERS
+                && status.omitted.iter().all(
+                    |p| local(p) && status.roots.iter().any(|r| p != r && equal_or_under(p, r))
+                )
+                && status.cursors.len() <= status.roots.len()
+                && status.cursors.iter().all(|c| status.fast
+                    && c.root.parent().is_none()
+                    && status.roots.contains(&c.root)),
             "索引中的位置无效"
         );
         Ok(status)
@@ -47,6 +76,11 @@ pub enum Edit {
     Include(PathBuf),
     Exclude(PathBuf),
     Rebuild,
+    Omit(PathBuf),
+    Allow(PathBuf),
+    Fast(bool),
+    #[doc(hidden)]
+    Sync(Vec<(PathBuf, bool)>),
     Automatic(bool),
     Clear,
 }
@@ -179,6 +213,7 @@ impl Library {
         }
         let mut state = self.status()?;
         ensure!(revision == state.revision, "索引已由其他窗口更新，请刷新");
+        let mut sync = None;
         match edit {
             Edit::Include(root) => {
                 ensure!(
@@ -196,7 +231,27 @@ impl Library {
                 );
                 state.roots.push(root);
             }
-            Edit::Exclude(root) => state.roots.retain(|p| *p != root),
+            Edit::Exclude(root) => {
+                state.roots.retain(|p| *p != root);
+                state.omitted.retain(|p| !equal_or_under(p, &root));
+            }
+            Edit::Fast(on) => state.fast = on,
+            Edit::Omit(folder) => {
+                ensure!(
+                    accessible(&folder)
+                        && state.includes(&folder)
+                        && !state.roots.iter().any(|r| equal_or_under(r, &folder)),
+                    "请选择索引位置中尚未排除的子文件夹"
+                );
+                state.omitted.retain(|p| !equal_or_under(p, &folder));
+                ensure!(
+                    state.omitted.len() < MAX_FOLDERS,
+                    "最多可排除 {MAX_FOLDERS} 个位置"
+                );
+                state.omitted.push(folder);
+            }
+            Edit::Allow(folder) => state.omitted.retain(|p| *p != folder),
+            Edit::Sync(paths) => sync = Some(paths),
             Edit::Automatic(value) => state.auto = value,
             Edit::Clear => unreachable!(),
             Edit::Rebuild => {}
@@ -210,11 +265,22 @@ impl Library {
             }
             return Ok(Status::default());
         }
-        let kept = if disabling { self.snapshot()? } else { None };
-        let lines = if let Some(buf) = kept.as_ref() {
+        let kept = if disabling || sync.is_some() {
+            self.snapshot()?
+        } else {
+            None
+        };
+        let lines = if let Some(buf) = kept.as_ref().filter(|_| disabling) {
             std::borrow::Cow::Borrowed(&buf.lines)
         } else {
-            std::borrow::Cow::Owned(build(&mut state, stop, progress, self.0.parent())?)
+            std::borrow::Cow::Owned(walk::build(
+                &mut state,
+                stop,
+                progress,
+                self.0.parent(),
+                kept.as_deref(),
+                sync.unwrap_or_default(),
+            )?)
         };
 
         ensure!(!stop.stopped(), "已取消，保留原有索引");
@@ -238,115 +304,6 @@ impl Library {
     }
 }
 
-// A parent header + one name per line avoids storing the same long directory
-// many thousands of times. Windows local names cannot contain tabs or LF.
-fn build(
-    state: &mut Status,
-    stop: &ScanControl,
-    mut tick: impl FnMut(usize),
-    private: Option<&Path>,
-) -> Result<String> {
-    state.skipped = 0;
-    state.entries = 0;
-    state.limited = false;
-    let mut body = String::new();
-    let mut todo = Vec::new();
-    for root in state.roots.iter().rev() {
-        if accessible(root) && !private.is_some_and(|p| equal_or_under(root, p)) {
-            todo.push(root.clone());
-        } else {
-            state.skipped += 1;
-        }
-    }
-    if todo.is_empty() {
-        bail!("所选文件夹不可用或属于程序配置目录");
-    }
-    let mut progress = Instant::now();
-    'next: while let Some(dir) = todo.pop() {
-        ensure!(!stop.stopped(), "已取消，保留原有索引");
-        if !Item::from_path(dir.clone()).is_ok_and(|d| {
-            d.is_folder()
-                && !d.link()
-                && !d.online_only()
-                && (!d.hidden() || dir.parent().is_none())
-        }) {
-            state.skipped += 1;
-            continue;
-        }
-        let Ok(list) = fs::read_dir(&dir) else {
-            state.skipped += 1;
-            continue;
-        };
-        let Some(parent) = dir.to_str() else {
-            state.skipped += 1;
-            continue;
-        };
-        let mut first = true;
-        for entry in list {
-            if stop.stopped() {
-                bail!("已取消，保留原有索引");
-            }
-            let Ok(v) = entry.and_then(Item::from_entry) else {
-                state.skipped += 1;
-                continue;
-            };
-            if v.link()
-                || v.online_only()
-                || v.hidden()
-                || matches!(
-                    v.folded.as_str(),
-                    "$recycle.bin" | "system volume information"
-                )
-                || v.name.contains(['\n', '\t', '\r'])
-                || v.path.to_str().is_none()
-                || private.is_some_and(|p| v.is_folder() && equal_or_under(&v.path, p))
-            {
-                state.skipped += 1;
-                continue;
-            }
-            let fold = if v.folded == v.name {
-                ""
-            } else {
-                v.folded.as_str()
-            };
-            let extra = if first { parent.len() + 2 } else { 0 };
-            if state.entries >= LIMIT
-                || body.len() + extra + v.name.len() + fold.len() + 2 > MAX_BYTES
-            {
-                state.limited = true;
-                break 'next;
-            }
-            if first {
-                body.push('\t');
-                body.push_str(parent);
-                body.push('\n');
-                first = false;
-            }
-            body.push_str(&v.name);
-            body.push('\t');
-            body.push_str(fold);
-            body.push('\n');
-            state.entries += 1;
-            if v.is_folder() {
-                if todo.len() >= 32_768 {
-                    state.limited = true;
-                    state.skipped += 1;
-                } else {
-                    todo.push(v.path);
-                }
-            }
-            if state.entries.is_multiple_of(1024) {
-                if progress.elapsed() >= Duration::from_millis(120) {
-                    tick(state.entries);
-                    progress = Instant::now();
-                }
-                std::thread::yield_now();
-            }
-        }
-    }
-    Ok(body)
-}
-
 impl Library {
     /// Speculative hits are ranked separately. A live walk still runs and
     /// can discover files added since the last index generation.
@@ -367,24 +324,14 @@ impl Library {
             return vec![];
         };
         let mut shortlist = BinaryHeap::new();
-        let mut parent = "";
         let limit = cap.saturating_mul(5).clamp(48, 1024);
-        for (i, line) in data.lines.split_terminator('\n').enumerate() {
+        for (i, (parent, name, folded)) in
+            rows::Rows::new(&data.lines, q.index_literal()).enumerate()
+        {
             if i.is_multiple_of(512) && (control.stopped() || start.elapsed() > time.mul_f32(0.8)) {
                 break;
             }
-            let Some((name, key)) = line.split_once('\t') else {
-                parent = "";
-                continue;
-            };
-            if name.is_empty() {
-                parent = key;
-                continue;
-            }
-            if parent.is_empty() {
-                continue;
-            }
-            let Some(score) = q.name_hit(if key.is_empty() { name } else { key }) else {
+            let Some(score) = q.name_hit(folded) else {
                 continue;
             };
             if score == Hit::Similar {
@@ -411,14 +358,15 @@ impl Library {
             }
             if !*directories.entry(dir).or_insert_with(|| {
                 let p = Path::new(dir);
-                data.status.roots.iter().any(|root| equal_or_under(p, root))
+                data.status.includes(p)
+                    && !self.0.parent().is_some_and(|d| equal_or_under(p, d))
                     && roots.iter().any(|root| equal_or_under(p, root))
                     && accessible(p)
             }) {
                 continue;
             }
             let path = Path::new(dir).join(name);
-            if !seen.insert(path.clone()) {
+            if data.status.omits(&path) || !seen.insert(path.clone()) {
                 continue;
             }
             let Ok(item) = Item::from_path(path) else {
@@ -461,6 +409,65 @@ impl Monitor {
         let _ = self.signal.try_send(());
     }
 }
+#[derive(Default)]
+struct Pending {
+    full: bool,
+    dirty: HashMap<PathBuf, bool>,
+}
+impl Pending {
+    fn record(&mut self, event: &notify::Event, private: Option<&Path>, state: &Status) -> bool {
+        use notify::{
+            EventKind,
+            event::{CreateKind, ModifyKind, RemoveKind},
+        };
+        if event.need_rescan() || matches!(event.kind, EventKind::Any | EventKind::Other) {
+            self.full = true;
+            return true;
+        }
+        if !matches!(
+            event.kind,
+            EventKind::Create(_)
+                | EventKind::Remove(_)
+                | EventKind::Modify(ModifyKind::Name(_) | ModifyKind::Metadata(_))
+        ) {
+            return false;
+        }
+        let mut changed = false;
+        for path in &event.paths {
+            if private.is_some_and(|dir| equal_or_under(path, dir)) || state.omits(path) {
+                continue;
+            }
+            if self.full || self.dirty.len() >= 2048 || !state.includes(path) {
+                self.full = true;
+                return true;
+            }
+            changed = true;
+            // Refresh the parent listing without walking all its siblings.
+            // A renamed or new folder also needs its own whole subtree.
+            if let Some(parent) = path.parent().filter(|d| state.includes(d)) {
+                self.dirty.entry(parent.to_owned()).or_default();
+            }
+            if !matches!(
+                event.kind,
+                EventKind::Create(CreateKind::File) | EventKind::Remove(RemoveKind::File)
+            ) {
+                self.dirty.insert(path.clone(), true);
+            }
+        }
+        if event.paths.is_empty() {
+            self.full = true;
+            return true;
+        }
+        changed
+    }
+    fn edit(self) -> Edit {
+        if self.full {
+            Edit::Rebuild
+        } else {
+            Edit::Sync(self.dirty.into_iter().collect())
+        }
+    }
+}
 static NOT_WATCHING: AtomicBool = AtomicBool::new(false);
 pub fn unavailable() -> bool {
     NOT_WATCHING.load(Ordering::Relaxed)
@@ -484,24 +491,33 @@ impl Library {
             .name("folder-updates".into())
             .spawn(move || {
                 let mut listener = None;
+                let pending = Arc::new(Mutex::new(Pending::default()));
+                let mut catch_up = false;
                 let mut next = None;
                 let mut allow = Instant::now();
                 let mut first = true;
                 while !done.stopped() {
                     if changed.swap(false, Ordering::AcqRel) {
                         drop(listener.take());
+                        if let Ok(mut batch) = pending.lock() {
+                            *batch = Pending::default();
+                        }
+                        catch_up = false;
                         NOT_WATCHING.store(false, Ordering::Relaxed);
                         next = None;
                         if let Ok(current) = lib.status()
                             && current.auto
                             && !current.roots.is_empty()
                         {
-                            listener = lib.subscribe(&current, signal.clone()).ok();
+                            listener = lib
+                                .subscribe(&current, signal.clone(), pending.clone())
+                                .ok();
                             if listener.is_none() {
                                 NOT_WATCHING.store(true, Ordering::Relaxed);
                             }
                             // Catch changes made while Files wasn't running.
                             if rescan && first {
+                                catch_up = true;
                                 next = Some(Instant::now() + Duration::from_secs(4));
                             }
                         }
@@ -517,7 +533,13 @@ impl Library {
                             && !state.roots.is_empty()
                             && !done.stopped()
                         {
-                            match lib.update(state.revision, Edit::Rebuild, &done, |_| {}) {
+                            let batch = pending.lock().map(|mut v| std::mem::take(&mut *v)).ok();
+                            let edit = if std::mem::take(&mut catch_up) {
+                                Edit::Sync(Vec::new())
+                            } else {
+                                batch.map_or(Edit::Rebuild, Pending::edit)
+                            };
+                            match lib.update(state.revision, edit, &done, |_| {}) {
                                 Ok(_) => {}
                                 Err(_) => {
                                     NOT_WATCHING.store(true, Ordering::Relaxed);
@@ -538,29 +560,18 @@ impl Library {
         &self,
         state: &Status,
         pulse: mpsc::SyncSender<()>,
+        pending: Arc<Mutex<Pending>>,
     ) -> Result<notify::RecommendedWatcher> {
-        use notify::{EventKind, Watcher, event::ModifyKind};
+        use notify::Watcher;
         let own = self.0.parent().map(Path::to_path_buf);
+        let scope = state.clone();
         let mut watcher =
             notify::recommended_watcher(move |change: notify::Result<notify::Event>| {
-                if let Ok(change) = change {
-                    if !matches!(
-                        change.kind,
-                        EventKind::Create(_)
-                            | EventKind::Remove(_)
-                            | EventKind::Modify(ModifyKind::Name(_))
-                            | EventKind::Any
-                            | EventKind::Other
-                    ) && !change.need_rescan()
-                    {
-                        return;
-                    }
-                    if !change.paths.is_empty()
-                        && own
-                            .as_ref()
-                            .is_some_and(|dir| change.paths.iter().all(|p| equal_or_under(p, dir)))
-                    {
-                        return;
+                if let Ok(mut batch) = pending.lock() {
+                    match change {
+                        Ok(event) if !batch.record(&event, own.as_deref(), &scope) => return,
+                        Ok(_) => {}
+                        Err(_) => batch.full = true,
                     }
                 }
                 let _ = pulse.try_send(());
@@ -627,6 +638,7 @@ mod tests {
         let two = root.join("two.txt");
         fs::write(&one, "a").unwrap();
         let h = wait_next(h.revision);
+        assert!(h.incremental);
         assert_eq!(h.entries, 1);
         fs::rename(&one, &two).unwrap();
         let h = wait_next(h.revision);
@@ -696,6 +708,84 @@ mod tests {
                 .is_empty()
         );
     }
+    #[test]
+    fn refresh_only_changed_folders_and_safe_cancellation() {
+        let (_d, lib, root) = sample();
+        let src = root.join("原名");
+        let dest = root.join("改名");
+        let other = root.join("其他");
+        for dir in [&src, &other] {
+            fs::create_dir_all(dir.join("nested")).unwrap();
+            fs::write(dir.join("nested").join("plan.txt"), "plan").unwrap();
+        }
+        let c = ScanControl::default();
+        let h = lib
+            .update(0, Edit::Include(root.clone()), &c, |_| {})
+            .unwrap();
+        assert_eq!(h.entries, 6);
+        fs::rename(&src, &dest).unwrap();
+        fs::write(other.join("late.txt"), "later").unwrap();
+        let sync = Edit::Sync(vec![
+            (src, true),
+            (dest.clone(), true),
+            (dest.join("nested"), true),
+            (root.clone(), false),
+        ]);
+        let h = lib.update(h.revision, sync, &c, |_| {}).unwrap();
+        assert!(h.incremental);
+        assert_eq!(h.entries, 6);
+        let buf = lib.snapshot().unwrap().unwrap();
+        assert!(buf.lines.contains("改名"));
+        assert!(!buf.lines.contains("原名") && !buf.lines.contains("late.txt"));
+        let h = lib
+            .update(h.revision, Edit::Sync(vec![]), &c, |_| {})
+            .unwrap();
+        assert!(!h.incremental);
+        assert_eq!(h.entries, 7);
+        let h = lib
+            .update(h.revision, Edit::Omit(other.clone()), &c, |_| {})
+            .unwrap();
+        assert_eq!(h.entries, 3);
+        assert!(!lib.snapshot().unwrap().unwrap().lines.contains("late.txt"));
+        let h = lib
+            .update(h.revision, Edit::Fast(true), &c, |_| {})
+            .unwrap();
+        assert!(h.fast && h.fast_volumes() == 0);
+        assert_eq!(h.entries, 3);
+        let h = lib
+            .update(h.revision, Edit::Allow(other), &c, |_| {})
+            .unwrap();
+        assert_eq!(h.entries, 7);
+        let stale = fs::read(&lib.0).unwrap();
+        c.cancel();
+        assert!(
+            lib.update(h.revision, Edit::Sync(vec![(root, true)]), &c, |_| {})
+                .is_err()
+        );
+        assert_eq!(fs::read(&lib.0).unwrap(), stale);
+    }
+
+    #[test]
+    fn dirty_folder_is_limited_and_overflow_forces_a_full_scan() {
+        let (_d, lib, root) = sample();
+        let h = lib
+            .update(
+                0,
+                Edit::Include(root.clone()),
+                &ScanControl::default(),
+                |_| {},
+            )
+            .unwrap();
+        let mut batch = Pending::default();
+        let event = notify::Event::new(notify::EventKind::Create(notify::event::CreateKind::Any))
+            .add_path(root.join("one"));
+        assert!(batch.record(&event, None, &h));
+        assert!(batch.dirty[&root.join("one")]);
+        assert!(!batch.dirty[&root]);
+        assert!(batch.record(&notify::Event::new(notify::EventKind::Any), None, &h));
+        assert!(matches!(batch.edit(), Edit::Rebuild));
+    }
+
     #[test]
     fn stale_index_does_not_leak_deleted_moved_or_hidden_items() {
         let (_d, lib, root) = sample();

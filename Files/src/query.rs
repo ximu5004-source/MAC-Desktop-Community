@@ -301,6 +301,12 @@ impl Query {
         }
         Ok(())
     }
+    pub(crate) fn index_literal(&self) -> &str {
+        self.names
+            .iter()
+            .max_by_key(|s| s.len())
+            .map_or("", String::as_str)
+    }
     pub fn filtered_only(&self) -> bool {
         self.names.is_empty() && self.globs.is_empty()
     }

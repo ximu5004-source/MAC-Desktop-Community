@@ -1,5 +1,7 @@
 # MAC Desktop
 
+本分支独立保存自研文件管理器（Files）和活动监视器（Activity），开发进度与验证范围见[功能对照](docs/verification.md)。使用 Arke 和 Argus 的正式版请查看 [main](https://github.com/ximu5004-source/MAC-Desktop-Community/tree/main)。
+
 Windows 11 x64 上的 Rust 桌面环境。桌面、文件管理器和活动监视器可以一起使用，两个工具也能独立启动。当前开发版本为 **1.1.0-preview.3**。
 
 [使用说明](docs/guide.md) · [功能对照与验证](docs/verification.md) · [文件接口](docs/files-api.md) · [组件来源](UPSTREAM.md) · [许可范围](LICENSING.md)
@@ -27,7 +29,7 @@ Windows 11 x64 上的 Rust 桌面环境。桌面、文件管理器和活动监�
 
 ## 从源码构建
 
-检出 `next/desktop-native` 分支。在 Windows 11 x64 上安装 Rustup、Visual Studio 的 C++ 桌面开发工具和 Windows SDK。仓库固定 Rust 1.100.0 和 `x86_64-pc-windows-msvc` 目标。从工作区根目录执行下列命令。首次构建需要下载依赖。
+检出 `feature/native-files-activity` 分支。在 Windows 11 x64 上安装 Rustup、Visual Studio 的 C++ 桌面开发工具和 Windows SDK。仓库固定 Rust 1.100.0 和 `x86_64-pc-windows-msvc` 目标。从工作区根目录执行下列命令。首次构建需要下载依赖。
 
 ```powershell
 cargo build --locked --workspace

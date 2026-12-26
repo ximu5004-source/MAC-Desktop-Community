@@ -164,6 +164,7 @@ pub struct Search {
     deadline: Option<Duration>,
     max_matches: usize,
     library: Option<crate::library::Library>,
+    tried_index: bool,
 }
 fn identity(p: &Path) -> String {
     p.to_string_lossy()
@@ -204,6 +205,7 @@ impl Search {
             deadline: None,
             max_matches: 100_000,
             library: None,
+            tried_index: false,
         }
     }
     pub fn with_hidden(mut self, t: bool) -> Self {
@@ -219,6 +221,9 @@ impl Search {
         self
     }
     fn priority_hits(&self, limit: usize, control: &ScanControl) -> Vec<(Hit, Item)> {
+        if self.tried_index {
+            return Vec::new();
+        }
         let Some(lib) = &self.library else {
             return Vec::new();
         };
@@ -251,7 +256,7 @@ impl Search {
                 },
             );
         }
-        self.library = None;
+        self.tried_index = true;
         self.deadline = self.deadline.map(|d| d.saturating_sub(start.elapsed()));
         let (items, mut stats) = self.best(limit, control);
         stats.elapsed = start.elapsed();
@@ -264,11 +269,16 @@ impl Search {
         mut progress: impl FnMut(Vec<(Hit, Item)>, Summary) -> bool,
     ) -> Summary {
         let start = Instant::now();
+        let omitted = self
+            .library
+            .as_ref()
+            .and_then(|lib| lib.status().ok())
+            .filter(|s| !s.omitted.is_empty());
         let mut result = Summary::default();
         let mut queue = VecDeque::new();
         let mut visited = HashSet::new();
         for root in &self.roots {
-            if visited.insert(identity(root)) {
+            if !omitted.as_ref().is_some_and(|s| s.omits(root)) && visited.insert(identity(root)) {
                 queue.push_back(root.clone())
             }
         }
@@ -332,7 +342,9 @@ impl Search {
                         continue;
                     }
                 };
-                if !self.hidden && entry.hidden() {
+                if (!self.hidden && entry.hidden())
+                    || (entry.is_folder() && omitted.as_ref().is_some_and(|s| s.omits(&entry.path)))
+                {
                     result.skipped += 1;
                     continue;
                 }
@@ -546,6 +558,18 @@ mod priorities {
         assert_eq!(all.iter().filter(|v| v.name == "sketch v1.svg").count(), 1);
         let done = q().stream(&c, |_, _| false);
         assert!(done.cancelled);
+        let h = lib.status().unwrap();
+        lib.update(
+            h.revision,
+            crate::library::Edit::Omit(root.join("deep")),
+            &c,
+            |_| {},
+        )
+        .unwrap();
+        for items in [q().best(6, &c).0, q().preview(6, &c).0] {
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].name, "sketch v2.svg");
+        }
         lib.update(0, crate::library::Edit::Clear, &c, |_| {})
             .unwrap();
         assert_eq!(q().preview(6, &c).0.len(), 2);
