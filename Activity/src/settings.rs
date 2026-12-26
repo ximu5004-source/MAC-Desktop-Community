@@ -28,8 +28,8 @@ impl Flag {
             Self::Glass => ("降低透明度", "用纯色面板提高文字对比度"),
             Self::Pause => ("按住 Ctrl 暂停刷新", "仅在进程和性能页生效，松开后恢复"),
             Self::Slow => ("隐藏后降低采样频率", "仅在不显示悬浮组件时生效"),
-            Self::History => ("保存性能历史", "每分钟在本机记录一次，最多保留 7 天"),
-            Self::Names => ("记录进程排行", "保留关注和高占用进程名称，不记录文件路径"),
+            Self::History => ("保存性能历史", "每分钟在本机记录一次，可随时清除"),
+            Self::Names => ("记录进程排行", "记录关注和高占用进程的名称，随历史一同保存"),
             Self::Sensors => (
                 "读取 CPU 温度与功耗",
                 "仅连接本机已有的硬件监控程序，不安装驱动",
@@ -494,6 +494,20 @@ impl Monitor {
                 Icon::Clock,
                 chart::tone(Metric::Memory),
             ));
+        let mut retention = caps();
+        for n in prefs::RETENTION {
+            retention = retention.child(
+                chip(
+                    ("retain", n as usize),
+                    format!("{n} 天"),
+                    self.prefs.history_days == n,
+                )
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    s.prefs.history_days = n;
+                    s.changed(cx)
+                })),
+            );
+        }
         let mut times = caps();
         for n in prefs::INTERVALS {
             times = times.child(
@@ -522,6 +536,12 @@ impl Monitor {
             .child(
                 group()
                     .child(self.setting(Flag::History, cx))
+                    .child(rule())
+                    .child(pref(
+                        "保留时长",
+                        "开启保存后，自动清理超过期限的记录",
+                        retention,
+                    ))
                     .child(rule())
                     .child(self.setting(Flag::Names, cx))
                     .child(rule())

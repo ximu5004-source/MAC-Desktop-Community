@@ -282,7 +282,7 @@ impl Data {
                         .map(|(i, n)| json!({"index":i,"bytesPerSec":n.speed}))
                         .collect(),
                 );
-                let history = self.history.range(f.time, Span::Week);
+                let history = self.history.range(f.time, Span::ThirtyDays);
                 info["history"] = json!({"from":history.first().map(|p|p.at),"to":history.last().map(|p|p.at),"samples":history.len()});
                 return Ok(info);
             }
@@ -343,7 +343,7 @@ impl Data {
         let from = a["from"].as_i64().unwrap_or(to.saturating_sub(600));
         let rows: Vec<_> = self
             .history
-            .range(f.time, Span::Week)
+            .range(f.time, Span::ThirtyDays)
             .into_iter()
             .filter(|r| method == "get_history_moment" || (r.at >= from && r.at <= to))
             .collect();

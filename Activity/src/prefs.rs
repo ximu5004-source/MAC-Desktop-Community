@@ -34,6 +34,7 @@ pub struct Preferences {
     pub ram_warn: u8,
     pub background_slow: bool,
     pub persist: bool,
+    pub history_days: u8,
     pub processes_in_history: bool,
     pub sensors: bool,
     pub stdio: bool,
@@ -75,6 +76,7 @@ impl Default for Preferences {
             ram_warn: 0,
             background_slow: true,
             persist: false,
+            history_days: 7,
             processes_in_history: true,
             sensors: false,
             stdio: false,
@@ -85,6 +87,7 @@ impl Default for Preferences {
         }
     }
 }
+pub const RETENTION: [u8; 4] = [1, 3, 7, 30];
 pub const INTERVALS: [u64; 6] = [500, 1000, 2000, 5000, 10000, 30000];
 pub fn location() -> PathBuf {
     profile::directory().join("activity-v1.json")
@@ -98,6 +101,9 @@ impl Preferences {
         }
         if self.first_page >= 6 {
             self.first_page = 0;
+        }
+        if !RETENTION.contains(&self.history_days) {
+            self.history_days = 7;
         }
         if !INTERVALS.contains(&self.interval_ms) {
             self.interval_ms = 1000
@@ -165,6 +171,7 @@ impl Preferences {
         next.floating = self.floating;
         next.resident = self.resident;
         next.persist = self.persist;
+        next.history_days = self.history_days;
         next.sensors = self.sensors;
         next.hud = self.hud;
         next.sticky = self.sticky;
@@ -186,6 +193,7 @@ mod tests {
             resident: true,
             hotkey: true,
             persist: true,
+            history_days: 30,
             columns: vec![Sort::Name, Sort::Threads, Sort::Threads],
             ..Default::default()
         };
@@ -207,6 +215,17 @@ mod tests {
                 && safe.outline.watched.is_empty()
         );
         assert_eq!(safe.interval_ms, 1000);
+        assert_eq!(safe.history_days, 7);
+        assert_eq!(
+            Preferences {
+                history_days: 255,
+                ..Preferences::default()
+            }
+            .normalized()
+            .unwrap()
+            .history_days,
+            7
+        );
         assert_eq!(safe.columns, vec![Sort::Threads]);
         foreign.export(&path).unwrap();
         assert!(

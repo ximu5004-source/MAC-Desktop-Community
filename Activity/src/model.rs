@@ -135,19 +135,14 @@ impl Monitor {
     }
     fn receive(&mut self, event: Event, w: &mut Window, cx: &mut Cx) {
         match event {
-            Event::Archive(mut rows) => {
-                // If logging was enabled during a session, keep the in-memory
-                // readings that are newer than the restored archive.
-                let next = rows.back().map_or(i64::MIN, |r| r.at);
-                rows.extend(
-                    self.data
-                        .timeline
-                        .minutes
-                        .iter()
-                        .filter(|r| r.at > next)
-                        .cloned(),
-                );
-                self.data.timeline.minutes = rows
+            Event::Archive(rows) => {
+                if self.prefs.persist {
+                    self.data.timeline.merge(rows);
+                    self.data.timeline.trim(self.prefs.history_days);
+                    if self.page == Page::History && !self.hidden {
+                        cx.notify();
+                    }
+                }
             }
             Event::Cleared => {
                 self.data.timeline.clear();
@@ -162,6 +157,7 @@ impl Monitor {
             }
             Event::Sample(frame, point) => {
                 self.data.timeline.update(point);
+                self.data.timeline.trim(self.prefs.history_days);
                 self.data.latest = frame;
                 self.platform.display(&self.data.latest);
                 self.update_meters(cx);
@@ -415,6 +411,7 @@ impl Monitor {
         .detach()
     }
     pub(super) fn changed(&mut self, cx: &mut Cx) {
+        self.data.timeline.trim(self.prefs.history_days);
         if !self.prefs.stdio || !self.prefs.processes_in_history {
             self.access.epoch = self.access.epoch.wrapping_add(1);
         }

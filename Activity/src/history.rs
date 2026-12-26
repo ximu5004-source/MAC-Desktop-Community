@@ -14,7 +14,9 @@ use std::{
 };
 const LIVE: i64 = 600;
 const HOUR: i64 = 3600;
-const DAYS: i64 = 7;
+const DAYS: i64 = 30;
+// Bound I/O even with a directory of valid-looking but oversized logs.
+const RESTORE_BYTES: u64 = 224 * 1024 * 1024;
 const MAX_LOG: u64 = 4 * 1024 * 1024;
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Span {
@@ -25,15 +27,17 @@ pub enum Span {
     Day,
     ThreeDays,
     Week,
+    ThirtyDays,
 }
 impl Span {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::FiveMinutes,
         Self::TenMinutes,
         Self::Hour,
         Self::Day,
         Self::ThreeDays,
         Self::Week,
+        Self::ThirtyDays,
     ];
     pub fn seconds(self) -> i64 {
         match self {
@@ -42,7 +46,8 @@ impl Span {
             Self::Hour => HOUR,
             Self::Day => 86400,
             Self::ThreeDays => 3 * 86400,
-            Self::Week => DAYS * 86400,
+            Self::Week => 7 * 86400,
+            Self::ThirtyDays => DAYS * 86400,
         }
     }
     pub fn label(self) -> &'static str {
@@ -53,6 +58,7 @@ impl Span {
             Self::Day => "1 天",
             Self::ThreeDays => "3 天",
             Self::Week => "7 天",
+            Self::ThirtyDays => "30 天",
         }
     }
 }
@@ -215,6 +221,24 @@ impl Timeline {
         }
         self.live.push_back(point)
     }
+    /// Merge a delayed restore without replacing live observations from
+    /// the same minute. Both queues are sorted and compacted by minute.
+    pub fn merge(&mut self, mut restored: VecDeque<Arc<Reading>>) {
+        if let Some(first) = self.minutes.front() {
+            let keep = restored.partition_point(|r| r.at.div_euclid(60) < first.at.div_euclid(60));
+            restored.truncate(keep);
+        }
+        restored.append(&mut self.minutes);
+        self.minutes = restored;
+    }
+    pub fn trim(&mut self, days: u8) {
+        if let Some(t) = self.live.back().or_else(|| self.minutes.back()) {
+            let earliest = t.at.saturating_sub(i64::from(days.clamp(1, 30)) * 86400);
+            while self.minutes.front().is_some_and(|p| p.at < earliest) {
+                self.minutes.pop_front();
+            }
+        }
+    }
     pub fn range(&self, at: i64, span: Span) -> Vec<&Reading> {
         let from = at.saturating_sub(span.seconds());
         let split = self.live.front().map_or(i64::MAX, |p| p.at);
@@ -229,13 +253,19 @@ impl Timeline {
             .collect()
     }
     pub fn nearest<'a>(rows: &[&'a Reading], at: i64) -> Option<&'a Reading> {
-        let best = rows.iter().copied().min_by_key(|p| p.at.abs_diff(at))?;
+        let right = rows.partition_point(|p| p.at < at);
+        let best = rows[right.saturating_sub(1)..(right + 1).min(rows.len())]
+            .iter()
+            .copied()
+            .min_by_key(|p| p.at.abs_diff(at))?;
         (best.at.abs_diff(at) <= 60).then_some(best)
     }
 }
 pub struct Archive {
     root: PathBuf,
     previous: Option<i64>,
+    days: i64,
+    cleaned: Option<i64>,
 }
 impl Default for Archive {
     fn default() -> Self {
@@ -259,6 +289,15 @@ impl Archive {
         Self {
             root,
             previous: None,
+            days: DAYS,
+            cleaned: None,
+        }
+    }
+    pub fn retention(&mut self, days: u8) {
+        let days = i64::from(days).clamp(1, DAYS);
+        if days != self.days {
+            self.days = days;
+            self.cleaned = None;
         }
     }
     fn files(&self) -> Result<Vec<(i64, PathBuf)>> {
@@ -293,25 +332,53 @@ impl Archive {
             fs::remove_file(path)?
         }
         self.previous = None;
+        self.cleaned = None;
         Ok(())
     }
     pub fn restore(&mut self, now: i64) -> Result<VecDeque<Arc<Reading>>> {
+        self.restore_if(now, || true)
+    }
+    pub(crate) fn restore_if(
+        &mut self,
+        now: i64,
+        current: impl Fn() -> bool,
+    ) -> Result<VecDeque<Arc<Reading>>> {
         let mut out = VecDeque::new();
-        let since = now.saturating_sub(86400 * DAYS);
-        for (hour, path) in self.files()? {
+        let since = now.saturating_sub(86400 * self.days);
+        let mut budget = RESTORE_BYTES;
+        let mut chosen = Vec::new();
+        for (hour, path) in self.files()?.into_iter().rev() {
             if hour < since / HOUR || hour > now / HOUR {
                 continue;
             }
-            let f = fs::File::open(path)?;
-            if f.metadata()?.len() > MAX_LOG {
+            if !current() {
+                return Ok(VecDeque::new());
+            }
+            let bytes = fs::metadata(&path)?.len();
+            if bytes > MAX_LOG {
                 continue;
             }
-            for line in BufReader::new(f).lines().take(150) {
+            if budget < bytes {
+                break;
+            }
+            budget -= bytes;
+            chosen.push((hour, path, bytes));
+        }
+        self.previous = None;
+        for (hour, path, bytes) in chosen.into_iter().rev() {
+            if !current() {
+                return Ok(VecDeque::new());
+            }
+            let f = fs::File::open(path)?;
+            for line in BufReader::new(std::io::Read::take(f, bytes))
+                .split(b'\n')
+                .take(150)
+            {
                 let line = line?;
                 if line.len() > 48 * 1024 {
                     continue;
                 }
-                let Ok(r) = serde_json::from_str::<Reading>(&line) else {
+                let Ok(r) = serde_json::from_slice::<Reading>(&line) else {
                     continue;
                 };
                 if r.at < since
@@ -335,17 +402,18 @@ impl Archive {
         Ok(out)
     }
     pub fn append(&mut self, r: &Reading) -> Result<()> {
-        if self.previous.is_some_and(|v| v / 60 == r.at / 60) {
-            return Ok(());
-        }
         let hour = r.at / HOUR;
-        if self.previous.is_none_or(|t| t / HOUR != hour) {
+        if self.cleaned != Some(hour) {
             fs::create_dir_all(&self.root)?;
             for (h, path) in self.files()? {
-                if h < hour - 24 * DAYS {
+                if h < hour - 24 * self.days {
                     fs::remove_file(path)?
                 }
             }
+            self.cleaned = Some(hour);
+        }
+        if self.previous.is_some_and(|v| v / 60 == r.at / 60) {
+            return Ok(());
         }
         regular(&self.root, true)?;
         let path = self.root.join(format!("samples-{hour}.jsonl"));
@@ -441,6 +509,80 @@ mod tests {
         assert!(t.minutes.iter().all(|r| r.at <= 800))
     }
     #[test]
+    fn delayed_restores_merge_by_minute_and_do_not_bridge_missing_samples() {
+        let mut timeline = Timeline::default();
+        timeline.update(sample(899, true));
+        timeline.merge([sample(60, false), sample(300, false), sample(841, false)].into());
+        assert_eq!(timeline.minutes.len(), 3);
+        let rows = timeline.range(899, Span::ThirtyDays);
+        assert_eq!(
+            rows.iter().map(|p| p.at).collect::<Vec<_>>(),
+            vec![60, 300, 899]
+        );
+        assert!(Timeline::nearest(&rows, 180).is_none());
+        assert_eq!(Timeline::nearest(&rows, 120).unwrap().at, 60);
+        assert!(Timeline::nearest(&[], 120).is_none());
+        assert!(!rows.last().unwrap().top.is_empty());
+        assert_eq!(Span::Week.seconds(), 604800);
+        assert_eq!(Span::ThirtyDays.seconds(), 2592000);
+        timeline.update(sample(899 + 8 * 86400, false));
+        assert_eq!(timeline.range(899 + 8 * 86400, Span::Week).len(), 1);
+        assert_eq!(timeline.range(899 + 8 * 86400, Span::ThirtyDays).len(), 4);
+        timeline.trim(7);
+        assert_eq!(timeline.minutes.len(), 1);
+    }
+
+    #[test]
+    #[ignore = "writes 30 days of synthetic readings under a disposable directory"]
+    fn month_of_history_round_trip() {
+        use std::time::Instant;
+        let d = tempfile::tempdir().unwrap();
+        let mut archive = Archive::new(d.path().to_path_buf());
+        let start = 1_800_000_000;
+        let mut point = (*sample(start, true)).clone();
+        let mut bytes = 0;
+        for hour in 0..720 {
+            let mut buf = Vec::new();
+            for minute in 0..60 {
+                point.at = start + hour * HOUR + minute * 60;
+                point.metrics.cpu = (minute % 57) as f32;
+                serde_json::to_writer(&mut buf, &point).unwrap();
+                buf.push(b'\n');
+            }
+            bytes += buf.len();
+            fs::write(
+                d.path()
+                    .join(format!("samples-{}.jsonl", start / HOUR + hour)),
+                buf,
+            )
+            .unwrap();
+        }
+        assert!(archive.restore_if(point.at, || false).unwrap().is_empty());
+        let begin = Instant::now();
+        let data = archive.restore(point.at).unwrap();
+        let elapsed = begin.elapsed();
+        assert_eq!(data.len(), 43200);
+        let mut t = Timeline::default();
+        t.update(Arc::new(point.clone()));
+        t.merge(data);
+        let rows = t.range(point.at, Span::ThirtyDays);
+        assert_eq!(rows.len(), 43200);
+        let begin = Instant::now();
+        for i in 0..100_000 {
+            let pivot = start + ((i * 1097) % 43199) * 60;
+            assert_eq!(Timeline::nearest(&rows, pivot + 30).unwrap().at, pivot);
+        }
+        eprintln!(
+            "{} samples, {} bytes, restore {:?}, 100k selections {:?}",
+            rows.len(),
+            bytes,
+            elapsed,
+            begin.elapsed()
+        );
+        t.trim(1);
+        assert_eq!(t.minutes.len(), 1441);
+    }
+    #[test]
     fn disk_expiry_truncation_clear_and_export() {
         let d = tempfile::tempdir().unwrap();
         let folder = d.path().join("test");
@@ -456,8 +598,14 @@ mod tests {
         let mut readings = archive.restore(start + 100).unwrap();
         assert_eq!(readings.len(), 2);
         archive.append(&sample(start + 9 * 86400, false)).unwrap();
+        assert_eq!(archive.restore(start + 9 * 86400).unwrap().len(), 3);
+        archive.append(&sample(start + 31 * 86400, false)).unwrap();
         assert!(!path.exists());
-        assert_eq!(archive.restore(start + 9 * 86400).unwrap().len(), 1);
+        assert_eq!(archive.restore(start + 31 * 86400).unwrap().len(), 2);
+        archive.retention(7);
+        archive.append(&sample(start + 31 * 86400, false)).unwrap();
+        assert_eq!(archive.files().unwrap().len(), 1);
+        assert_eq!(archive.restore(start + 31 * 86400).unwrap().len(), 1);
         let csv = d.path().join("history.csv");
         export(&csv, readings.make_contiguous()).unwrap();
         let data = fs::read_to_string(&csv).unwrap();

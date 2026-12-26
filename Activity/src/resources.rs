@@ -689,14 +689,14 @@ impl Monitor {
         let mut modes = caps();
         for (i, span) in Span::ALL.into_iter().enumerate() {
             modes = modes.child(
-                chip(("timescale", i), span.label(), data.span == span).on_click(cx.listener(
-                    move |s, _, _, cx| {
+                chip(("timescale", i), span.label(), data.span == span)
+                    .px(px(7.))
+                    .on_click(cx.listener(move |s, _, _, cx| {
                         s.data.span = span;
                         s.data.at = None;
                         s.data.hover = None;
                         s.unfreeze(cx)
-                    },
-                )),
+                    })),
             )
         }
         let controls = toolbar()

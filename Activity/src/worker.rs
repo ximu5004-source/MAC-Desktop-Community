@@ -129,40 +129,135 @@ impl SensorLoop {
         }
     }
 }
+// One writer preserves ordering across restore, append and clear. Sampling
+// never waits for the disk, even during a cold 30-day restore. Only enqueue
+// a reading once per minute. A settings change invalidates outstanding reads.
+enum JournalJob {
+    Point(u64, u8, Arc<Reading>),
+    Clear,
+}
+struct Journal {
+    tx: mpsc::SyncSender<JournalJob>,
+    revision: Arc<std::sync::atomic::AtomicU64>,
+    minute: Option<i64>,
+}
+impl Journal {
+    fn start(mut archive: Archive, out: Sink) -> std::io::Result<Self> {
+        let (tx, rx) = mpsc::sync_channel(8);
+        let revision = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let token = revision.clone();
+        std::thread::Builder::new()
+            .name("activity-history".into())
+            .spawn(move || {
+                let mut loaded = false;
+                let mut blocked = None;
+                for job in rx {
+                    if out.is_closed() {
+                        break;
+                    }
+                    match job {
+                        JournalJob::Clear => match archive.clear() {
+                            Ok(()) => {
+                                loaded = true;
+                                blocked = None;
+                                let _ = out.send_blocking(Event::Cleared);
+                            }
+                            Err(e) => {
+                                let _ = out.send_blocking(Event::Notice(format!(
+                                    "部分历史记录无法删除 · {e}"
+                                )));
+                            }
+                        },
+                        JournalJob::Point(generation, days, point) => {
+                            let stale =
+                                || generation != token.load(std::sync::atomic::Ordering::Acquire);
+                            if stale() || blocked == Some(generation) {
+                                continue;
+                            }
+                            archive.retention(days);
+                            if !loaded {
+                                match archive.restore_if(point.at, || !stale() && !out.is_closed())
+                                {
+                                    Ok(rows) => {
+                                        if stale() {
+                                            continue;
+                                        }
+                                        loaded = true;
+                                        if !rows.is_empty() {
+                                            let _ = out.send_blocking(Event::Archive(rows));
+                                        }
+                                    }
+                                    Err(e) => {
+                                        blocked = Some(generation);
+                                        let _ = out.send_blocking(Event::Notice(format!(
+                                            "历史记录读取失败 · {e}"
+                                        )));
+                                        continue;
+                                    }
+                                }
+                            }
+                            if !stale()
+                                && let Err(e) = archive.append(&point)
+                            {
+                                blocked = Some(generation);
+                                let _ = out.send_blocking(Event::Notice(format!(
+                                    "历史记录写入已暂停 · {e}"
+                                )));
+                            }
+                        }
+                    }
+                }
+            })?;
+        Ok(Self {
+            tx,
+            revision,
+            minute: None,
+        })
+    }
+    fn invalidate(&mut self) {
+        self.revision
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        self.minute = None;
+    }
+    fn record(&mut self, days: u8, point: &Arc<Reading>) -> bool {
+        let minute = point.at.div_euclid(60);
+        if self.minute == Some(minute) {
+            return true;
+        }
+        self.minute = Some(minute);
+        let rev = self.revision.load(std::sync::atomic::Ordering::Acquire);
+        self.tx
+            .try_send(JournalJob::Point(rev, days, point.clone()))
+            .is_ok()
+    }
+    fn clear(&mut self) -> bool {
+        self.invalidate();
+        self.tx.try_send(JournalJob::Clear).is_ok()
+    }
+}
 fn run(mut prefs: Preferences, requests: mpsc::Receiver<Command>, out: Sink) {
     let mut poll = Collector::default();
     // PDH and sysinfo need two samples to compute deltas. Keep their
     // unpaired first values out of the UI, alert thresholds and journal.
     let _ = poll.read();
     std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL.max(Duration::from_millis(240)));
-    let mut archive = Archive::default();
+    let mut journal = Journal::start(Archive::default(), out.clone()).ok();
     let mut rules = Runner::default();
     let mut cpu = Limit::default();
     let mut ram = Limit::default();
     let mut sensors = SensorLoop::default();
     let mut hidden = false;
-    let mut storage_blocked = false;
-    let mut loaded = false;
     let notice = |s| {
         let _ = out.send_blocking(Event::Notice(s));
     };
+    if journal.is_none() {
+        notice("历史记录写入线程无法启动".into());
+    }
     loop {
         if out.is_closed() {
             return;
         }
         let start = Instant::now();
-        if prefs.persist && !loaded {
-            loaded = true;
-            match archive.restore(chrono::Local::now().timestamp()) {
-                Ok(rows) => {
-                    let _ = out.send_blocking(Event::Archive(rows));
-                }
-                Err(e) => {
-                    storage_blocked = true;
-                    notice(format!("历史记录读取失败 · {e}"))
-                }
-            }
-        }
         let mut frame = poll.read();
         sensors.update(prefs.sensors, &mut frame);
         if let Some(error) = rules.update(&frame.tasks, &prefs.rules).first() {
@@ -174,11 +269,10 @@ fn run(mut prefs: Preferences, requests: mpsc::Receiver<Command>, out: Sink) {
             &prefs.outline.watched,
         ));
         if prefs.persist
-            && !storage_blocked
-            && let Err(e) = archive.append(&point)
+            && let Some(storage) = journal.as_mut()
+            && !storage.record(prefs.history_days, &point)
         {
-            storage_blocked = true;
-            notice(format!("历史记录写入已暂停 · {e}"))
+            notice("历史记录队列忙，已跳过本分钟的写入".into())
         }
         for (label, limit, value, bound) in [
             ("CPU", &mut cpu, frame.metrics.cpu, prefs.cpu_warn),
@@ -220,25 +314,20 @@ fn run(mut prefs: Preferences, requests: mpsc::Receiver<Command>, out: Sink) {
                     }
                 }
                 Ok(Command::Preferences(next)) => {
-                    if prefs.persist != next.persist {
-                        storage_blocked = false
+                    let changed = prefs.persist != next.persist
+                        || prefs.history_days != next.history_days
+                        || prefs.processes_in_history != next.processes_in_history;
+                    if changed && let Some(storage) = journal.as_mut() {
+                        storage.invalidate();
                     }
-                    if prefs.persist != next.persist
-                        || prefs.rules != next.rules
-                        || prefs.sensors != next.sensors
-                    {
+                    if changed || prefs.rules != next.rules || prefs.sensors != next.sensors {
                         force = true
                     }
                     prefs = *next;
                 }
                 Ok(Command::ClearHistory) => {
-                    match archive.clear() {
-                        Ok(()) => {
-                            loaded = true;
-                            storage_blocked = false;
-                            let _ = out.send_blocking(Event::Cleared);
-                        }
-                        Err(e) => notice(format!("部分历史记录无法删除 · {e}")),
+                    if journal.as_mut().is_none_or(|j| !j.clear()) {
+                        notice("无法安排清除历史记录，请稍后重试".into())
                     }
                     force = true
                 }
@@ -251,6 +340,39 @@ fn run(mut prefs: Preferences, requests: mpsc::Receiver<Command>, out: Sink) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn journal_is_ordered_bounded_and_suppresses_duplicates() {
+        let d = tempfile::tempdir().unwrap();
+        let mut archive = Archive::new(d.path().into());
+        let sample = |time| {
+            Arc::new(Reading::sample(
+                &Snapshot {
+                    time,
+                    ..Default::default()
+                },
+                false,
+                &std::collections::HashSet::new(),
+            ))
+        };
+        let time = 1_800_000_000;
+        archive.append(&sample(time)).unwrap();
+        let (out, events) = async_channel::bounded(2);
+        let mut j = Journal::start(archive, out).unwrap();
+        assert!(j.record(7, &sample(time + 60)));
+        assert!(matches!(events.recv_blocking(),Ok(Event::Archive(rows)) if rows.len()==1));
+        for i in 0..1000 {
+            assert!(j.record(7, &sample(time + 60 + i % 60)));
+        }
+        assert!(j.clear());
+        assert!(j.record(7, &sample(time + 120)));
+        assert!(matches!(events.recv_blocking(), Ok(Event::Cleared)));
+        drop(j);
+        assert!(events.recv_blocking().is_err());
+        let mut storage = Archive::new(d.path().into());
+        let restored = storage.restore(time + 180).unwrap();
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].at, time + 120);
+    }
     #[test]
     fn short_spikes_do_not_trigger_alerts_and_cooldown_rearms() {
         let mut l = Limit::default();
