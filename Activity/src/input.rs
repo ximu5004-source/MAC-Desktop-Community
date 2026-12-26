@@ -78,14 +78,38 @@ impl Monitor {
             self.unfreeze(cx)
         }
     }
-    pub(super) fn release(&mut self, cx: &mut Cx) {
+    pub(super) fn release(&mut self, e: &MouseUpEvent, w: &mut Window, cx: &mut Cx) {
+        if std::mem::take(&mut self.picking) {
+            self.grid.pressed = false;
+            self.unfreeze(cx);
+            let scale = w.scale_factor();
+            let selected = ui::hwnd(w).and_then(|origin| {
+                window_list::pick(
+                    origin,
+                    (f32::from(e.position.x) * scale).round() as i32,
+                    (f32::from(e.position.y) * scale).round() as i32,
+                )
+            });
+            if let Some(id) = selected {
+                self.go(Page::Tasks, w, cx);
+                self.jump(id, cx)
+            } else {
+                self.toast("请拖到其他应用的窗口后松开", false, cx)
+            }
+            cx.stop_propagation();
+            return;
+        }
         if self.grid.pressed {
             self.grid.pressed = false;
             self.unfreeze(cx)
         }
     }
     pub(super) fn escape(&mut self, w: &mut Window, cx: &mut Cx) {
-        if self.menu.take().is_some() || self.panel.take().is_some() {
+        if std::mem::take(&mut self.picking) {
+            self.grid.pressed = false;
+            self.unfreeze(cx);
+            cx.notify();
+        } else if self.menu.take().is_some() || self.panel.take().is_some() {
             self.details.read_id += 1;
             self.details.pending = false;
             self.focus.focus(w, cx);
@@ -169,6 +193,30 @@ impl Monitor {
                     w,
                     cx,
                 ),
+                "a" | "c"
+                    if self.page == Page::Tasks && !self.find.focus_handle(cx).is_focused(w) =>
+                {
+                    if key == "a" {
+                        self.grid.selected = self
+                            .grid
+                            .rows
+                            .iter()
+                            .flat_map(|r| r.members.iter().copied())
+                            .collect();
+                        if let Some(first) = self.grid.rows.first() {
+                            self.grid.cursor = Some(0);
+                            self.grid.anchor = Some((first.id, first.depth))
+                        }
+                        cx.notify();
+                    } else if !self.grid.selected.is_empty() {
+                        let ids = self.selected_ids();
+                        if m.shift {
+                            self.present(Panel::Copy(ids), w, cx)
+                        } else {
+                            self.copy_processes(&ids, copying::Field::Table, w, cx)
+                        }
+                    }
+                }
                 "n" => self.present(Panel::Run, w, cx),
                 "o" => self.pick_locks(w, cx),
                 "r" => self.refresh(cx),

@@ -14,6 +14,7 @@ use desktop_activity::{
     services::{self, Service},
     startup::{self, Entry},
     timestamp,
+    window_list::{self, Command as WindowCommand, Target},
     worker::{Command, Event, Worker},
 };
 use desktop_kit::{
@@ -34,6 +35,7 @@ use std::{
     time::{Duration, Instant},
 };
 mod chart;
+mod copying;
 mod design;
 mod model;
 use design::*;
@@ -196,6 +198,7 @@ impl Page {
 }
 #[derive(Clone, Debug)]
 enum Confirm {
+    CloseWindow(Target),
     Tasks(Ids, Operation),
     Rule(Rule),
     Service(Service, services::Change),
@@ -207,6 +210,8 @@ enum Confirm {
 }
 #[derive(Clone, Debug)]
 enum Panel {
+    Windows(Identity, Vec<Target>),
+    Copy(Ids),
     Inspect(Identity),
     Affinity(Ids, usize, usize),
     Confirm(Confirm),
@@ -316,6 +321,7 @@ struct Monitor {
     page: Page,
     paused: bool,
     ctrl_hold: bool,
+    picking: bool,
     hidden: bool,
     frame: Arc<Snapshot>,
     data: Telemetry,

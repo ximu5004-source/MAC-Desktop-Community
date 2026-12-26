@@ -29,6 +29,11 @@ fn live_activity() {
         rx.try_recv().expect("live UI exercise incomplete")
     })
 }
+#[::core::prelude::v1::test]
+#[ignore = "child window pair for integration test"]
+fn window_pair() {
+    window_list::fixture::window_pair()
+}
 type Handle = WindowHandle<Monitor>;
 fn shot(h: Handle, path: &Path, name: &str, cx: &mut AsyncApp) {
     h.update(cx, |s, w, _| {
@@ -119,8 +124,133 @@ async fn exercise(h: Handle, path: &Path, cx: &mut AsyncApp) {
     }
     until!(|s: &Monitor| s.frame.tasks.len() > 1 && s.data.timeline.live.len() >= 2);
     shot(h, path, "tasks", cx);
+    {
+        let mut child = window_list::fixture::launch("live::window_pair");
+        let app = native::identity(child.0.id()).unwrap();
+        until!(|s: &Monitor| s.get(app).is_some_and(|p| p.window.is_some()));
+        let dest = h
+            .update(cx, |_, w, _| {
+                let mut p = windows::Win32::Foundation::POINT { x: 109, y: 191 };
+                assert!(
+                    unsafe {
+                        windows::Win32::Graphics::Gdi::ScreenToClient(ui::hwnd(w).unwrap(), &mut p)
+                    }
+                    .as_bool()
+                );
+                point(
+                    px(p.x as f32 / w.scale_factor()),
+                    px(p.y as f32 / w.scale_factor()),
+                )
+            })
+            .unwrap();
+        for cancel in [true, false] {
+            let start = point(px(1074.), px(27.));
+            send(
+                h,
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: start,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            send(
+                h,
+                PlatformInput::MouseDown(MouseDownEvent {
+                    position: start,
+                    button: MouseButton::Left,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            wait(110).await;
+            h.update(cx, |s, _, _| assert!(s.picking)).unwrap();
+            send(
+                h,
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: dest,
+                    pressed_button: Some(MouseButton::Left),
+                    ..Default::default()
+                }),
+                cx,
+            );
+            if cancel {
+                key(h, "escape", cx);
+                wait(80).await;
+            }
+            send(
+                h,
+                PlatformInput::MouseUp(MouseUpEvent {
+                    position: dest,
+                    button: MouseButton::Left,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            wait(140).await;
+            h.update(cx, |s, _, _| {
+                assert!(!s.picking && !s.grid.pressed);
+                assert_eq!(s.grid.selected.contains(&app), !cancel);
+            })
+            .unwrap();
+        }
+        click(h, 350., 240., MouseButton::Right, cx);
+        until!(|s: &Monitor| s.menu.is_some());
+        click(h, 429., 347., MouseButton::Left, cx);
+        wait(260).await;
+        shot(h, path, "documents", cx);
+        h.update(cx, |s, _, _| {
+            assert!(matches!(&s.panel,Some(Panel::Windows(id,rows)) if *id==app&&rows.len()==2))
+        })
+        .unwrap();
+        click(h, 720., 370., MouseButton::Left, cx);
+        until!(
+            |s: &Monitor| matches!(&s.panel,Some(Panel::Windows(_,rows)) if rows[0].state==window_list::State::Minimized)
+        );
+        click(h, 753., 370., MouseButton::Left, cx);
+        until!(
+            |s: &Monitor| matches!(&s.panel,Some(Panel::Windows(_,rows)) if rows[0].state==window_list::State::Standard)
+        );
+        click(h, 786., 370., MouseButton::Left, cx);
+        until!(
+            |s: &Monitor| matches!(&s.panel,Some(Panel::Confirm(Confirm::CloseWindow(target))) if target.title()=="Document A")
+        );
+        key(h, "escape", cx);
+        wait(70).await;
+        assert_eq!(window_list::list(app).unwrap().len(), 2);
+        for row in window_list::list(app).unwrap() {
+            row.apply(WindowCommand::Close).unwrap();
+        }
+        until!(|s: &Monitor| s.get(app).is_none());
+        assert!(child.0.wait().unwrap().success());
+        h.update(cx, |s, w, cx| s.clear_find(w, cx)).unwrap();
+    }
+    key(h, "ctrl-a", cx);
+    wait(80).await;
+    h.update(cx, |s, _, _| {
+        assert!(!s.grid.selected.is_empty());
+        assert!(
+            s.grid
+                .rows
+                .iter()
+                .flat_map(|r| r.members.iter())
+                .all(|i| s.grid.selected.contains(i))
+        )
+    })
+    .unwrap();
+    key(h, "ctrl-shift-c", cx);
+    until!(
+        |s: &Monitor| matches!(&s.panel,Some(Panel::Copy(ids))if ids.len()==s.grid.selected.len())
+    );
+    key(h, "escape", cx);
+    wait(80).await;
+    key(h, "escape", cx);
     key(h, "ctrl-f", cx);
     wait(60).await;
+    key(h, "ctrl-a", cx);
+    h.update(cx, |s, _, _| assert!(s.grid.selected.is_empty()))
+        .unwrap();
     h.update(cx, |s, w, cx| {
         assert!(s.find.focus_handle(cx).is_focused(w));
         s.find.update(cx, |f, cx| {

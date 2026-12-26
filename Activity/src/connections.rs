@@ -260,7 +260,11 @@ impl Table {
                 continue;
             }
             let app = task.map(|t| t.app_name()).unwrap_or("未知进程");
-            if !q.is_empty()
+            if let Some(value) = q.strip_prefix("pid:") {
+                if value.trim().parse::<u32>().ok() != Some(s.pid) {
+                    continue;
+                }
+            } else if !q.is_empty()
                 && !app.to_lowercase().contains(&q)
                 && !s.local.to_string().contains(&q)
                 && !s.remote.is_some_and(|ip| ip.to_string().contains(&q))
@@ -324,6 +328,24 @@ pub fn disconnect(s: Socket, id: Identity) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn task_link_never_matches_a_port_or_a_longer_pid() {
+        let mut table = Table::default();
+        for pid in [80, 800, 1380] {
+            table.rows.push(Socket {
+                local: "127.0.0.1:8080".parse().unwrap(),
+                pid,
+                state: 2,
+                remote: None,
+            });
+        }
+        let project = |q| table.project(&Snapshot::default(), Filter::All, q, false, false);
+        assert_eq!(project("80").len(), 3);
+        let exact = project("PID:80");
+        assert_eq!(exact.len(), 1);
+        assert_eq!(exact[0].socket.pid, 80);
+        assert!(project("pid:").is_empty());
+    }
     #[test]
     fn wrong_owner_or_state_blocked_before_disconnect() {
         let s = Socket {

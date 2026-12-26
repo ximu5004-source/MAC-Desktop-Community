@@ -86,6 +86,15 @@ impl Monitor {
                         move |s, w, cx| s.inspect(id, w, cx),
                         cx,
                     );
+                    if t.window.is_some() && id.pid != std::process::id() && id.can_address() {
+                        items.add(
+                            "管理窗口…",
+                            Icon::Stack,
+                            false,
+                            move |s, w, cx| s.window_list(id, w, cx),
+                            cx,
+                        )
+                    }
                     if let Some(path) = t.path.clone() {
                         items.add(
                             "打开文件所在位置",
@@ -95,6 +104,14 @@ impl Monitor {
                             cx,
                         )
                     }
+                    let ids = chosen.clone();
+                    items.add(
+                        "复制所选进程…",
+                        Icon::Copy,
+                        false,
+                        move |s, w, cx| s.present(Panel::Copy(ids.clone()), w, cx),
+                        cx,
+                    );
                     let watched = self.prefs.outline.watched.contains(&t.key());
                     items.add(
                         if watched {
@@ -113,9 +130,8 @@ impl Monitor {
                         false,
                         move |s, w, cx| {
                             s.go(Page::Connections, w, cx);
-                            s.find
-                                .update(cx, |t, cx| t.set_text(id.pid.to_string(), cx));
-                            s.search = id.pid.to_string();
+                            s.search = format!("pid:{}", id.pid);
+                            s.find.update(cx, |t, cx| t.set_text(&s.search, cx));
                             s.sys.filter = Filter::All;
                             s.rebuild(cx)
                         },

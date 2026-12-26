@@ -274,43 +274,7 @@ impl Monitor {
         }
         let mut content = tile(("proc", i), selected, i % 2 == 1, height).child(title);
         for (sort, width) in self.data_columns() {
-            let draw = match sort {
-                Sort::Name => continue,
-                Sort::Pid if n > 1 => "—".into(),
-                Sort::Pid => id.pid.to_string(),
-                Sort::Cpu => ratio(id.can_address().then_some(u.cpu)),
-                Sort::Gpu => ratio(u.gpu),
-                Sort::Disk => {
-                    if id.can_address() {
-                        rate(u.io.total())
-                    } else {
-                        "—".into()
-                    }
-                }
-                Sort::Memory | Sort::Private => {
-                    if !id.can_address() {
-                        "—".into()
-                    } else {
-                        bytes(if sort == Sort::Memory {
-                            u.resident
-                        } else {
-                            u.private
-                        })
-                    }
-                }
-                Sort::Threads => u.threads.to_string(),
-                Sort::Handles => {
-                    if id.can_address() {
-                        u.handles.to_string()
-                    } else {
-                        "—".into()
-                    }
-                }
-                Sort::Start => id
-                    .time()
-                    .map(|s| timestamp(s, "%H:%M:%S"))
-                    .unwrap_or_else(|| "—".into()),
-            };
+            let draw = display_cell(id, &u, n, sort);
             let load = match sort {
                 Sort::Cpu => u.cpu,
                 Sort::Memory => percent(u.resident, self.frame.memory.physical),
@@ -497,5 +461,50 @@ impl Monitor {
             )
         }
         head.child(list)
+    }
+}
+
+pub(super) fn display_cell(
+    id: Identity,
+    u: &desktop_activity::Usage,
+    n: usize,
+    sort: Sort,
+) -> String {
+    match sort {
+        Sort::Name => String::new(),
+        Sort::Pid if n > 1 => "—".into(),
+        Sort::Pid => id.pid.to_string(),
+        Sort::Cpu => ratio(id.can_address().then_some(u.cpu)),
+        Sort::Gpu => ratio(u.gpu),
+        Sort::Disk => {
+            if id.can_address() {
+                rate(u.io.total())
+            } else {
+                "—".into()
+            }
+        }
+        Sort::Memory | Sort::Private => {
+            if !id.can_address() {
+                "—".into()
+            } else {
+                bytes(if sort == Sort::Memory {
+                    u.resident
+                } else {
+                    u.private
+                })
+            }
+        }
+        Sort::Threads => u.threads.to_string(),
+        Sort::Handles => {
+            if id.can_address() {
+                u.handles.to_string()
+            } else {
+                "—".into()
+            }
+        }
+        Sort::Start => id
+            .time()
+            .map(|s| timestamp(s, "%H:%M:%S"))
+            .unwrap_or_else(|| "—".into()),
     }
 }

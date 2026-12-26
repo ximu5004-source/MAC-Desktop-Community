@@ -109,6 +109,13 @@ impl Monitor {
         self.panel = None;
         self.focus.focus(w, cx);
         match change {
+            Confirm::CloseWindow(target) => self.background(
+                move || {
+                    target.apply(WindowCommand::Close)?;
+                    Ok("已发送关闭窗口请求".into())
+                },
+                cx,
+            ),
             Confirm::Tasks(ids, op) => self.background(move || operate::batch(&ids, op), cx),
             Confirm::Startup(item) => self.background(move || startup::toggle(&item), cx),
             Confirm::Service(s, act) => self.background(move || services::change(&s, act), cx),
@@ -147,10 +154,13 @@ impl Monitor {
         if self.working {
             return;
         }
+        let same = matches!(self.panel,Some(Panel::Inspect(previous)) if previous==id);
         self.present(Panel::Inspect(id), w, cx);
         self.details.read_id += 1;
         let token = self.details.read_id;
-        self.details.tab = 0;
+        if !same {
+            self.details.tab = 0;
+        }
         self.details.pending = true;
         self.details.info = None;
         self.details.warnings.clear();

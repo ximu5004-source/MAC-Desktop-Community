@@ -49,6 +49,7 @@ impl Monitor {
                 s.menu = None;
                 s.data.hover = None;
                 s.grid.pressed = false;
+                s.picking = false;
                 s.ctrl_hold = false;
                 s.unfreeze(cx)
             } else {
@@ -77,6 +78,7 @@ impl Monitor {
             page: Page::Tasks,
             paused: false,
             ctrl_hold: false,
+            picking: false,
             hidden: false,
             frame: Default::default(),
             data: Default::default(),

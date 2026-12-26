@@ -19,6 +19,7 @@ fn sheet_contents(key: &'static str) -> Stateful<Div> {
 impl Monitor {
     fn confirm_text(&self, task: &Confirm) -> (String, String, bool) {
         match task{
+            Confirm::CloseWindow(target)=>("关闭此窗口？".into(), format!("将请求应用关闭「{}」。应用可能会提示保存未完成的工作。其他窗口会保留。",target.title().chars().take(90).collect::<String>()),true),
             Confirm::Tasks(ids,op)=>{
                 let text=if matches!(op,Operation::End){
                     "应用将立即退出。未保存的更改会丢失。"
@@ -72,6 +73,7 @@ impl Monitor {
                     Button::new(
                         "commit-task",
                         match task {
+                            Confirm::CloseWindow(_) => "请求关闭",
                             Confirm::Tasks(_, Operation::End) => "结束进程",
                             Confirm::Clear => "清除",
                             Confirm::Stdio => "允许读取",
@@ -120,7 +122,15 @@ impl Monitor {
                 }),
             ))
         }
-        body = body.child(tabs);
+        body = body.child(row().child(tabs).child(space()).when(
+            task.window.is_some() && id.pid != std::process::id() && id.can_address(),
+            |d| {
+                d.child(
+                    Button::new("show-windows", "窗口…")
+                        .on_click(cx.listener(move |s, _, w, cx| s.window_list(id, w, cx))),
+                )
+            },
+        ));
         let mut list = sheet_contents("process-details").gap(px(3.));
         if self.details.tab == 0 {
             let u = task.usage;
@@ -615,6 +625,8 @@ impl Monitor {
     }
     pub(super) fn sheet(&self, panel: &Panel, cx: &mut Cx) -> AnyElement {
         let (title,content)=match panel{
+            Panel::Copy(ids)=>("复制进程",self.copy_card(ids,cx)),
+            Panel::Windows(id,windows)=>("应用窗口",self.window_card(*id,windows,cx)),
             Panel::Inspect(id)=>("进程信息",self.inspect_card(*id,cx)),
             Panel::Confirm(c)=>("确认操作",self.confirm(c,cx)),
             Panel::Adjust(ids)=>("当前运行的进程",self.adjust(ids,false,cx)),
@@ -631,7 +643,7 @@ impl Monitor {
             Panel::Shortcuts=>{
                 let chord=self.prefs.chord.text();
                 let mut commands=sheet_contents("shortcuts").gap(px(1.));
-                for (name,keys)in [("前往页面","Ctrl + 1 … 9"),("上一页或下一页","Ctrl + Shift + Tab / Ctrl + Tab"),("搜索","Ctrl + F"),("临时暂停刷新","按住 Ctrl"),("恢复或暂停刷新","空格"),("重新读取","F5"),("详情","Enter"),("展开或折叠","← / →"),("结束进程","Alt + E / Delete"),("打开文件占用","Ctrl + O"),("运行新任务","Ctrl + N"),("切换主窗口 · 可选",chord.as_str()),("关闭窗口","Ctrl + W")]{
+                for (name,keys)in [("前往页面","Ctrl + 1 … 9"),("上一页或下一页","Ctrl + Shift + Tab / Ctrl + Tab"),("搜索","Ctrl + F"),("选择全部进程","Ctrl + A"),("复制进程表格","Ctrl + C"),("选择复制内容","Ctrl + Shift + C"),("临时暂停刷新","按住 Ctrl"),("恢复或暂停刷新","空格"),("重新读取","F5"),("详情","Enter"),("展开或折叠","← / →"),("结束进程","Alt + E / Delete"),("打开文件占用","Ctrl + O"),("运行新任务","Ctrl + N"),("切换主窗口 · 可选",chord.as_str()),("关闭窗口","Ctrl + W")]{
                     commands=commands.child(entry(name,keys).min_h(px(31.)))
                 }
                 ("快捷键",column().child(commands))
@@ -684,5 +696,123 @@ impl Monitor {
         } else {
             layer.into_any_element()
         }
+    }
+}
+
+impl Monitor {
+    pub(super) fn window_list(&mut self, id: Identity, w: &mut Window, cx: &mut Cx) {
+        match window_list::list(id) {
+            Ok(rows) => self.present(Panel::Windows(id, rows), w, cx),
+            Err(e) => self.error(e, cx),
+        }
+    }
+    fn control_window(&mut self, target: &Target, op: WindowCommand, w: &mut Window, cx: &mut Cx) {
+        if op == WindowCommand::Close {
+            self.ask(Confirm::CloseWindow(target.clone()), w, cx);
+        } else if let Err(e) = target.apply(op) {
+            self.error(e, cx)
+        } else if op == WindowCommand::Activate {
+            self.escape(w, cx)
+        } else {
+            let id = target.process;
+            cx.spawn_in(w, async move |weak, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(280))
+                    .await;
+                let _ = weak.update_in(cx, |s, w, cx| {
+                    if matches!(s.panel,Some(Panel::Windows(key,_)) if key==id) {
+                        s.window_list(id, w, cx);
+                    }
+                });
+            })
+            .detach()
+        }
+    }
+    fn window_card(&self, id: Identity, targets: &[Target], cx: &mut Cx) -> Div {
+        use window_list::State;
+        let task = self.get(id).map(|p| p.name.as_str()).unwrap_or("应用");
+        let mut list = sheet_contents("documents").gap(px(7.));
+        if targets.is_empty() {
+            list = list.child(explanatory("此应用没有可见或最小化的窗口。"))
+        }
+        for (i, doc) in targets.iter().enumerate() {
+            let target = doc.clone();
+            let title = target.caption.clone();
+            let mut group_row = row()
+                .px(px(11.))
+                .py(px(9.))
+                .gap(px(3.))
+                .flex_none()
+                .child(
+                    column()
+                        .id(("front", i))
+                        .flex_1()
+                        .min_w_0()
+                        .cursor_pointer()
+                        .child(strong(doc.title().to_owned()).truncate())
+                        .child(quiet(doc.state.label()))
+                        .tooltip(show_tip(doc.title().chars().take(140).collect::<String>()))
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            s.control_window(&target, WindowCommand::Activate, w, cx)
+                        })),
+                )
+                .when(!title.is_empty(), |view| {
+                    view.child(
+                        action(("title", i), "复制标题", Icon::Copy, false).on_click(cx.listener(
+                            move |s, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(title.clone()));
+                                s.toast("已复制窗口标题", false, cx);
+                            },
+                        )),
+                    )
+                });
+            for (j, (cmd, tip, icon, visible)) in [
+                (WindowCommand::Activate, "切换到窗口", Icon::Window, true),
+                (
+                    WindowCommand::Minimize,
+                    "最小化",
+                    Icon::WinMin,
+                    doc.state != State::Minimized && doc.can_minimize,
+                ),
+                (
+                    WindowCommand::Maximize,
+                    "最大化",
+                    Icon::WinMax,
+                    doc.state != State::Maximized && doc.can_maximize,
+                ),
+                (
+                    WindowCommand::Restore,
+                    "还原",
+                    Icon::Stack,
+                    doc.state != State::Standard,
+                ),
+                (WindowCommand::Close, "关闭此窗口…", Icon::WinClose, true),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if visible {
+                    let target = doc.clone();
+                    group_row =
+                        group_row.child(action(("doc-cmd", i * 5 + j), tip, icon, false).on_click(
+                            cx.listener(move |s, _, w, cx| s.control_window(&target, cmd, w, cx)),
+                        ))
+                }
+            }
+            list = list.child(group().child(group_row))
+        }
+        column()
+            .gap(px(10.))
+            .child(
+                row()
+                    .child(left_title(format!("{}  ·  {} 个窗口", task, targets.len())))
+                    .child(space())
+                    .child(
+                        action("reload-list", "刷新窗口", Icon::Refresh, false)
+                            .on_click(cx.listener(move |s, _, w, cx| s.window_list(id, w, cx))),
+                    ),
+            )
+            .child(list)
+            .child(quiet("点按标题切换到对应窗口。窗口标题仅在此处读取。"))
     }
 }

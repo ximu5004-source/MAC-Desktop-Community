@@ -322,6 +322,30 @@ impl Monitor {
                 .on_click(cx.listener(|s, _, _, cx| s.refresh(cx))),
             )
             .child(
+                action(
+                    "pick-window",
+                    "拖到窗口以定位进程",
+                    Icon::Target,
+                    self.picking,
+                )
+                .cursor(CursorStyle::Crosshair)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|s, _, w, cx| {
+                        if s.panel.is_some() || s.working {
+                            return;
+                        }
+                        s.focus.focus(w, cx);
+                        s.menu = None;
+                        s.grid.pressed = true;
+                        s.picking = true;
+                        s.alert = None;
+                        cx.stop_propagation();
+                        cx.notify()
+                    }),
+                ),
+            )
+            .child(
                 action("extras", "更多操作", Icon::More, self.menu.is_some()).on_click(
                     cx.listener(|s, e: &ClickEvent, w, cx| {
                         s.popup(Menu::More, e.position(), w, cx)
@@ -444,8 +468,14 @@ impl Render for Monitor {
             .on_modifiers_changed(
                 cx.listener(|s, e: &ModifiersChangedEvent, _, cx| s.ctrl(e.modifiers.control, cx)),
             )
-            .on_mouse_up(MouseButton::Left, cx.listener(|s, _, _, cx| s.release(cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|s, _, _, cx| s.release(cx)))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|s, e, w, cx| s.release(e, w, cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|s, e, w, cx| s.release(e, w, cx)),
+            )
             .drag_over::<ExternalPaths>(|d, _, _, _| d.border_2().border_color(t::signal()))
             .on_drop(cx.listener(|s, items: &ExternalPaths, w, cx| {
                 cx.stop_propagation();
@@ -495,6 +525,44 @@ impl Render for Monitor {
         }
         if let Some(pop) = &self.menu {
             root = root.child(self.dropdown(pop, cx))
+        }
+        if self.picking {
+            root = root.child(
+                column()
+                    .id("pick-layer")
+                    .absolute()
+                    .inset_0()
+                    .items_center()
+                    .justify_center()
+                    .bg(t::pick(0xffffff55, 0x12141a66))
+                    .occlude()
+                    .cursor(CursorStyle::Crosshair)
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|s, _, w, cx| {
+                            s.escape(w, cx);
+                            cx.stop_propagation()
+                        }),
+                    )
+                    .on_mouse_down_out(cx.listener(|s, e: &MouseDownEvent, w, cx| {
+                        if e.button == MouseButton::Right {
+                            s.escape(w, cx);
+                            cx.stop_propagation()
+                        }
+                    }))
+                    .child(
+                        row()
+                            .rounded(px(22.))
+                            .gap(px(9.))
+                            .px(px(18.))
+                            .py(px(12.))
+                            .bg(paper())
+                            .shadow_lg()
+                            .child(mark(Icon::Target, 19., t::signal()))
+                            .child(strong("拖到要定位的窗口后松开"))
+                            .child(quiet("Esc 取消")),
+                    ),
+            )
         }
         if let Some(a) = &self.alert {
             root = root.child(
