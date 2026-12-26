@@ -886,16 +886,29 @@ async fn exercise(h: Handle, root: PathBuf, profile: PathBuf, cx: &mut AsyncApp)
     key(h, "escape", cx);
     h.update(cx, |s, _, cx| {
         assert!(s.text.read(cx).committed_text().is_empty());
-        s.submit(
-            Job::AddToZip {
-                file: bundle.clone(),
-                sub: String::new(),
-                paths: vec![root.join("项目日志 002.md")],
-            },
-            cx,
-        )
+        let paths = ExternalPaths([bundle.clone()].into_iter().collect());
+        s.dropped_zip(bundle.clone(), String::new(), &paths, cx);
+        assert!(s.status.contains("自身"));
     })
     .unwrap();
+    let position = point(px(678.), px(370.));
+    let paths = ExternalPaths([root.join("项目日志 002.md")].into_iter().collect());
+    send(
+        h,
+        PlatformInput::FileDrop(FileDropEvent::Entered { position, paths }),
+        cx,
+    );
+    send(
+        h,
+        PlatformInput::FileDrop(FileDropEvent::Pending { position }),
+        cx,
+    );
+    delay(120).await;
+    send(
+        h,
+        PlatformInput::FileDrop(FileDropEvent::Submit { position }),
+        cx,
+    );
     ready(h, 2, cx).await;
     delay(260).await;
     capture(h, &profile, "zip", cx);

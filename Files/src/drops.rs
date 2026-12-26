@@ -1,6 +1,7 @@
 //! Negotiate a single explicit file operation with Windows, then use the
 //! same background jobs and undo history as the keyboard and context menu.
 use super::*;
+use desktop_kit::shell::{accepts_paths, provider_drop};
 use gpui_windows::DropEffect::{self, Copy, Link, Move};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -66,7 +67,13 @@ impl Offer {
 pub(super) fn feedback(e: &DragMoveEvent<ExternalPaths>, w: &mut Window, _: &mut App) {
     if e.bounds.contains(&e.event.position) {
         let available = Allowed::offered();
-        let intent = if gpui_windows::dragged_with_right_button() {
+        let intent = if e
+            .dragged_item()
+            .downcast_ref::<ExternalPaths>()
+            .is_some_and(|p| provider_drop(p.paths()))
+        {
+            available.copy.then_some(Copy)
+        } else if gpui_windows::dragged_with_right_button() {
             available.example()
         } else {
             available.intent(w.modifiers())
@@ -74,7 +81,48 @@ pub(super) fn feedback(e: &DragMoveEvent<ExternalPaths>, w: &mut Window, _: &mut
         gpui_windows::set_drop_effect(intent)
     }
 }
+pub(super) fn program_feedback(e: &DragMoveEvent<ExternalPaths>, w: &mut Window, cx: &mut App) {
+    if e.bounds.contains(&e.event.position)
+        && e.dragged_item()
+            .downcast_ref::<ExternalPaths>()
+            .is_some_and(|p| provider_drop(p.paths()))
+    {
+        gpui_windows::set_drop_effect(None)
+    } else {
+        feedback(e, w, cx)
+    }
+}
 impl Browser {
+    pub(super) fn dropped_zip(
+        &mut self,
+        file: PathBuf,
+        sub: String,
+        files: &ExternalPaths,
+        cx: &mut Cx,
+    ) {
+        cx.stop_propagation();
+        self.drag = None;
+        if !accepts_paths(files.paths()) {
+            self.message("请先在原应用中将项目保存为本地文件", cx);
+            return;
+        }
+        if files
+            .paths()
+            .iter()
+            .any(|p| names::key(p) == names::key(&file))
+        {
+            self.message("不能把压缩包拖入自身", cx);
+            return;
+        }
+        self.submit(
+            Job::AddToZip {
+                file,
+                sub,
+                paths: files.paths().to_vec(),
+            },
+            cx,
+        )
+    }
     pub(super) fn dropped(
         &mut self,
         files: &ExternalPaths,
@@ -85,6 +133,32 @@ impl Browser {
         cx.stop_propagation();
         self.drag = None;
         if files.paths().is_empty() {
+            return;
+        }
+        if dir.is_absolute() && provider_drop(files.paths()) {
+            if !Allowed::offered().copy {
+                self.message("来源应用不允许复制此附件", cx);
+                return;
+            }
+            // Capture the OLE object before the dispatch ends. Use the same
+            // apartment after GPUI releases its mutable borrow for this event.
+            let Some(data) = gpui_windows::take_dropped_data_object() else {
+                self.message("未能读取附件，请重新拖入", cx);
+                return;
+            };
+            cx.spawn(async move |weak, cx| {
+                let result = native::copy_provider_files(&dir, &data);
+                let _ = weak.update(cx, |s, cx| match result {
+                    Ok(()) => {
+                        if s.pane().place().writable() == Some(dir.as_path()) {
+                            s.refresh(cx)
+                        }
+                        s.message("已将附件交给 Windows 复制", cx);
+                    }
+                    Err(e) => s.message(format!("无法复制附件 · {e}"), cx),
+                });
+            })
+            .detach();
             return;
         }
         if files.paths().iter().any(|p| !p.is_absolute()) || !dir.is_absolute() {
@@ -182,7 +256,10 @@ impl Browser {
         self.drag = None;
         let allowed = Allowed::offered();
         let values = files.paths().to_vec();
-        if values.is_empty() || values.iter().any(|f| !f.is_absolute() || *f == path) {
+        if values.is_empty()
+            || provider_drop(&values)
+            || values.iter().any(|f| !f.is_absolute() || *f == path)
+        {
             return;
         }
         let id = self.pane().id;

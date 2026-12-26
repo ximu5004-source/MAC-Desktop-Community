@@ -477,8 +477,12 @@ impl Render for Monitor {
                 cx.listener(|s, e, w, cx| s.release(e, w, cx)),
             )
             .drag_over::<ExternalPaths>(|d, _, _, _| d.border_2().border_color(t::signal()))
+            .on_drag_move::<ExternalPaths>(desktop_kit::shell::path_feedback)
             .on_drop(cx.listener(|s, items: &ExternalPaths, w, cx| {
                 cx.stop_propagation();
+                if !desktop_kit::shell::accepts_paths(items.paths()) {
+                    return;
+                }
                 s.lock_files(items.paths().to_vec(), w, cx)
             }));
         if !self.prefs.top_nav {

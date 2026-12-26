@@ -1591,6 +1591,7 @@ dependencies = [
  "anyhow",
  "async-channel",
  "gpui-pre",
+ "gpui-pre-windows",
  "image",
  "raw-window-handle",
  "resvg",

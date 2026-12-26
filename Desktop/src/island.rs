@@ -1041,7 +1041,7 @@ impl Desktop {
                 }),
             )
             .on_drop(cx.listener(|d, p: &ExternalPaths, _, cx| {
-                if !gpui_windows::drop_allows(gpui_windows::DropEffect::Copy) {
+                if !desktop_kit::shell::accepts_paths(p.paths()) {
                     return;
                 }
                 d.pin_island();
@@ -1051,12 +1051,7 @@ impl Desktop {
             }))
             // A drag over a passive island must leave the user's source window
             // active. Only a completed drop may promote the shelf to a popup.
-            .on_drag_move::<ExternalPaths>(|e, _, _| {
-                let copy = gpui_windows::DropEffect::Copy;
-                let accepts =
-                    e.bounds.contains(&e.event.position) && gpui_windows::drop_allows(copy);
-                gpui_windows::set_drop_effect(accepts.then_some(copy));
-            })
+            .on_drag_move::<ExternalPaths>(desktop_kit::shell::path_feedback)
             .drag_over::<ExternalPaths>(|s, _, _, _| s.border_2().border_color(rgb(0xa7e8cc)))
             .child(
                 div()

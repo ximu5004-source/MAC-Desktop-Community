@@ -588,3 +588,126 @@ fn main(){
     assert!(!exe.with_extension("1").exists());
     eprintln!("Dedicated local receiver saw one complete Unicode document path");
 }
+
+/// Delegate provider-owned bytes to the destination folder. The virtual-file
+/// descriptor may have no on-disk path, and only the Shell extension knows how
+/// to retrieve shell-only media. Never advertise a move back to the sender.
+pub fn copy_provider_files(folder: &Path, data: &IDataObject) -> Result<()> {
+    use windows::Win32::{
+        Foundation::POINTL,
+        System::SystemServices::{MK_CONTROL, MK_LBUTTON},
+    };
+    ensure!(
+        folder.is_absolute() && folder.is_dir(),
+        "请把附件拖入本地文件夹"
+    );
+    let _drag = gpui_windows::begin_modal_drag();
+    unsafe {
+        let node: IShellItem = SHCreateItemFromParsingName(&parsing_name(folder), None)?;
+        let target: IDropTarget = node.BindToHandler(None, &BHID_SFUIObject)?;
+        let mut cursor = POINT::default();
+        let _ = GetCursorPos(&mut cursor);
+        let point = POINTL {
+            x: cursor.x,
+            y: cursor.y,
+        };
+        let mut effect = DROPEFFECT_COPY;
+        let keys = MK_LBUTTON | MK_CONTROL;
+        target.DragEnter(data, keys, point, &mut effect)?;
+        if effect.0 & DROPEFFECT_COPY.0 == 0 {
+            let _ = target.DragLeave();
+            anyhow::bail!("目标文件夹无法接收此附件");
+        }
+        effect = DROPEFFECT_COPY;
+        if let Err(e) = target.DragOver(keys, point, &mut effect) {
+            let _ = target.DragLeave();
+            return Err(e.into());
+        }
+        if effect.0 & DROPEFFECT_COPY.0 == 0 {
+            let _ = target.DragLeave();
+            anyhow::bail!("来源应用不允许复制此附件");
+        }
+        effect = DROPEFFECT_COPY;
+        target
+            .Drop(data, MK_CONTROL, point, &mut effect)
+            .context("Windows 未能接收拖入的文件")?;
+        ensure!(effect.0 & DROPEFFECT_COPY.0 != 0, "附件传输已取消");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "an in-memory attachment and a Windows Shell drop target in a temporary directory"]
+fn receives_virtual_document() {
+    use std::time::{Duration, Instant};
+    fn attach(obj: &IDataObject, kind: PCWSTR, index: i32, bytes: &[u8]) {
+        unsafe {
+            let fmt = FORMATETC {
+                cfFormat: RegisterClipboardFormatW(kind) as u16,
+                dwAspect: DVASPECT_CONTENT.0,
+                lindex: index,
+                tymed: TYMED_HGLOBAL.0 as u32,
+                ..Default::default()
+            };
+            let h = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).unwrap();
+            let p = GlobalLock(h);
+            assert!(!p.is_null());
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), p.cast(), bytes.len());
+            let _ = GlobalUnlock(h);
+            let med = STGMEDIUM {
+                tymed: TYMED_HGLOBAL.0 as u32,
+                u: STGMEDIUM_0 { hGlobal: h },
+                ..Default::default()
+            };
+            obj.SetData(&fmt, &med, true).unwrap();
+        }
+    }
+    struct Join;
+    impl Drop for Join {
+        fn drop(&mut self) {
+            unsafe { OleUninitialize() }
+        }
+    }
+    unsafe {
+        OleInitialize(None).unwrap();
+        let _joined = Join;
+        let dest = tempfile::tempdir().unwrap();
+        let data: IDataObject = SHCreateDataObject(None, None, None).unwrap();
+        let name = "草稿 附件.txt";
+        let contents = "独立附件测试 1127".as_bytes();
+        let mut title = [0u16; 260];
+        for (v, u) in title.iter_mut().zip(name.encode_utf16()) {
+            *v = u;
+        }
+        let descriptor = FILEGROUPDESCRIPTORW {
+            cItems: 1,
+            fgd: [FILEDESCRIPTORW {
+                dwFlags: (FD_ATTRIBUTES.0 | FD_UNICODE.0 | FD_FILESIZE.0) as u32,
+                dwFileAttributes: 0x80,
+                nFileSizeLow: contents.len() as u32,
+                cFileName: title,
+                ..Default::default()
+            }],
+        };
+        attach(
+            &data,
+            CFSTR_FILEDESCRIPTORW,
+            -1,
+            std::slice::from_raw_parts(
+                (&raw const descriptor).cast::<u8>(),
+                size_of::<FILEGROUPDESCRIPTORW>(),
+            ),
+        );
+        attach(&data, CFSTR_FILECONTENTS, 0, contents);
+        let paths = gpui_windows::drop_paths(&data).unwrap();
+        assert!(gpui_windows::is_virtual_drop(&paths), "{paths:?}");
+        copy_provider_files(dest.path(), &data).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while std::fs::read(dest.path().join(name)).ok().as_deref() != Some(contents) {
+            assert!(Instant::now() < until, "attachment did not arrive");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(std::fs::read_dir(dest.path()).unwrap().count(), 1);
+    }
+}

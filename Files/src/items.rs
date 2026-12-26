@@ -647,11 +647,19 @@ impl Browser {
                         cx.stop_propagation()
                     }),
                 )
+        } else if !p.place().virtual_files() && f.extension == "zip" {
+            let file = f.path.clone();
+            content = content
+                .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(t::signal_wash()))
+                .on_drag_move::<ExternalPaths>(desktop_kit::shell::path_feedback)
+                .on_drop(cx.listener(move |s, files: &ExternalPaths, _, cx| {
+                    s.dropped_zip(file.clone(), String::new(), files, cx)
+                }));
         } else if !p.place().virtual_files() && matches!(f.extension.as_str(), "lnk" | "exe") {
             let path = f.path.clone();
             content = content
                 .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(t::signal_wash()))
-                .on_drag_move::<ExternalPaths>(drops::feedback)
+                .on_drag_move::<ExternalPaths>(drops::program_feedback)
                 .on_drop(cx.listener(move |s, files: &ExternalPaths, w, cx| {
                     s.drop_onto_item(path.clone(), files, w, cx)
                 }));
@@ -812,22 +820,9 @@ impl Browser {
             let (file, sub) = (file.clone(), sub.clone());
             view = view
                 .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(t::signal_wash()))
+                .on_drag_move::<ExternalPaths>(desktop_kit::shell::path_feedback)
                 .on_drop(cx.listener(move |s, files: &ExternalPaths, _, cx| {
-                    cx.stop_propagation();
-                    s.drag = None;
-                    if !files.paths().is_empty()
-                        && gpui_windows::drop_allows(gpui_windows::DropEffect::Copy)
-                        && files.paths().iter().all(|p| p.is_absolute())
-                    {
-                        s.submit(
-                            Job::AddToZip {
-                                file: file.clone(),
-                                sub: sub.clone(),
-                                paths: files.paths().to_vec(),
-                            },
-                            cx,
-                        )
-                    }
+                    s.dropped_zip(file.clone(), sub.clone(), files, cx)
                 }))
         }
         if p.fail {

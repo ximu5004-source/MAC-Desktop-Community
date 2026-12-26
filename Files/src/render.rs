@@ -183,7 +183,12 @@ impl Browser {
                         .rounded(px(10.))
                         .gap(px(1.))
                         .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(t::signal_wash()))
+                        .on_drag_move::<ExternalPaths>(desktop_kit::shell::path_feedback)
                         .on_drop(cx.listener(|s, files: &ExternalPaths, _, cx| {
+                            if !desktop_kit::shell::accepts_paths(files.paths()) {
+                                cx.stop_propagation();
+                                return;
+                            }
                             for p in files.paths() {
                                 s.add_bookmark(p.clone(), cx)
                             }
@@ -276,7 +281,12 @@ impl Browser {
         let active = *self.pane().place() == Place::Shelf;
         let stage = nav("shelf", Icon::Tray, "暂存架", active)
             .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(t::signal_wash()))
+            .on_drag_move::<ExternalPaths>(desktop_kit::shell::path_feedback)
             .on_drop(cx.listener(|s, v: &ExternalPaths, _, cx| {
+                if !desktop_kit::shell::accepts_paths(v.paths()) {
+                    cx.stop_propagation();
+                    return;
+                }
                 s.collect_shelf(v.paths().to_vec(), cx);
                 cx.stop_propagation()
             }))

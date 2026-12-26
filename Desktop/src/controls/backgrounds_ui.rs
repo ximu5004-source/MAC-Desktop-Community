@@ -127,15 +127,9 @@ impl Desktop {
             .gap(px(19.))
             .py(px(6.))
             .rounded(px(13.))
-            .on_drag_move::<ExternalPaths>(|e, _, _| {
-                let copy = gpui_windows::DropEffect::Copy;
-                gpui_windows::set_drop_effect(
-                    (e.bounds.contains(&e.event.position) && gpui_windows::drop_allows(copy))
-                        .then_some(copy),
-                );
-            })
+            .on_drag_move::<ExternalPaths>(desktop_kit::shell::path_feedback)
             .on_drop(cx.listener(|d, p: &ExternalPaths, _, cx| {
-                if gpui_windows::drop_allows(gpui_windows::DropEffect::Copy) {
+                if desktop_kit::shell::accepts_paths(p.paths()) {
                     cx.stop_propagation();
                     d.import_photos(p.0.to_vec(), cx);
                 }
