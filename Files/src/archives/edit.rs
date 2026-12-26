@@ -17,12 +17,12 @@ impl Revision {
         self.0.path().join("previous.zip")
     }
 }
-fn folder(file: &Path) -> Result<tempfile::TempDir> {
+pub(super) fn folder(file: &Path) -> Result<tempfile::TempDir> {
     Ok(tempfile::Builder::new()
         .prefix(".files-edit-")
         .tempdir_in(file.parent().context("压缩包缺少父目录")?)?)
 }
-fn install(file: &Path, staged: &Path) -> Result<Revision> {
+pub(super) fn install(file: &Path, staged: &Path) -> Result<Revision> {
     let backup = folder(file)?;
     let previous = backup.path().join("previous.zip");
     let result = unsafe {
@@ -74,6 +74,7 @@ pub(crate) fn append_zip(
         .read(true)
         .share_mode(FILE_SHARE_READ.0 | FILE_SHARE_DELETE.0)
         .open(file)?;
+    let id = crate::jobs::handle_id(&input).context("无法核对 ZIP 文件标识")?;
     let length = input.metadata()?.len();
     let modified = input.metadata()?.modified()?;
     let mut list = collect_sources(paths, progress)?;
@@ -151,9 +152,12 @@ pub(crate) fn append_zip(
     ensure!(verified.len() == taken.len(), "新 ZIP 包校验失败");
     drop(verified);
     progress.check()?;
+    let _guard = publish_lock();
     let current = file.metadata()?;
     ensure!(
-        length == current.len() && modified == current.modified()?,
+        crate::jobs::filesystem_id(file) == Some(id)
+            && length == current.len()
+            && modified == current.modified()?,
         "ZIP 包在操作期间已改变"
     );
     drop(input);

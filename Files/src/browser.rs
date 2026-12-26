@@ -129,6 +129,7 @@ impl Browser {
             inspector: Default::default(),
             shelf_height: false,
             drag: None,
+            exports: Default::default(),
             ops: Default::default(),
             feedback: feedback::Feedback::for_window(w),
             pictures: Default::default(),

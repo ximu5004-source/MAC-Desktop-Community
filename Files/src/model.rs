@@ -331,7 +331,7 @@ impl Arrangement {
                 _ => "1 GB 以上",
             }
             .into(),
-            Order::Dimensions | Order::Length | Order::Target => {
+            Order::Packed | Order::Ratio | Order::Dimensions | Order::Length | Order::Target => {
                 field.detail(item).unwrap_or_else(|| "其他".into())
             }
             Order::Extension => {
@@ -511,6 +511,10 @@ impl Settings {
         }
         let mut fallback = self.default.clone();
         match place {
+            Place::Archive { file, .. } if crate::archives::editable(file) => {
+                fallback.columns = vec![Order::Size, Order::Packed, Order::Ratio, Order::Kind];
+                fallback.widths = vec![105, 105, 86, 110];
+            }
             Place::Search { .. } => {
                 fallback.folders_first = false;
                 fallback.columns = vec![Order::Modified, Order::Location, Order::Size];

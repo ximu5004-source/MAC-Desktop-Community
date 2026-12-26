@@ -107,16 +107,23 @@ pub fn show_menu(owner: HWND, paths: &[PathBuf]) -> Result<()> {
     Ok(())
 }
 pub fn drag(owner: Option<HWND>, paths: &[PathBuf]) -> Result<DROPEFFECT> {
+    drag_allowing(
+        owner,
+        paths,
+        DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK,
+    )
+}
+pub fn drag_copies(owner: Option<HWND>, paths: &[PathBuf]) -> Result<DROPEFFECT> {
+    drag_allowing(owner, paths, DROPEFFECT_COPY)
+}
+fn drag_allowing(
+    owner: Option<HWND>,
+    paths: &[PathBuf],
+    effects: DROPEFFECT,
+) -> Result<DROPEFFECT> {
     let obj = file_selection(paths)?;
     let _modal = gpui_windows::begin_modal_drag();
-    Ok(unsafe {
-        SHDoDragDrop(
-            owner,
-            &obj,
-            None,
-            DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK,
-        )
-    }?)
+    Ok(unsafe { SHDoDragDrop(owner, &obj, None, effects) }?)
 }
 fn drop_format() -> FORMATETC {
     FORMATETC {

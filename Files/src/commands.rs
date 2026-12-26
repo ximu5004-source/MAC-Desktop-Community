@@ -250,6 +250,11 @@ impl Browser {
                 } else {
                     self.navigate(v, w, cx)
                 }
+            } else if e.item.size <= 32 << 20
+                && matches!(e.item.kind, Kind::Code | Kind::Document | Kind::Image)
+            {
+                self.pane_mut().table.pick(pos, false, false);
+                self.info(true, w, cx);
             } else {
                 self.perform(Act::Extract, w, cx)
             }
@@ -333,6 +338,10 @@ impl Browser {
     }
     pub(super) fn escape(&mut self, w: &mut Window, cx: &mut Cx) {
         self.search_gen += 1;
+        if self.exports.cancel(false) {
+            self.message("已取消复制", cx);
+            return;
+        }
         if self.popup.take().is_some() {
             cx.notify();
             return;
@@ -448,6 +457,51 @@ impl Browser {
                 }
                 _ => (),
             }
+        }
+        if let Place::Archive { file, sub } = &place
+            && matches!(
+                act,
+                Act::NewFolder | Act::NewFile | Act::Rename | Act::Trash
+            )
+        {
+            if !archives::editable(file) {
+                self.message("只有普通 ZIP 支持包内编辑", cx);
+                return;
+            }
+            let values = self
+                .pane()
+                .table
+                .selected()
+                .filter_map(|e| e.member.clone())
+                .collect::<Vec<_>>();
+            let change = match act {
+                Act::NewFolder | Act::NewFile => archives::Change::Create {
+                    parent: sub.clone(),
+                    name: if act == Act::NewFolder {
+                        "未命名文件夹".to_owned()
+                    } else {
+                        "文稿.txt".to_owned()
+                    },
+                    folder: act == Act::NewFolder,
+                },
+                Act::Trash if !values.is_empty() => archives::Change::Remove(values),
+                Act::Rename if values.len() == 1 => archives::Change::Rename {
+                    name: values[0].rsplit('/').next().unwrap_or_default().to_owned(),
+                    member: values[0].clone(),
+                },
+                _ => {
+                    self.message("请先选择要操作的项目，每次只可重命名一项", cx);
+                    return;
+                }
+            };
+            self.ask(Prompt::ModifyZip(file.clone(), change), w, cx);
+            return;
+        }
+        if let Place::Archive { .. } = place
+            && act == Act::Copy
+        {
+            self.export_archive(false, w, cx);
+            return;
         }
         if virtual_files && local {
             self.message("请先解压或还原所选项目", cx);
@@ -971,6 +1025,12 @@ impl Browser {
             Prompt::Palette | Prompt::Trash(_) | Prompt::OpenIn(..) | Prompt::ArchiveKey(_) => {
                 String::new()
             }
+            Prompt::ModifyZip(_, change) => match change {
+                archives::Change::Create { name, .. } | archives::Change::Rename { name, .. } => {
+                    name.clone()
+                }
+                archives::Change::Remove(_) => String::new(),
+            },
             Prompt::Paste(_, contents) => contents.default_name(),
             Prompt::Collect(..) => "未命名文件夹".into(),
             Prompt::New(dir) => {
@@ -1023,7 +1083,10 @@ impl Browser {
         }
         if !matches!(
             prompt,
-            Prompt::Trash(_) | Prompt::OpenIn(..) | Prompt::Shortcut(_)
+            Prompt::Trash(_)
+                | Prompt::ModifyZip(_, archives::Change::Remove(_))
+                | Prompt::OpenIn(..)
+                | Prompt::Shortcut(_)
         ) {
             self.text.update(cx, |v, cx| v.select_all_text(cx));
             w.focus(&self.text.focus_handle(cx), cx)
@@ -1099,6 +1162,7 @@ impl Browser {
                 if !matches!(
                     prompt,
                     Prompt::Trash(_)
+                        | Prompt::ModifyZip(_, archives::Change::Remove(_))
                         | Prompt::OpenIn(..)
                         | Prompt::ArchiveKey(_)
                         | Prompt::Palette
@@ -1113,6 +1177,19 @@ impl Browser {
                     Prompt::Palette => {
                         self.run_command(self.command_index, w, cx);
                         return Ok(());
+                    }
+                    Prompt::ModifyZip(file, mut change) => {
+                        ensure!(
+                            matches!(self.pane().place(),Place::Archive{file:current,..} if current==&file),
+                            "压缩包位置已变化"
+                        );
+                        if let archives::Change::Create { name, .. }
+                        | archives::Change::Rename { name, .. } = &mut change
+                        {
+                            names::validate(&raw)?;
+                            *name = raw
+                        }
+                        self.submit(Job::EditZip(file, change), cx)
                     }
                     Prompt::Paste(dir, contents) => {
                         let path = contents.destination(&dir, &raw)?;
@@ -1257,6 +1334,14 @@ impl Browser {
             Prompt::RenameFormat(_) => ("批量重命名", "应用"),
             Prompt::ArchiveKey(_) => ("输入压缩包密码", "应用"),
             Prompt::Archive(_) => ("压缩所选项目", "压缩"),
+            Prompt::ModifyZip(_, change) => (
+                change.title(),
+                match change {
+                    archives::Change::Rename { .. } => "完成",
+                    archives::Change::Create { .. } => "创建",
+                    archives::Change::Remove(_) => "移除",
+                },
+            ),
             Prompt::OpenIn(..) => ("使用应用打开", "打开"),
             Prompt::Trash(_) => ("移到回收站", "移到回收站"),
             Prompt::TabName(_) => ("标签页名称", "完成"),
@@ -1265,7 +1350,10 @@ impl Browser {
             Prompt::Tag(_) => ("添加标签", "添加"),
             Prompt::Shortcut(_) => ("更改快捷键", "存储"),
         };
-        let danger = matches!(prompt, Prompt::Trash(_));
+        let danger = matches!(
+            prompt,
+            Prompt::Trash(_) | Prompt::ModifyZip(_, archives::Change::Remove(_))
+        );
         let mut panel = self.sheet(
             title,
             446.,
@@ -1276,7 +1364,16 @@ impl Browser {
             },
             cx,
         );
-        if let Prompt::OpenIn(app, files) = prompt {
+        if let Prompt::ModifyZip(file, archives::Change::Remove(items)) = prompt {
+            let label_text = if items.len() == 1 {
+                format!("“{}”", items[0])
+            } else {
+                format!("选中的 {} 个项目", items.len())
+            };
+            panel = panel
+                .child(label(format!("从“{}”中移除{}？", name(file), label_text)).truncate())
+                .child(quiet("这会更新压缩包，关闭窗口前可以撤销。"));
+        } else if let Prompt::OpenIn(app, files) = prompt {
             let what = if files.len() == 1 {
                 format!("“{}”", name(&files[0]))
             } else {
@@ -1413,6 +1510,10 @@ impl Browser {
                     .truncate(),
                 )
             }
+            Prompt::ModifyZip(
+                file,
+                archives::Change::Create { .. } | archives::Change::Rename { .. },
+            ) => panel = panel.child(quiet(format!("存储在 {}", name(file))).truncate()),
             Prompt::Archive(_) => panel = panel.child(quiet("支持 .zip、.7z、.tar 和 .tar.gz")),
             Prompt::Shortcut(label) => {
                 panel = panel.child(quiet(format!("{label} · 按下新组合键，退格清除，回车存储")))

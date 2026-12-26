@@ -116,6 +116,7 @@ pub enum Job {
     Trash(Vec<PathBuf>),
     Restore(Vec<trash::TrashItem>),
     Archive(Vec<PathBuf>, PathBuf),
+    EditZip(PathBuf, crate::archives::Change),
     AddToZip {
         file: PathBuf,
         sub: String,
@@ -139,6 +140,7 @@ impl Job {
             Self::Trash(_) => "移到回收站",
             Self::Restore(_) => "还原",
             Self::Archive(..) => "压缩",
+            Self::EditZip(_, edit) => edit.title(),
             Self::AddToZip { .. } => "添加到 ZIP 包",
             Self::Expand(..) => "解压缩",
             Self::Remote(crate::remote::Transfer::Download { .. }) => "下载",
@@ -157,7 +159,9 @@ impl Job {
             {
                 inputs.clone()
             }
-            Self::Expand(path, ..) | Self::AddToZip { file: path, .. } => vec![path.clone()],
+            Self::EditZip(path, _) | Self::Expand(path, ..) | Self::AddToZip { file: path, .. } => {
+                vec![path.clone()]
+            }
             Self::Rename(pairs) if pairs.len() <= 32 => pairs
                 .iter()
                 .flat_map(|(from, to)| [from.clone(), to.clone()])
@@ -312,6 +316,10 @@ impl Job {
                 crate::archives::pack(&top_level(inputs)?, &path, control)?;
                 r.created(path)?;
             }
+            Self::EditZip(file, edit) => {
+                let old = crate::archives::rewrite(&file, edit, control)?;
+                r.revised(&file, old)?;
+            }
             Self::AddToZip { file, sub, paths } => {
                 let old = crate::archives::append_zip(&file, &sub, &top_level(paths)?, control)?;
                 r.revised(&file, old)?;
@@ -347,6 +355,7 @@ impl Job {
                             control.finish_one();
                         }
                         Inverse::Zip(file, backup, old) => {
+                            let _guard = crate::archives::publish_lock();
                             file.verify()?;
                             backup.verify()?;
                             let previous = crate::archives::restore_zip(&file.path, old)?;

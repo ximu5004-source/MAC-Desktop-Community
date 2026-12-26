@@ -474,6 +474,19 @@ impl Browser {
             } else if let Some(dir) = item.path.parent() {
                 rows.push(("位置".into(), dir.display().to_string().replace('/', r"\")))
             }
+            if let Some(details) = item.details.as_ref()
+                && details.packed.is_some()
+            {
+                for key in [Order::Packed, Order::Ratio] {
+                    if let Some(v) = key.detail(item) {
+                        rows.push((key.name().into(), v))
+                    }
+                }
+                rows.push((
+                    "加密".into(),
+                    if details.encrypted { "是" } else { "否" }.into(),
+                ));
+            }
             rows.extend(data.preview.details.clone());
             data.detail.fields(&mut rows);
             for (key, value) in rows {

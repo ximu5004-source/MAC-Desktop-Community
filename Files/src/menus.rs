@@ -126,14 +126,29 @@ impl Browser {
                     Icon::Package,
                     Act::Extract,
                 );
+                if n > 0 {
+                    list.act("复制副本", Icon::Copy, Act::Copy)
+                }
                 if let Place::Archive { file, .. } = place {
                     if archives::editable(file) {
                         list.act("添加文件到此处…", Icon::Plus, Act::ZipAdd);
                         list.act("粘贴副本", Icon::Paste, Act::Paste);
+                        list.act("新建文件夹", Icon::FolderPlus, Act::NewFolder);
+                        list.act("新建文件", Icon::Plus, Act::NewFile);
+                        if n == 1 {
+                            list.act("重命名…", Icon::Edit, Act::Rename)
+                        }
+                        if n > 0 {
+                            list.act("从 ZIP 中移除…", Icon::Trash, Act::Trash)
+                        }
                     }
                     if archives::can_unlock(file) {
                         list.act("输入密码…", Icon::Lock, Act::ArchiveUnlock)
                     }
+                }
+                if n == 1 {
+                    list.act("快速查看", Icon::Inspector, Act::Preview);
+                    list.act("显示简介", Icon::Info, Act::Info);
                 }
                 list.act("显示压缩包所在位置", Icon::ArrowUp, Act::MoveUp);
                 list.sub("显示方式", Icon::ViewGrid, MenuKind::View);
@@ -284,7 +299,11 @@ impl Browser {
                     }
                     list.rule()
                 }
-                for key in Order::ALL.into_iter().skip(1) {
+                for key in Order::ALL
+                    .into_iter()
+                    .skip(1)
+                    .filter(|k| k.available(place))
+                {
                     list.check(
                         key.name(),
                         p.layout.columns.contains(&key),
@@ -293,7 +312,7 @@ impl Browser {
                 }
             }
             MenuKind::Sort => {
-                for key in Order::ALL {
+                for key in Order::ALL.into_iter().filter(|k| k.available(place)) {
                     list.check(
                         key.name(),
                         p.layout.sort.iter().any(|v| v.order == key),
@@ -307,7 +326,7 @@ impl Browser {
             }
             MenuKind::Group => {
                 list.check("不分组", p.layout.group.is_none(), Act::Group(None));
-                for key in Order::ALL {
+                for key in Order::ALL.into_iter().filter(|k| k.available(place)) {
                     list.check(
                         key.name(),
                         p.layout.group == Some(key),

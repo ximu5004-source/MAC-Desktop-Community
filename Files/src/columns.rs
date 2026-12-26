@@ -5,6 +5,8 @@ use std::{cmp::Ordering, fs::File, io::Read, path::Path};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Details {
+    pub packed: Option<u64>,
+    pub encrypted: bool,
     pub pixels: Option<(u32, u32)>,
     pub seconds: Option<u64>,
     pub target: Option<String>,
@@ -72,6 +74,16 @@ fn web_link(path: &Path) -> Option<String> {
 }
 
 impl Order {
+    pub fn archive_column(self) -> bool {
+        matches!(self, Self::Packed | Self::Ratio)
+    }
+    pub fn available(self, place: &crate::model::Place) -> bool {
+        if !self.archive_column() {
+            true
+        } else {
+            matches!(place,crate::model::Place::Archive{file,..} if crate::archives::editable(file))
+        }
+    }
     pub fn extra(self) -> bool {
         matches!(self, Self::Dimensions | Self::Length | Self::Target)
     }
@@ -90,6 +102,11 @@ impl Order {
             Self::Dimensions => d.pixels.map(|(w, h)| format!("{w} × {h}")),
             Self::Length => d.seconds.map(preview::duration),
             Self::Target => d.target.clone(),
+            Self::Packed => d.packed.map(crate::item::bytes),
+            Self::Ratio => d
+                .packed
+                .filter(|_| f.size > 0)
+                .map(|v| format!("{:.0}%", (v as f64 / f.size as f64) * 100.)),
             _ => None,
         }
     }
@@ -105,6 +122,20 @@ impl Order {
             Self::Target => left
                 .and_then(|v| v.target.as_deref())
                 .cmp(&right.and_then(|v| v.target.as_deref())),
+            Self::Packed => left
+                .and_then(|v| v.packed)
+                .cmp(&right.and_then(|v| v.packed)),
+            Self::Ratio => {
+                let x = left
+                    .and_then(|v| v.packed)
+                    .filter(|_| a.size > 0)
+                    .map(|v| v as u128 * b.size.max(1) as u128);
+                let y = right
+                    .and_then(|v| v.packed)
+                    .filter(|_| b.size > 0)
+                    .map(|v| v as u128 * a.size.max(1) as u128);
+                x.cmp(&y)
+            }
             _ => Ordering::Equal,
         }
     }

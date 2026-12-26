@@ -64,7 +64,10 @@ impl Browser {
                 .unwrap_or(default);
             add(label.to_owned(), shortcut.into(), Target::Action(act));
         }
-        for order in Order::ALL {
+        for order in Order::ALL
+            .into_iter()
+            .filter(|k| k.available(self.pane().place()))
+        {
             add(
                 format!("排序 · {}", order.name()),
                 String::new(),

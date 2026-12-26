@@ -16,7 +16,15 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
+mod change;
 mod edit;
+// Only serialize the final comparison and swap; large disk reads stay concurrent.
+pub(crate) fn publish_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+pub use change::Change;
+pub(crate) use change::rewrite;
 pub(crate) use edit::{Revision, append_zip, restore_zip};
 use std::sync::{Arc, LazyLock, Mutex};
 use zeroize::Zeroizing;
@@ -51,6 +59,8 @@ const MAX_ENTRIES: usize = 200_000;
 const UNPACK_LIMIT: u64 = 64 * 1024 * 1024 * 1024;
 #[derive(Clone, Debug)]
 pub struct Member {
+    pub packed: Option<u64>,
+    pub encrypted: bool,
     pub path: String,
     pub folder: bool,
     pub bytes: u64,
@@ -174,6 +184,7 @@ struct Sink<'a> {
     entries: Vec<Member>,
     total: u64,
     single: Option<&'a str>,
+    budget: Option<u64>,
     zone: Vec<u8>,
 }
 impl Sink<'_> {
@@ -204,6 +215,8 @@ impl Sink<'_> {
             "解压后将超过 64 GB，请使用专用工具"
         );
         self.entries.push(Member {
+            packed: None,
+            encrypted: false,
             path: path.clone(),
             folder: dir,
             bytes,
@@ -211,6 +224,12 @@ impl Sink<'_> {
         let Some(root) = self.path else { return Ok(()) };
         if !self.wanted(&path) {
             return Ok(());
+        }
+        if let Some(left) = self.budget.as_mut() {
+            ensure!(self.seen.len() < 4096, "项目过多，请使用解压功能");
+            *left = left
+                .checked_sub(bytes)
+                .context("超过 256 MB，请使用解压功能")?;
         }
         if self.single.is_some() {
             ensure!(!dir && bytes <= 32 << 20, "解压后可以预览此文件")
@@ -296,6 +315,12 @@ impl Sink<'_> {
                     let encrypted = info.encrypted();
                     if self.path.is_none() || !self.wanted(&name) {
                         self.put(&name, info.is_dir(), info.size(), &mut io::empty())?;
+                        if !info.is_dir()
+                            && let Some(last) = self.entries.last_mut()
+                        {
+                            last.packed = Some(info.compressed_size());
+                            last.encrypted = encrypted;
+                        }
                         continue;
                     }
                     drop(info);
@@ -352,6 +377,7 @@ pub fn inspect(input: &Path, control: &Progress) -> Result<Vec<Member>> {
         entries: vec![],
         total: 0,
         single: None,
+        budget: None,
         zone: Vec::new(),
     };
     sink.run(input)?;
@@ -373,6 +399,7 @@ pub(crate) fn for_preview(
         entries: vec![],
         total: 0,
         single: Some(&name),
+        budget: None,
         zone: Vec::new(),
     };
     sink.run(input)?;
@@ -398,6 +425,7 @@ pub fn unpack(
         entries: vec![],
         total: 0,
         single: None,
+        budget: None,
         zone: Vec::new(),
     };
     sink.run(input)?;
@@ -657,4 +685,83 @@ fn external_rar5_round_trip() {
             .trim(),
         "hello libarchive test suite!"
     );
+}
+
+/// A selection prepared for the Shell. Never pass a synthetic archive path to OLE.
+/// Keeping the TempDir alive also keeps the selected data alive for delayed readers.
+pub struct Export {
+    _files: tempfile::TempDir,
+    pub paths: Vec<PathBuf>,
+}
+pub fn export(input: &Path, picks: &[String], control: &Progress) -> Result<Export> {
+    ensure!(
+        !picks.is_empty() && picks.len() <= 4096,
+        "请选择 1 至 4096 个项目"
+    );
+    ensure!(
+        crate::preview::local(&Item::from_path(input)?),
+        "请先将压缩包保存到本机"
+    );
+    let names = picks
+        .iter()
+        .map(|p| safe_relative(p))
+        .collect::<Result<Vec<_>>>()?;
+    ensure!(
+        names.iter().all(|s| !s.is_empty()),
+        "请选择压缩包内的文件或文件夹"
+    );
+    let temp = tempfile::Builder::new().prefix("files-drop-").tempdir()?;
+    let mut sink = Sink {
+        path: Some(temp.path()),
+        selection: Some(&names),
+        control,
+        seen: HashSet::new(),
+        entries: vec![],
+        total: 0,
+        single: None,
+        budget: Some(256 << 20),
+        zone: Vec::new(),
+    };
+    sink.run(input)?;
+    control.check()?;
+    let paths = names
+        .into_iter()
+        .map(|s| temp.path().join(s))
+        .collect::<Vec<_>>();
+    ensure!(
+        paths.iter().all(|p| p.exists()),
+        "未找到选中的项目，请刷新压缩包"
+    );
+    Ok(Export {
+        _files: temp,
+        paths,
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn copies_outlive_the_decoder_and_preserve_paths_until_released() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("设计");
+    fs::create_dir_all(dir.join("图标")).unwrap();
+    fs::write(dir.join("记录.txt"), "记录 · 1").unwrap();
+    fs::write(dir.join("图标").join("新.svg"), "<svg/>").unwrap();
+    let file = t.path().join("资料.zip");
+    pack(&[dir], &file, &Progress::default()).unwrap();
+    let original = fs::read(&file).unwrap();
+    let group = export(
+        &file,
+        &["设计/记录.txt".into(), "设计/图标".into()],
+        &Progress::default(),
+    )
+    .unwrap();
+    let copy = group.paths[0].clone();
+    assert_eq!(fs::read_to_string(&copy).unwrap(), "记录 · 1");
+    assert!(group.paths[1].join("新.svg").exists());
+    assert_eq!(fs::read(&file).unwrap(), original);
+    drop(group);
+    assert!(!copy.exists());
+    for bad in ["../设计", "设计/../无", "不存在", ""] {
+        assert!(export(&file, &[bad.to_string()], &Progress::default()).is_err())
+    }
 }

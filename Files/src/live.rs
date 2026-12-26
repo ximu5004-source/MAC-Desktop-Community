@@ -899,10 +899,59 @@ async fn exercise(h: Handle, root: PathBuf, profile: PathBuf, cx: &mut AsyncApp)
     ready(h, 2, cx).await;
     delay(260).await;
     capture(h, &profile, "zip", cx);
+    h.update(cx, |s, _, _| {
+        let p = s.pane();
+        assert!(p.layout.columns.contains(&Order::Packed));
+        let item = &p.table.entry(0).item;
+        assert!(Order::Packed.detail(item).is_some() && Order::Ratio.detail(item).is_some());
+    })
+    .unwrap();
     key(h, "ctrl-z", cx);
     ready(h, 1, cx).await;
     key(h, "ctrl-y", cx);
     ready(h, 2, cx).await;
+    key(h, "ctrl-shift-n", cx);
+    delay(130).await;
+    input(h, "发布资料", cx);
+    key(h, "enter", cx);
+    ready(h, 3, cx).await;
+    h.update(cx, |s, _, _| {
+        assert_eq!(s.pane().table.entry(0).item.name, "发布资料");
+        s.pane_mut().table.pick(0, false, false)
+    })
+    .unwrap();
+    key(h, "f2", cx);
+    delay(150).await;
+    input(h, "定稿", cx);
+    key(h, "enter", cx);
+    for _ in 0..100 {
+        if h.update(cx, |s, _, _| {
+            !s.pane().loading
+                && !s.pane().table.visible.is_empty()
+                && s.pane().table.entry(0).item.name == "定稿"
+        })
+        .unwrap()
+        {
+            break;
+        }
+        delay(40).await;
+    }
+    h.update(cx, |s, _, _| {
+        assert_eq!(s.pane().table.entry(0).item.name, "定稿");
+        s.pane_mut().table.pick(0, false, false)
+    })
+    .unwrap();
+    action(h, Act::Trash, cx);
+    delay(150).await;
+    capture(h, &profile, "zip-change", cx);
+    key(h, "enter", cx);
+    ready(h, 2, cx).await;
+    key(h, "ctrl-z", cx);
+    ready(h, 3, cx).await;
+    h.update(cx, |s, _, _| {
+        assert_eq!(s.pane().table.entry(0).item.name, "定稿")
+    })
+    .unwrap();
     let start = Start {
         new_window: true,
         place: Some(Place::Folder(root)),

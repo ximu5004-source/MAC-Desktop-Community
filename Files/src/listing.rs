@@ -389,6 +389,13 @@ impl Request {
                         if folder { 0 } else { record.bytes },
                         0,
                     );
+                    if !folder && record.packed.is_some() {
+                        entry.item.details = Some(Box::new(crate::columns::Details {
+                            packed: record.packed,
+                            encrypted: record.encrypted,
+                            ..Default::default()
+                        }));
+                    }
                     entry.member = Some(member);
                     table.entries.push(entry);
                 }

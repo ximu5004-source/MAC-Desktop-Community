@@ -443,7 +443,7 @@ impl Browser {
             }
             Order::Kind => f.display_kind(),
             Order::Extension => f.extension.clone(),
-            Order::Dimensions | Order::Length | Order::Target => {
+            Order::Packed | Order::Ratio | Order::Dimensions | Order::Length | Order::Target => {
                 key.detail(f).unwrap_or_else(|| "—".into())
             }
             Order::Location => e
@@ -576,6 +576,9 @@ impl Browser {
                 .gap(px(7.))
                 .child(picture)
                 .child(label(title).flex_1());
+            if f.details.as_ref().is_some_and(|d| d.encrypted) {
+                left = left.child(mark(Icon::Lock, 13., muted));
+            }
             if let Some(cloud) = f.cloud() {
                 left = left
                     .child(mark(Icon::Cloud, 14., muted))

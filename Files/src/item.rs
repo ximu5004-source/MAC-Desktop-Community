@@ -223,9 +223,11 @@ pub enum Order {
     Dimensions,
     Length,
     Target,
+    Packed,
+    Ratio,
 }
 impl Order {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Name,
         Self::Modified,
         Self::Created,
@@ -236,6 +238,8 @@ impl Order {
         Self::Dimensions,
         Self::Length,
         Self::Target,
+        Self::Packed,
+        Self::Ratio,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -249,6 +253,8 @@ impl Order {
             Self::Dimensions => "尺寸",
             Self::Length => "时长",
             Self::Target => "链接目标",
+            Self::Packed => "压缩后",
+            Self::Ratio => "压缩率",
         }
     }
     pub fn cmp(self, a: &Item, b: &Item) -> Ordering {

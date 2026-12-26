@@ -178,6 +178,10 @@ impl Browser {
                 }
                 let id = *pane;
                 self.drag = None;
+                if self.pane().id == id && matches!(self.pane().place(), Place::Archive { .. }) {
+                    self.export_archive(true, w, cx);
+                    return;
+                }
                 if self.pane().id != id || self.pane().place().virtual_files() {
                     return;
                 }
@@ -250,6 +254,9 @@ impl Browser {
     }
     pub(super) fn release_pointer(&mut self, e: &MouseUpEvent, w: &mut Window, cx: &mut Cx) {
         self.inspector.selection.held = false;
+        if self.exports.cancel(true) {
+            self.message("已停止拖出", cx)
+        }
         match self.drag.take() {
             Some(Drag::Files { pane, row, .. }) => {
                 if pane != self.pane().id || e.modifiers.control || e.modifiers.shift {
