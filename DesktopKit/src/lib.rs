@@ -21,4 +21,5 @@ pub mod test_host;
 
 pub mod ui;
 
+pub mod startup;
 pub mod transfer;
