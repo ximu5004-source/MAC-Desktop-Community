@@ -441,6 +441,7 @@ struct Work {
     done: bool,
     err: Option<String>,
     outputs: Vec<PathBuf>,
+    inspectable: Vec<PathBuf>,
     started: Instant,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]

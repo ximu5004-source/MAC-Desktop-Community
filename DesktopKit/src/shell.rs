@@ -64,9 +64,60 @@ pub fn file_selection(paths: &[PathBuf]) -> Result<IDataObject> {
         SHCreateShellItemArrayFromIDLists(&addresses.0)?.BindToHandler(None, &BHID_DataObject)
     }
 }
+/// Shared boundary between the file browser and the read-only file-owner query.
+/// Never silently truncate a long selection or combine paths in a command string.
+pub fn lock_arguments(paths: &[PathBuf]) -> anyhow::Result<Vec<OsString>> {
+    anyhow::ensure!(
+        (1..=64).contains(&paths.len()),
+        "请选择 1 至 64 个本地文件或文件夹"
+    );
+    let mut words = vec![OsString::from("--locks")];
+    let mut n = std::env::current_exe()?.as_os_str().encode_wide().count() + 16;
+    for path in paths {
+        anyhow::ensure!(
+            path.is_absolute() && path.as_os_str().as_encoded_bytes().get(1) == Some(&b':'),
+            "请先将项目保存到本机"
+        );
+        let clean = native_path(path);
+        n += clean.encode_wide().count() + 4;
+        anyhow::ensure!(n < 32_767, "所选文件路径太长，请分批查看");
+        words.push(clean)
+    }
+    Ok(words)
+}
+
+pub fn show_file_owners(paths: &[PathBuf]) -> anyhow::Result<()> {
+    let args = lock_arguments(paths)?;
+    let app = std::env::current_exe()?.with_file_name("desktop-activity.exe");
+    anyhow::ensure!(
+        app.is_file(),
+        "缺少内置活动监视器，请将 desktop-activity.exe 放到同一目录"
+    );
+    std::process::Command::new(app).args(args).spawn()?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn file_owner_queries_are_explicit_and_bounded() {
+        let a = PathBuf::from(r"C:\数据\A & B.md");
+        let b = PathBuf::from(r"D:\中文\二.txt");
+        let args = lock_arguments(&[a.clone(), b.clone()]).unwrap();
+        assert_eq!(
+            args,
+            vec![
+                OsString::from("--locks"),
+                a.clone().into_os_string(),
+                b.into_os_string()
+            ]
+        );
+        assert!(lock_arguments(&[]).is_err());
+        assert!(lock_arguments(&vec![a; 65]).is_err());
+        assert!(lock_arguments(&[PathBuf::from("--page")]).is_err());
+        assert!(lock_arguments(&[PathBuf::from(r"\\offline\share\doc")]).is_err());
+    }
     #[test]
     fn mixed_separators_and_unpaired_utf16() {
         assert_eq!(

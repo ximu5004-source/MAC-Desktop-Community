@@ -1,5 +1,18 @@
 use super::*;
 impl Browser {
+    pub(super) fn inspect_locks(&mut self, paths: Vec<PathBuf>, cx: &mut Cx) {
+        cx.spawn(async move |view, cx| {
+            let result = cx
+                .background_spawn(async move { desktop_kit::shell::show_file_owners(&paths) })
+                .await;
+            let _ = view.update(cx, |s, cx| {
+                if s.report(result, cx).is_some() {
+                    s.message("正在活动监视器中检查文件占用", cx);
+                }
+            });
+        })
+        .detach();
+    }
     pub(super) fn submit(&mut self, job: Job, cx: &mut Cx) {
         self.queue(job, Direction::New, cx)
     }
@@ -50,6 +63,7 @@ impl Browser {
             done: false,
             err: None,
             outputs: vec![],
+            inspectable: vec![],
             started: Instant::now(),
         });
         self.ops.queue.push_back((id, job, way));
@@ -108,6 +122,7 @@ impl Browser {
                         if let Ok(report) = report {
                             let undo = report.action();
                             work.outputs = report.outputs;
+                            work.inspectable = report.inspectable;
                             work.err = report.error;
                             let reveal = work.outputs.first().cloned();
                             if let Some(step) = undo {
@@ -232,7 +247,7 @@ impl Browser {
             let mut head = row()
                 .gap(px(7.))
                 .child(label(job.title.clone()).font_weight(FontWeight::SEMIBOLD))
-                .child(quiet(state.file))
+                .child(quiet(state.file).min_w_0().truncate())
                 .child(space());
             if !job.done {
                 let pause = job.control.clone();
@@ -271,6 +286,18 @@ impl Browser {
                             s.reveal(&p, w, cx);
                         }),
                     ),
+                )
+            }
+            if !job.inspectable.is_empty() {
+                let inputs = job.inspectable.clone();
+                head = head.child(
+                    action(
+                        ("why-busy", job.id),
+                        "在活动监视器中查看文件占用",
+                        Icon::Gauge,
+                        false,
+                    )
+                    .on_click(cx.listener(move |s, _, _, cx| s.inspect_locks(inputs.clone(), cx))),
                 )
             }
             body =

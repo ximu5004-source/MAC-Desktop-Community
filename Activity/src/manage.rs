@@ -4,7 +4,7 @@ use std::process::Command as Program;
 fn reveal(path: &Path) -> Result<String> {
     ensure!(path.is_absolute() && path.try_exists()?, "文件位置已改变");
     let app = std::env::current_exe()?.with_file_name("desktop-files.exe");
-    if app.is_file() {
+    if !desktop_kit::profile::windows_file_manager() && app.is_file() {
         Program::new(app).arg("--select").arg(path).spawn()?;
     } else {
         let root = std::env::var_os("SystemRoot").context("无法定位资源管理器")?;

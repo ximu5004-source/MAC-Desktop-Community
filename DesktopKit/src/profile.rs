@@ -96,6 +96,7 @@ struct Experience {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct Desktop {
+    windows_files: bool,
     dark: Option<bool>,
     accent: Option<u32>,
     glass_tint: Option<u8>,
@@ -153,6 +154,12 @@ fn high_contrast() -> bool {
         .is_ok()
             && contrast.dwFlags.contains(HCF_HIGHCONTRASTON)
     }
+}
+pub fn windows_file_manager() -> bool {
+    read::<Desktop>(&directory().join("desktop.json"))
+        .ok()
+        .flatten()
+        .is_some_and(|d| d.windows_files)
 }
 impl Look {
     pub fn resolve(self) -> Palette {

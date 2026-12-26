@@ -134,6 +134,7 @@ mod tests {
         let mut ops = Operations::default();
         assert_eq!(state(&ops), None);
         ops.history.push_back(Work {
+            inspectable: vec![],
             id: 1,
             title: String::new(),
             control: Default::default(),

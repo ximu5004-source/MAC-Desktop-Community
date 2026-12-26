@@ -628,6 +628,46 @@ async fn exercise(h: Handle, path: &Path, cx: &mut AsyncApp) {
         })
         .unwrap()
     );
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let item = path.join("项目记录 & 发布.txt");
+        let mut held = Some(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .share_mode(0)
+                .open(&item)
+                .unwrap(),
+        );
+        let id = native::identity(std::process::id()).unwrap();
+        for locked in [true, false] {
+            let args = desktop_kit::shell::lock_arguments(std::slice::from_ref(&item)).unwrap();
+            let request = bridge::Open::args(&args);
+            assert!(matches!(request, bridge::Open::Files(_)));
+            let sent = cx
+                .background_spawn(async move { bridge::forward(&request) })
+                .await;
+            assert!(sent);
+            until!(|s: &Monitor| matches!(s.panel, Some(Panel::Locks(_))) && !s.details.pending);
+            h.update(cx, |s, w, cx| {
+                assert_eq!(ui::hwnd(w).unwrap().0 as usize, original);
+                assert!(!unsafe { IsIconic(ui::hwnd(w).unwrap()).as_bool() });
+                let report = s
+                    .details
+                    .locks
+                    .as_ref()
+                    .expect("file ownership response missing");
+                assert_eq!(report.checked, 1);
+                assert_eq!(report.owners.iter().any(|(p, _)| *p == id), locked);
+                s.escape(w, cx)
+            })
+            .unwrap();
+            if locked {
+                drop(held.take());
+            }
+        }
+        eprintln!("File manager owner requests: same minimized monitor, locked then released");
+    }
     let sent = cx
         .background_spawn(async { bridge::forward(&bridge::Open::Page(2)) })
         .await;

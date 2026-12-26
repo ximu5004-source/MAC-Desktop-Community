@@ -5,6 +5,7 @@ use std::path::PathBuf;
 pub(super) enum Act {
     Open,
     OpenWith,
+    Locks,
     Preview,
     Info,
     Properties,
@@ -153,6 +154,7 @@ pub(super) fn keys() -> Vec<(&'static str, &'static str, Act)> {
         ("显示文件扩展名", "", ShowExtensions),
         ("工作区另存为", "", SaveSpace),
         ("用其他应用打开", "", OpenWith),
+        ("在活动监视器中查看占用", "", Locks),
         ("文件所在位置", "", ShowFolder),
         ("快捷方式目标", "", ShowLink),
         ("Windows 属性", "", Properties),
@@ -398,6 +400,7 @@ impl Browser {
                 | Act::Tag
                 | Act::Favorite
                 | Act::Stage
+                | Act::Locks
                 | Act::OpenWith
                 | Act::OpenWindow
                 | Act::OpenSplit
@@ -457,6 +460,7 @@ impl Browser {
                     self.open_entry(pos, false, w, cx)
                 }
             }
+            Locks => self.inspect_locks(self.pane().table.paths(), cx),
             OpenWith => {
                 if let Some(p) = path {
                     self.report(native::chooser(ui::hwnd(w), &p), cx);

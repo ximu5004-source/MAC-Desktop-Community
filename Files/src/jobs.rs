@@ -147,9 +147,34 @@ impl Job {
             Self::Reverse(_) => "恢复文件操作",
         }
     }
+    fn owner_candidates(&self) -> Vec<PathBuf> {
+        match self {
+            Self::Send(inputs, ..)
+            | Self::Group(inputs, _)
+            | Self::Trash(inputs)
+            | Self::Archive(inputs, _)
+                if inputs.len() <= 64 =>
+            {
+                inputs.clone()
+            }
+            Self::Expand(path, ..) | Self::AddToZip { file: path, .. } => vec![path.clone()],
+            Self::Rename(pairs) if pairs.len() <= 32 => pairs
+                .iter()
+                .flat_map(|(from, to)| [from.clone(), to.clone()])
+                .collect(),
+            _ => vec![],
+        }
+    }
     pub fn run(self, control: &Progress) -> Report {
+        let candidates = self.owner_candidates();
         let mut report = Report::default();
         if let Err(e) = self.perform(control, &mut report) {
+            if !control.snapshot().cancelled && !candidates.is_empty() {
+                report.inspectable = candidates
+                    .into_iter()
+                    .filter(|p| crate::preview::fixed_drive(p) && p.exists())
+                    .collect();
+            }
             report.error = Some(if control.snapshot().cancelled {
                 "已取消".into()
             } else {
@@ -350,6 +375,7 @@ impl Job {
 
 #[derive(Debug, Default)]
 pub struct Report {
+    pub inspectable: Vec<PathBuf>,
     pub outputs: Vec<PathBuf>,
     pub error: Option<String>,
     reverse: Vec<Inverse>,
@@ -1113,4 +1139,25 @@ fn real_recycle_undo() {
     let restore = Job::Reverse(r.action().unwrap()).run(&Progress::default());
     assert!(restore.error.is_none(), "{:?}", restore.error);
     assert_eq!(fs::read_to_string(p).unwrap(), "文件管理器测试")
+}
+
+#[cfg(test)]
+#[test]
+fn sharing_failure_can_be_inspected_then_retried() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let doc = dir.path().join("绘图 & 发布.txt");
+    let out = dir.path().join("备份");
+    fs::write(&doc, b"123").unwrap();
+    fs::create_dir(&out).unwrap();
+    let held = File::options().read(true).share_mode(0).open(&doc).unwrap();
+    let job = Job::Send(vec![doc.clone()], out.clone(), Transfer::Copy);
+    let initial = job.clone().run(&Progress::default());
+    assert!(initial.error.is_some());
+    assert_eq!(initial.inspectable, vec![doc.clone()]);
+    assert_eq!(fs::read_dir(&out).unwrap().count(), 0);
+    drop(held);
+    let success = job.run(&Progress::default());
+    assert!(success.error.is_none() && success.inspectable.is_empty());
+    assert_eq!(fs::read(&success.outputs[0]).unwrap(), b"123");
 }

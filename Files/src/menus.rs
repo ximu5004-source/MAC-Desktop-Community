@@ -197,6 +197,9 @@ impl Browser {
                 if n == 1 {
                     list.act("创建快捷方式", Icon::External, Act::Shortcut)
                 }
+                if n > 0 && n <= 64 && !place.virtual_files() {
+                    list.act("查看文件占用…", Icon::Gauge, Act::Locks);
+                }
                 list.act("Windows 属性…", Icon::Info, Act::Properties);
                 list.act("更多系统操作…", Icon::More, Act::Native);
                 if *place != Place::Shelf {

@@ -256,6 +256,7 @@ async fn exercise(h: Handle, root: PathBuf, profile: PathBuf, cx: &mut AsyncApp)
             done: false,
             err: None,
             outputs: vec![],
+            inspectable: vec![],
             started: Instant::now() - Duration::from_secs(2),
         });
         s.feedback.sync(&s.ops);
