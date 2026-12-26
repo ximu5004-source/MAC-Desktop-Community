@@ -131,6 +131,10 @@ impl SensorLoop {
 }
 fn run(mut prefs: Preferences, requests: mpsc::Receiver<Command>, out: Sink) {
     let mut poll = Collector::default();
+    // PDH and sysinfo need two samples to compute deltas. Keep their
+    // unpaired first values out of the UI, alert thresholds and journal.
+    let _ = poll.read();
+    std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL.max(Duration::from_millis(240)));
     let mut archive = Archive::default();
     let mut rules = Runner::default();
     let mut cpu = Limit::default();

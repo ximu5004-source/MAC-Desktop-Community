@@ -226,12 +226,18 @@ impl Collector {
         let graphics = gpu::sample();
         if let Some(g) = &graphics {
             next.metrics.gpu = Some(pct(g.total as f32));
+            next.gpu_memory = g.adapters.clone();
+            next.video_clients = g.clients.clone();
             next.engines = g
                 .engines
                 .iter()
                 .map(|(id, load)| (id.to_owned(), pct(*load as f32)))
                 .collect();
-            next.engines.sort_by(|a, b| a.0.cmp(&b.0))
+            next.engines.sort_by(|a, b| {
+                engine_index(&a.0)
+                    .cmp(&engine_index(&b.0))
+                    .then_with(|| a.0.cmp(&b.0))
+            })
         }
         let mut updates = HashMap::with_capacity(self.counters.len());
         match native::tasks() {
@@ -259,6 +265,17 @@ impl Collector {
         next.cycle_ms = start.elapsed().as_millis().min(u32::MAX as u128) as u32;
         next
     }
+}
+fn engine_index(counter: &str) -> (&str, u32) {
+    let Some((adapter, rest)) = counter.split_once("_eng_") else {
+        return (counter, 0);
+    };
+    let n = rest
+        .split('_')
+        .next()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(u32::MAX);
+    (adapter, n)
 }
 #[cfg(test)]
 mod tests {
@@ -290,6 +307,18 @@ mod tests {
             }
             assert_eq!(trend.is_some(), growing)
         }
+    }
+    #[test]
+    fn adapter_keys_and_natural_engine_order() {
+        let adapter = crate::hardware::Adapter {
+            luid: "0x00000000_0x0000da7f".into(),
+            ..Default::default()
+        };
+        let a = "0x00000000_0x0000DA7F_phys_0_eng_2_engtype_3D";
+        let b = "0x00000000_0x0000DA7F_phys_0_eng_10_engtype_Copy";
+        assert!(adapter.owns(a) && adapter.owns(b));
+        assert!(!adapter.owns("0x00000000_0x0000DA7F1_phys_0_eng_1"));
+        assert!(engine_index(a) < engine_index(b));
     }
     #[test]
     #[ignore = "collects local performance counters, reports counts but no process labels"]

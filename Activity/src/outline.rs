@@ -202,12 +202,18 @@ impl Outline {
     }
     pub fn rows(&self, snap: &Snapshot, query: &str) -> Vec<Row> {
         let q = query.trim().to_lowercase();
+        let exact_pid = q
+            .strip_prefix("pid:")
+            .and_then(|v| v.trim().parse::<u32>().ok());
         let tasks = snap.by_pid();
         let accepts = |t: &&Task| {
             (!self.hide_system || !t.system())
                 && (!self.watched_only || self.watched.contains(&t.key()))
         };
         let matched = |t: &&Task| {
+            if let Some(id) = exact_pid {
+                return t.id.pid == id;
+            }
             q.is_empty()
                 || t.name.to_lowercase().contains(&q)
                 || t.id.pid.to_string().contains(&q)
@@ -221,7 +227,11 @@ impl Outline {
         };
         let order = |a: &Row, b: &Row| self.order(&tasks, a, b);
         let mut out = Vec::new();
-        match self.layout {
+        match if exact_pid.is_some() {
+            Layout::Flat
+        } else {
+            self.layout
+        } {
             Layout::Flat => {
                 out.extend(
                     snap.tasks
@@ -369,6 +379,29 @@ mod tests {
                 ..Default::default()
             },
             ..Default::default()
+        }
+    }
+    #[test]
+    fn exact_pid_excludes_other_members_and_ancestors() {
+        let frame = Snapshot {
+            tasks: vec![
+                task(10, 0, "x.exe"),
+                task(11, 10, "x.exe"),
+                task(110, 11, "y.exe"),
+                task(15, 0, "11.exe"),
+            ],
+            ..Default::default()
+        };
+        for layout in [Layout::Applications, Layout::Tree, Layout::Flat] {
+            let o = Outline {
+                layout,
+                ..Default::default()
+            };
+            let rows = o.rows(&frame, " PID:11 ");
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].members, vec![frame.tasks[1].id]);
+            assert!(o.rows(&frame, "pid:1").is_empty());
+            assert!(o.rows(&frame, "11").len() > 1)
         }
     }
     #[test]

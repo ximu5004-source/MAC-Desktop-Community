@@ -1,0 +1,382 @@
+use super::*;
+use std::fs;
+#[::core::prelude::v1::test]
+#[ignore = "disposable Windows desktop and local GPU readback"]
+fn live_activity() {
+    let root = PathBuf::from(std::env::var_os("MAC_DESKTOP_PROFILE").expect("test profile"));
+    assert!(root.is_absolute() && !root.exists());
+    desktop_kit::test_host::isolated(move || {
+        desktop_kit::test_host::assert_worker_desktop();
+        fs::create_dir_all(&root).unwrap();
+        let mut options = Preferences::default();
+        options.look.dark = Some(false);
+        options.interval_ms = 500;
+        profile::save(&prefs::location(), &options).unwrap();
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        gpui_platform::application()
+            .with_assets(Assets)
+            .run(move |cx| {
+                ui::setup(cx);
+                let h = open(cx).unwrap();
+                bridge::serve(instance::listen(ID).unwrap(), h, cx);
+                cx.spawn(async move |cx| {
+                    exercise(h, &root, cx).await;
+                    tx.send(()).unwrap();
+                    cx.update(|cx| cx.quit())
+                })
+                .detach()
+            });
+        rx.try_recv().expect("live UI exercise incomplete")
+    })
+}
+type Handle = WindowHandle<Monitor>;
+fn shot(h: Handle, path: &Path, name: &str, cx: &mut AsyncApp) {
+    h.update(cx, |s, w, _| {
+        let img = w.render_to_image().expect("GPU capture");
+        eprintln!(
+            "{name} {:?}  ·  processes={} selected={} paused={} menu={} sheet={} alerts={}",
+            img.dimensions(),
+            s.grid.rows.len(),
+            s.grid.selected.len(),
+            s.paused,
+            s.menu.is_some(),
+            s.panel.is_some(),
+            s.alert.is_some()
+        );
+        img.save(path.join(format!("{name}.png"))).unwrap()
+    })
+    .unwrap()
+}
+fn send(h: Handle, event: PlatformInput, cx: &mut AsyncApp) {
+    let window: AnyWindowHandle = h.into();
+    window
+        .update(cx, |_, w, cx| {
+            w.dispatch_event(event, cx);
+        })
+        .unwrap()
+}
+fn key(h: Handle, key: &'static str, cx: &mut AsyncApp) {
+    let k = Keystroke::parse(key).unwrap();
+    send(
+        h,
+        PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: k.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        }),
+        cx,
+    );
+    send(h, PlatformInput::KeyUp(KeyUpEvent { keystroke: k }), cx);
+}
+fn click(h: Handle, x: f32, y: f32, button: MouseButton, cx: &mut AsyncApp) {
+    let position = point(px(x), px(y));
+    send(
+        h,
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            ..Default::default()
+        }),
+        cx,
+    );
+    send(
+        h,
+        PlatformInput::MouseDown(MouseDownEvent {
+            position,
+            button,
+            click_count: 1,
+            ..Default::default()
+        }),
+        cx,
+    );
+    send(
+        h,
+        PlatformInput::MouseUp(MouseUpEvent {
+            position,
+            button,
+            click_count: 1,
+            ..Default::default()
+        }),
+        cx,
+    )
+}
+
+async fn exercise(h: Handle, path: &Path, cx: &mut AsyncApp) {
+    let clock = cx.background_executor().clone();
+    let wait = |n| clock.timer(Duration::from_millis(n));
+    macro_rules! until {
+        ($test:expr) => {{
+            let mut ok = false;
+            for _ in 0..160 {
+                if h.update(cx, |s, _, _| ($test)(s)).unwrap() {
+                    ok = true;
+                    break;
+                }
+                wait(50).await
+            }
+            assert!(ok, "timeout at line {}", line!());
+            wait(280).await;
+        }};
+    }
+    until!(|s: &Monitor| s.frame.tasks.len() > 1 && s.data.timeline.live.len() >= 2);
+    shot(h, path, "tasks", cx);
+    key(h, "ctrl-f", cx);
+    wait(60).await;
+    h.update(cx, |s, w, cx| {
+        assert!(s.find.focus_handle(cx).is_focused(w));
+        s.find.update(cx, |f, cx| {
+            f.replace_text_in_range(None, "测试 搜索 两 个 空 格", w, cx)
+        });
+    })
+    .unwrap();
+    wait(180).await;
+    h.update(cx, |s, _, _| {
+        assert_eq!(s.search, "测试 搜索 两 个 空 格");
+        assert!(s.grid.rows.is_empty());
+        assert!(!s.paused)
+    })
+    .unwrap();
+    key(h, "escape", cx);
+    wait(170).await;
+    h.update(cx, |s, _, _| {
+        assert!(s.search.is_empty());
+        assert!(!s.grid.rows.is_empty())
+    })
+    .unwrap();
+    key(h, "space", cx);
+    wait(90).await;
+    let stamp = h
+        .update(cx, |s, _, _| {
+            assert!(s.paused);
+            s.frame.time
+        })
+        .unwrap();
+    wait(1340).await;
+    h.update(cx, |s, _, _| {
+        assert_eq!(s.frame.time, stamp);
+        assert!(s.data.latest.time > stamp)
+    })
+    .unwrap();
+    key(h, "space", cx);
+    wait(130).await;
+    h.update(cx, |s, _, _| assert!(!s.paused && s.frame.time > stamp))
+        .unwrap();
+    let me = native::identity(std::process::id()).unwrap();
+    h.update(cx, |s, w, cx| s.route(bridge::Open::Pid(me.pid), w, cx))
+        .unwrap();
+    wait(170).await;
+    h.update(cx, |s, _, _| {
+        assert!(s.grid.selected.contains(&me));
+        assert_eq!(s.grid.rows.len(), 1);
+        assert!(s.frame.errors.is_empty())
+    })
+    .unwrap();
+    click(h, 350., 240., MouseButton::Right, cx);
+    until!(
+        |s: &Monitor| matches!(&s.menu,Some(Popup{target:Menu::Process(id,ids),..})if *id==me && ids==&vec![me])
+    );
+    let (stamp, own_window) = h
+        .update(cx, |s, _, _| {
+            (s.frame.time, s.get(me).unwrap().window.is_some())
+        })
+        .unwrap();
+    wait(1320).await;
+    h.update(cx, |s, _, _| {
+        assert_eq!(s.frame.time, stamp);
+        assert!(s.data.latest.time > stamp && s.menu.is_some())
+    })
+    .unwrap();
+    shot(h, path, "process-menu", cx);
+    click(
+        h,
+        429.,
+        if own_window { 318. } else { 289. },
+        MouseButton::Left,
+        cx,
+    );
+    until!(|s: &Monitor| matches!(s.panel, Some(Panel::Inspect(_))) && !s.details.pending);
+    shot(h, path, "details", cx);
+    h.update(cx, |s, _, _| assert!(s.details.info.is_some()))
+        .unwrap();
+    key(h, "escape", cx);
+    wait(110).await;
+    key(h, "delete", cx);
+    wait(160).await;
+    h.update(cx,|s,_,_|assert!(matches!(&s.panel,Some(Panel::Confirm(Confirm::Tasks(ids,Operation::End)))if ids==&vec![me]))).unwrap();
+    key(h, "escape", cx);
+    wait(110).await;
+    click(h, 370., 80., MouseButton::Left, cx);
+    wait(240).await;
+    h.update(cx, |s, _, _| {
+        assert!(s.prefs.outline.watched_only);
+        assert!(s.grid.rows.is_empty() && s.grid.selected.is_empty());
+    })
+    .unwrap();
+    click(h, 370., 80., MouseButton::Left, cx);
+    wait(240).await;
+    key(h, "escape", cx);
+    wait(120).await;
+    key(h, "down", cx);
+    wait(80).await;
+    key(h, "shift-down", cx);
+    wait(130).await;
+    h.update(cx, |s, _, _| assert!(s.grid.selected.len() >= 2))
+        .unwrap();
+    key(h, "escape", cx);
+    wait(130).await;
+    key(h, "ctrl-f", cx);
+    wait(120).await;
+    key(h, "ctrl-tab", cx);
+    wait(220).await;
+    h.update(cx, |s, _, _| assert!(s.page == Page::Performance))
+        .unwrap();
+    key(h, "ctrl-shift-tab", cx);
+    wait(210).await;
+    h.update(cx, |s, _, _| assert!(s.page == Page::Tasks))
+        .unwrap();
+    for (i, (p, name)) in [
+        (Page::Performance, "performance"),
+        (Page::Services, "services"),
+        (Page::Startup, "startup"),
+        (Page::Connections, "network"),
+        (Page::History, "history"),
+        (Page::Widgets, "widgets"),
+        (Page::Settings, "settings"),
+        (Page::About, "about"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        key(
+            h,
+            [
+                "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8", "ctrl-9",
+            ][i],
+            cx,
+        );
+        until!(|s: &Monitor| s.page == p && !s.sys.fetching.contains(&p.index()));
+        shot(h, path, name, cx);
+        match p {
+            Page::Performance => {
+                for (metric, slug) in [
+                    (Metric::Disk, "drives"),
+                    (Metric::Gpu, "gpu"),
+                    (Metric::Network, "adapters"),
+                    (Metric::Memory, "ram"),
+                ] {
+                    let x = match metric {
+                        Metric::Memory => 457.,
+                        Metric::Disk => 659.,
+                        Metric::Network => 838.,
+                        Metric::Gpu => 1027.,
+                        _ => 272.,
+                    };
+                    click(h, x, 108., MouseButton::Left, cx);
+                    wait(270).await;
+                    h.update(cx,|s,_,_|{
+                        assert_eq!(s.data.metric,metric);
+                        if metric==Metric::Gpu&&let Some(d)=&s.data.devices{
+                            let mapped=s.frame.engines.iter().filter(|(key,_)|d.adapters.iter().any(|a|a.owns(key))).count();
+                            eprintln!("GPU engines matched by adapter {mapped} / {}, memory adapters={} clients={} software={}",s.frame.engines.len(),s.frame.gpu_memory.len(),s.frame.video_clients.len(),d.adapters.iter().filter(|a|a.software).count());
+                            let groups=resources::adapter_groups(&s.frame,d.adapters.as_slice());
+                            assert_eq!(groups.iter().map(|(_,engines)|engines.len()).sum::<usize>(),s.frame.engines.len());
+                        }
+                    }).unwrap();
+                    shot(h, path, slug, cx)
+                }
+            }
+            Page::Services => h
+                .update(cx, |s, _, _| assert!(!s.sys.service_rows.is_empty()))
+                .unwrap(),
+            Page::Startup => h
+                .update(cx, |s, _, _| assert!(s.sys.startup.warnings.is_empty()))
+                .unwrap(),
+            Page::Connections => h
+                .update(cx, |s, _, _| assert!(!s.sys.endpoints.is_empty()))
+                .unwrap(),
+            Page::History => {
+                let (x, y) = h
+                    .update(cx, |s, _, _| {
+                        let r = s.chart_bounds.get();
+                        assert!(r.size.width > px(50.));
+                        (f32::from(r.center().x), f32::from(r.center().y))
+                    })
+                    .unwrap();
+                click(h, x, y, MouseButton::Left, cx);
+                wait(200).await;
+                h.update(cx, |s, _, _| assert!(s.data.at.is_some()))
+                    .unwrap();
+                shot(h, path, "history-point", cx)
+            }
+            _ => (),
+        }
+    }
+    h.update(cx, |s, w, cx| {
+        s.prefs.floating = true;
+        s.prefs.hud = true;
+        s.prefs.look.dark = Some(true);
+        s.settings_refresh(w, cx);
+        s.go(Page::Widgets, w, cx)
+    })
+    .unwrap();
+    until!(|s: &Monitor| s.palette.dark && s.meter.is_some() && s.hud.is_some());
+    wait(600).await;
+    let widgets = h
+        .update(cx, |s, _, _| [s.meter.unwrap(), s.hud.unwrap()])
+        .unwrap();
+    for (i, v) in widgets.iter().enumerate() {
+        v.update(cx, |_, w, _| {
+            w.render_to_image()
+                .unwrap()
+                .save(path.join(format!("widget-{i}.png")))
+                .unwrap()
+        })
+        .unwrap();
+    }
+    h.update(cx, |s, w, cx| {
+        s.prefs.floating = false;
+        s.prefs.hud = false;
+        s.settings_refresh(w, cx);
+        w.resize(size(px(738.), px(500.)));
+        s.go(Page::Tasks, w, cx)
+    })
+    .unwrap();
+    wait(550).await;
+    shot(h, path, "compact", cx);
+    h.update(cx, |s, w, cx| {
+        assert!(s.meter.is_none() && s.hud.is_none());
+        s.go(Page::Settings, w, cx)
+    })
+    .unwrap();
+    wait(270).await;
+    shot(h, path, "narrow-prefs", cx);
+    use windows::Win32::UI::WindowsAndMessaging::IsIconic;
+    let original = h
+        .update(cx, |_, w, _| {
+            w.minimize_window();
+            ui::hwnd(w).unwrap().0 as usize
+        })
+        .unwrap();
+    wait(350).await;
+    assert!(
+        h.update(cx, |_, w, _| unsafe {
+            IsIconic(ui::hwnd(w).unwrap()).as_bool()
+        })
+        .unwrap()
+    );
+    let sent = cx
+        .background_spawn(async { bridge::forward(&bridge::Open::Page(2)) })
+        .await;
+    assert!(sent);
+    until!(|s: &Monitor| s.page == Page::Performance);
+    h.update(cx, |s, w, _| {
+        let handle = ui::hwnd(w).unwrap();
+        assert_eq!(handle.0 as usize, original);
+        assert!(!unsafe { IsIconic(handle).as_bool() });
+        s.flush()
+    })
+    .unwrap();
+    assert_eq!(Preferences::read().unwrap().look.dark, Some(true));
+    eprintln!(
+        "9 pages / 5 metrics / history click / input / pause / identity / panels / widgets / IPC / dark mode / persisted"
+    );
+}

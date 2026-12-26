@@ -20,6 +20,15 @@ pub struct Adapter {
     pub dedicated: u64,
     pub shared: u64,
     pub luid: String,
+    pub software: bool,
+}
+impl Adapter {
+    pub fn owns(&self, counter: &str) -> bool {
+        // DXGI and the installed PDH provider can use different hex case.
+        counter
+            .split_once("_phys_")
+            .is_some_and(|(key, _)| !key.is_empty() && key.eq_ignore_ascii_case(&self.luid))
+    }
 }
 #[derive(Default, Debug, Clone)]
 pub struct Physical {
@@ -62,10 +71,8 @@ fn adapters() -> Result<Vec<Adapter>> {
             break;
         };
         let info = unsafe { device.GetDesc1() }?;
-        if info.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
-            continue;
-        }
         list.push(Adapter {
+            software: info.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0,
             name: value(&info.Description),
             dedicated: info.DedicatedVideoMemory as u64,
             shared: info.SharedSystemMemory as u64,

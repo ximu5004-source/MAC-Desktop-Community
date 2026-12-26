@@ -216,6 +216,8 @@ pub struct Snapshot {
     pub net: Vec<Network>,
     pub drives: Vec<Volume>,
     pub engines: Vec<(String, f32)>,
+    pub gpu_memory: HashMap<String, desktop_kit::gpu::Memory>,
+    pub video_clients: HashMap<u32, desktop_kit::gpu::Memory>,
     pub errors: Vec<String>,
     pub total_threads: u32,
     pub total_handles: u32,
