@@ -47,11 +47,42 @@ pub fn fixed_drive(path: &Path) -> bool {
             .last()
             .is_some_and(|root| unsafe { GetDriveTypeW(&parsing_name(root)) } == 3)
 }
+// Resolve at most one Shell link. Never ask a thumbnail handler to follow
+// an arbitrary shortcut, cloud placeholder or junction on our behalf.
+fn link_source(target: &Path) -> Option<Item> {
+    if !fixed_drive(target)
+        || matches!(
+            crate::item::suffix(target).as_str(),
+            "lnk" | "url" | "appref-ms"
+        )
+    {
+        return None;
+    }
+    let parents = target.parent()?.ancestors().collect::<Vec<_>>();
+    for dir in parents.into_iter().rev().skip(1) {
+        let d = Item::from_path(dir).ok()?;
+        if d.link() || d.online_only() {
+            return None;
+        }
+    }
+    let item = Item::from_path(target).ok()?;
+    local(&item).then_some(item)
+}
 pub fn thumbnail(item: &Item, side: i32) -> Option<Arc<RenderImage>> {
     if !local(item) {
         return None;
     }
+    let side = side.clamp(16, 512);
     native::apartment(|| {
+        let target;
+        let item = if item.extension == "lnk" {
+            target = link_source(&native::shortcut(&item.path).ok()?.target)?;
+            &target
+        } else if matches!(item.extension.as_str(), "url" | "appref-ms") {
+            return None;
+        } else {
+            item
+        };
         if matches!(item.extension.as_str(), "svg")
             && item.size <= 4 * 1024 * 1024
             && let Ok(icon) = vector(&item.path, side as u32)
@@ -64,6 +95,12 @@ pub fn thumbnail(item: &Item, side: i32) -> Option<Arc<RenderImage>> {
                 && let Ok((image, _)) = decode_file(&item.path, side as u32)
             {
                 return Some(image);
+            }
+            if item.extension == "pdf" && item.size <= 32 << 20 {
+                return pdf(&item.path, 0, side as u32).ok().map(|p| p.0);
+            }
+            if item.extension == "epub" && item.size <= 32 << 20 {
+                return epub(item, side as u32);
             }
             if matches!(item.kind, Kind::App | Kind::Other) {
                 return picture::load(&item.path, side.min(256), Picture::Icon);
@@ -200,7 +237,7 @@ fn pdf(p: &Path, page: u32, side: u32) -> Result<(Arc<RenderImage>, u32)> {
     current.Close()?;
     Ok((decode(Cursor::new(&data), side)?.0, count))
 }
-fn epub(item: &Item) -> Option<Arc<RenderImage>> {
+fn epub(item: &Item, side: u32) -> Option<Arc<RenderImage>> {
     let mut file = zip::ZipArchive::new(File::open(&item.path).ok()?).ok()?;
     let mut images = file
         .file_names()
@@ -220,7 +257,7 @@ fn epub(item: &Item) -> Option<Arc<RenderImage>> {
         .take(12 << 20)
         .read_to_end(&mut bytes)
         .ok()?;
-    decode(Cursor::new(bytes), 900).ok().map(|v| v.0)
+    decode(Cursor::new(bytes), side).ok().map(|v| v.0)
 }
 fn dimensions(label: &str, dim: (u32, u32)) -> (String, String) {
     (label.into(), format!("{} × {}", dim.0, dim.1))
@@ -331,7 +368,7 @@ impl Preview {
             }
         }
         if ext == "epub" && item.size <= 64 << 20 {
-            self.image = epub(item);
+            self.image = epub(item, side);
             return Ok(());
         }
         if ext == "svg" && item.size <= 4 << 20 {
@@ -425,6 +462,21 @@ impl Preview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shortcut_thumbnail_is_local_and_never_recurses() {
+        let temp = tempfile::tempdir().unwrap();
+        let pic = temp.path().join("源.svg");
+        fs::write(&pic,r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="blue"/></svg>"#).unwrap();
+        let l = temp.path().join("别名.lnk");
+        native::apartment(|| native::make_shortcut(&pic, &l)).unwrap();
+        let i = Item::from_path(&l).unwrap();
+        assert!(thumbnail(&i, 64).is_some());
+        assert!(link_source(&l).is_none());
+        assert!(link_source(Path::new(r"\\server\share\img.png")).is_none());
+        assert!(link_source(Path::new(r"relative\img.png")).is_none());
+        fs::remove_file(pic).unwrap();
+        assert!(thumbnail(&i, 64).is_none());
+    }
     #[test]
     fn preview_color_orientation_and_selection() {
         let tmp = tempfile::tempdir().unwrap();

@@ -52,6 +52,16 @@ pub(super) struct Offer {
     dir: PathBuf,
     pub allowed: Allowed,
 }
+impl Offer {
+    fn same_directory(&self) -> bool {
+        let dest = names::key(&self.dir);
+        !self.files.is_empty()
+            && self
+                .files
+                .iter()
+                .all(|p| p.parent().is_some_and(|d| names::key(d) == dest))
+    }
+}
 
 pub(super) fn feedback(e: &DragMoveEvent<ExternalPaths>, w: &mut Window, _: &mut App) {
     if e.bounds.contains(&e.event.position) {
@@ -102,6 +112,10 @@ impl Browser {
         w: &mut Window,
         cx: &mut Cx,
     ) {
+        if !ask && !keys.alt && !keys.control && offer.same_directory() {
+            cx.notify();
+            return;
+        }
         let allowed = offer.allowed;
         if ask && allowed.example().is_some() {
             self.menu(MenuKind::Drop(allowed), w.mouse_position(), w, cx);
@@ -210,6 +224,17 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[::core::prelude::v1::test]
+    fn accidental_drop_back_on_the_same_folder_is_ignored() {
+        let mut offer = Offer {
+            files: vec![r"c:\Documents\a.mov".into(), "C:/Documents/中文.txt".into()],
+            dir: r"C:\DOCUMENTS\".into(),
+            allowed: Allowed::default(),
+        };
+        assert!(offer.same_directory());
+        offer.files.push(r"C:\Other\b.mov".into());
+        assert!(!offer.same_directory());
+    }
     #[::core::prelude::v1::test]
     fn never_move_on_implicit_or_restricted_drop() {
         for m in 0..8 {

@@ -199,6 +199,29 @@ impl Browser {
         .detach()
     }
     fn entry_icon(&self, item: &Item, dim: f32, allow: bool, cx: &mut Cx) -> Div {
+        let image = self.icon_art(item, dim, allow, cx);
+        if item.extension != "lnk" {
+            return image;
+        }
+        let badge = (dim * 0.32).clamp(10., 26.);
+        image.relative().child(
+            row()
+                .absolute()
+                .left_0()
+                .bottom_0()
+                .size(px(badge))
+                .justify_center()
+                .rounded(px(badge * 0.22))
+                .bg(rgb(0xffffff))
+                .shadow_sm()
+                .text_color(rgb(0x125bb2))
+                .text_size(px(badge * 0.90))
+                .line_height(px(badge))
+                .font_weight(FontWeight::BOLD)
+                .child("↗"),
+        )
+    }
+    fn icon_art(&self, item: &Item, dim: f32, allow: bool, cx: &mut Cx) -> Div {
         if self.prefs.thumbnails
             && allow
             && (dim >= 32. || item.kind == Kind::App)
