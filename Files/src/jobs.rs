@@ -377,12 +377,16 @@ impl Report {
 // the 128-bit filesystem key. Conservative metadata comparison also works
 // on providers which do not expose a file ID.
 fn filesystem_id(path: &Path) -> Option<(u64, [u8; 16])> {
-    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use std::os::windows::fs::OpenOptionsExt;
     let file = File::options()
         .access_mode(0)
         .custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0)
         .open(path)
         .ok()?;
+    handle_id(&file)
+}
+pub(crate) fn handle_id(file: &File) -> Option<(u64, [u8; 16])> {
+    use std::os::windows::io::AsRawHandle;
     let mut info = FILE_ID_INFO::default();
     unsafe {
         GetFileInformationByHandleEx(

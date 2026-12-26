@@ -1,6 +1,17 @@
 use super::*;
 use commands::Act;
 use desktop_kit::components::Button;
+impl Inspector {
+    fn zoom_percent(&self) -> i16 {
+        100 + self.zoom * 15
+    }
+    fn zoom_factor(&self) -> f32 {
+        f32::from(self.zoom_percent()) / 100.
+    }
+    fn scalable(&self) -> bool {
+        self.quick && (!self.preview.text.is_empty() || self.preview.image.is_some())
+    }
+}
 impl Browser {
     pub(super) fn stop_preview(&mut self, cx: &mut Cx) {
         let old = &mut self.inspector;
@@ -11,13 +22,14 @@ impl Browser {
             cx.drop_image(image, None)
         }
         old.preview = Default::default();
+        old.selection = Default::default();
         old.source = None;
         old.busy = false;
         old.scroll = Default::default();
         old.quick = false;
         old.info = false;
         old.zoom = 0;
-        old.folder_total = None
+        old.detail = Default::default()
     }
     pub(super) fn ensure_preview(&mut self, cx: &mut Cx) {
         let wanted = self.inspector.quick
@@ -67,7 +79,9 @@ impl Browser {
         }
         state.scroll = Default::default();
         state.preview = Default::default();
-        state.folder_total = None;
+        state.selection = Default::default();
+        state.detail = Default::default();
+        let facts = state.info && !virtual_item;
         if virtual_item && archived.is_none() {
             state.busy = false;
             state.preview.note = "请先将项目保存到本地文件夹再预览".into();
@@ -84,14 +98,18 @@ impl Browser {
             if control.check().is_err() {
                 return;
             }
-            let preview = cx
+            let (preview, info) = cx
                 .background_spawn(async move {
                     let side = if full { 1920 } else { 760 };
-                    if let Some((file, name)) = archived {
+                    let info = facts.then(|| {
+                        native::apartment(|| desktop_files::properties::Facts::query(&item))
+                    });
+                    let preview = if let Some((file, name)) = archived {
                         Preview::archived(&file, &name, page, side, &control)
                     } else {
                         Preview::of(&item, page, side, &control)
-                    }
+                    };
+                    (preview, info)
                 })
                 .await;
             let _ = weak.update(cx, |s, cx| {
@@ -100,6 +118,7 @@ impl Browser {
                     return;
                 }
                 state.preview = preview;
+                state.detail.facts = info;
                 state.busy = false;
                 if page > 0 && state.preview.pages == 0 {
                     s.message("无法显示此页", cx)
@@ -139,61 +158,24 @@ impl Browser {
     pub(super) fn copy_preview(&mut self, cx: &mut Cx) {
         let data = &self.inspector.preview;
         if !data.text.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(data.text.clone()));
-            self.message("已复制预览文字", cx)
+            let selected = self.inspector.selection.selected(&data.text);
+            let message = if selected.is_some() {
+                "已复制所选文字"
+            } else {
+                "已复制预览文字"
+            };
+            cx.write_to_clipboard(ClipboardItem::new_string(
+                selected.unwrap_or(&data.text).to_owned(),
+            ));
+            self.message(message, cx)
         }
     }
     pub(super) fn zoom_preview(&mut self, steps: i16, cx: &mut Cx) {
-        self.inspector.zoom = (self.inspector.zoom + steps).clamp(-3, 8);
-        cx.notify()
-    }
-    fn count_folder(&mut self, cx: &mut Cx) {
-        let Some(item) = self.inspector.source.clone() else {
-            return;
-        };
-        if !preview::local(&item) {
+        if !self.inspector.scalable() {
             return;
         }
-        let id = self.inspector.generation;
-        let control = self.inspector.control.clone();
-        self.inspector.busy = true;
-        cx.spawn(async move |weak, cx| {
-            let values = cx
-                .background_spawn(async move {
-                    let mut stack = vec![item.path];
-                    let (mut count, mut total) = (0u64, 0u64);
-                    while let Some(folder) = stack.pop() {
-                        let Ok(inputs) = std::fs::read_dir(folder) else {
-                            continue;
-                        };
-                        for entry in inputs {
-                            if control.check().is_err() {
-                                return None;
-                            }
-                            if let Ok(file) = entry.and_then(Item::from_entry) {
-                                if file.is_folder() {
-                                    if !file.link() && !file.online_only() {
-                                        stack.push(file.path)
-                                    }
-                                } else {
-                                    count += 1;
-                                    total = total.saturating_add(file.size)
-                                }
-                            }
-                        }
-                    }
-                    Some((count, total))
-                })
-                .await;
-            let _ = weak.update(cx, |s, cx| {
-                if s.inspector.generation == id {
-                    s.inspector.busy = false;
-                    s.inspector.folder_total = values;
-                    cx.notify()
-                }
-            });
-        })
-        .detach()
+        self.inspector.zoom = (self.inspector.zoom + steps).clamp(-3, 8);
+        cx.notify()
     }
     fn play(&mut self, w: &mut Window, cx: &mut Cx) {
         if let Some(ref player) = self.inspector.player {
@@ -326,12 +308,12 @@ impl Browser {
         }
         buttons
     }
-    fn reading(&self, item: &Item, full: bool) -> Div {
+    fn reading(&self, item: &Item, full: bool, cx: &mut Cx) -> Div {
         let text = &self.inspector.preview.text;
         let markdown = matches!(item.extension.as_str(), "md" | "markdown" | "mdx");
         let code = item.kind == Kind::Code;
         let scale = if full {
-            1. + self.inspector.zoom as f32 * 0.125
+            self.inspector.zoom_factor()
         } else {
             1.
         };
@@ -345,7 +327,11 @@ impl Browser {
             .bg(t::wash());
         let mut in_code = code;
         let limit = if full { 1200 } else { 64 };
-        for (i, line) in text.lines().take(limit).enumerate() {
+        let mut offset = 0;
+        for (i, original) in text.split_inclusive('\n').take(limit).enumerate() {
+            let begin = offset;
+            offset += original.len();
+            let line = original.trim_end_matches(['\r', '\n']);
             if markdown && line.trim_start().starts_with("```") {
                 in_code = !in_code;
                 continue;
@@ -366,8 +352,13 @@ impl Browser {
             } else {
                 line
             };
-            let text = if text.chars().count() > 1300 {
-                format!("{}…", text.chars().take(1300).collect::<String>())
+            let start = begin + line.len() - text.len();
+            let count = text
+                .char_indices()
+                .nth(1300)
+                .map_or(text.len(), |(idx, _)| idx);
+            let text = if count < text.len() {
+                format!("{}…", &text[..count])
             } else {
                 text.to_string()
             };
@@ -402,7 +393,7 @@ impl Browser {
             } else if level > 0 {
                 entry = entry.font_weight(FontWeight::SEMIBOLD).mt(px(6.))
             }
-            content = content.child(entry.child(text));
+            content = content.child(self.readable_line(entry, text, start, count, cx));
         }
         if text.lines().nth(limit).is_some() {
             content = content.child(quiet("预览已截断，在原应用中打开可查看全文"))
@@ -424,12 +415,12 @@ impl Browser {
         if data.busy && data.preview.image.is_none() {
             body = body.child(quiet("正在读取…"))
         }
-        if !data.preview.text.is_empty() {
-            body = body.child(self.reading(item, full))
+        if !data.preview.text.is_empty() && !data.info {
+            body = body.child(self.reading(item, full, cx))
         } else if let Some(image) = &data.preview.image {
             let max_w = (self.window_size.0 - 142.).min(976.);
             let max_h = (self.window_size.1 - 230.).min(610.);
-            let factor = 1. + data.zoom as f32 * 0.175;
+            let factor = data.zoom_factor();
             let fit = full && !data.info;
             let mut card = row()
                 .justify_center()
@@ -439,6 +430,7 @@ impl Browser {
                 .h(px(if fit { max_h * factor } else { 176. }))
                 .w_full();
             if fit {
+                body = body.min_w(px(max_w * factor + 12.));
                 card = card.w(px(max_w * factor))
             }
             body = body.child(
@@ -480,12 +472,10 @@ impl Browser {
             if let Some(bin) = self.pane().table.focused().and_then(|e| e.bin.as_ref()) {
                 rows.push(("原位置".into(), bin.original_parent.display().to_string()))
             } else if let Some(dir) = item.path.parent() {
-                rows.push(("位置".into(), dir.display().to_string()))
+                rows.push(("位置".into(), dir.display().to_string().replace('/', r"\")))
             }
             rows.extend(data.preview.details.clone());
-            if let Some((n, b)) = data.folder_total {
-                rows.push(("内容".into(), format!("{n} 个文件  ·  {}", bytes(b))))
-            }
+            data.detail.fields(&mut rows);
             for (key, value) in rows {
                 info = info.child(
                     row()
@@ -504,15 +494,11 @@ impl Browser {
                 )
             }
             body = body.child(rule()).child(info);
-            if item.is_folder()
-                && !self.pane().place().virtual_files()
-                && data.folder_total.is_none()
+            if !self.pane().place().virtual_files()
+                && preview::local(item)
+                && (data.info || item.is_folder())
             {
-                body = body.child(
-                    Button::new("size", "计算大小")
-                        .disabled(data.busy)
-                        .on_click(cx.listener(|s, _, _, cx| s.count_folder(cx))),
-                )
+                body = body.child(self.detail_card(item, cx));
             }
             if data.preview.link.is_some() {
                 body = body.child(
@@ -521,7 +507,7 @@ impl Browser {
                 )
             }
         }
-        if !data.preview.contents.is_empty() {
+        if !data.preview.contents.is_empty() && data.detail.folder.is_none() {
             let mut entries = column().w_full().flex_none().gap(px(4.)).mt(px(4.));
             for (n, folder, len) in &data.preview.contents {
                 entries = entries.child(
@@ -558,6 +544,18 @@ impl Browser {
             .child(
                 div()
                     .id("preview-scroll")
+                    .when(data.scalable(), |d| {
+                        d.on_scroll(cx.listener(|s, e: &ScrollEvent, w, cx| {
+                            if e.modifiers.control {
+                                let delta = e.delta.pixel_delta(px(20.)).y;
+                                if delta != px(0.) {
+                                    s.zoom_preview(if delta > px(0.) { 1 } else { -1 }, cx)
+                                }
+                                w.prevent_default();
+                                cx.stop_propagation()
+                            }
+                        }))
+                    })
                     .size_full()
                     .overflow_scroll()
                     .track_scroll(&scroll)
@@ -581,7 +579,7 @@ impl Browser {
                         .on_click(cx.listener(|s, _, _, cx| s.pdf_move(1, cx))),
                 );
         }
-        if !prev.text.is_empty() {
+        if !prev.text.is_empty() && !d.info {
             bar = bar.child(
                 action("copy-preview", "复制文字", Icon::Copy, false)
                     .on_click(cx.listener(|s, _, _, cx| s.copy_preview(cx))),
@@ -646,9 +644,9 @@ impl Browser {
             .gap(px(8.))
             .child(self.page_bar(cx))
             .child(space());
-        if data.quick {
+        if data.scalable() {
             bar = bar
-                .child(quiet(format!("{}%", 100 + data.zoom * 15)))
+                .child(quiet(format!("{}%", data.zoom_percent())))
                 .child(
                     Button::new("zoom-less", "−")
                         .on_click(cx.listener(|s, _, _, cx| s.zoom_preview(-1, cx))),

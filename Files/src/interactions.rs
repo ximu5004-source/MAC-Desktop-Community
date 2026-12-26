@@ -248,6 +248,7 @@ impl Browser {
         cx.notify()
     }
     pub(super) fn release_pointer(&mut self, e: &MouseUpEvent, w: &mut Window, cx: &mut Cx) {
+        self.inspector.selection.held = false;
         match self.drag.take() {
             Some(Drag::Files { pane, row, .. }) => {
                 if pane != self.pane().id || e.modifiers.control || e.modifiers.shift {
@@ -400,6 +401,26 @@ impl Browser {
             cx.stop_propagation();
             return;
         }
+        if (self.inspector.quick || self.inspector.selection.focused)
+            && !self.inspector.preview.text.is_empty()
+            && m.control
+            && !m.alt
+        {
+            match key {
+                "a" => {
+                    self.inspector.selection.all(&self.inspector.preview.text);
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
+                "c" => {
+                    self.copy_preview(cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                _ => {}
+            }
+        }
         if self.inspector.quick || self.inspector.info {
             match key {
                 "space" | "enter" => self.dismiss(w, cx),
@@ -409,6 +430,7 @@ impl Browser {
                 "pagedown" => self.pdf_move(1, cx),
                 "=" | "+" if m.control => self.zoom_preview(1, cx),
                 "-" if m.control => self.zoom_preview(-1, cx),
+                "0" if m.control => self.zoom_preview(-self.inspector.zoom, cx),
                 "c" if m.control => self.copy_preview(cx),
                 _ => (),
             }

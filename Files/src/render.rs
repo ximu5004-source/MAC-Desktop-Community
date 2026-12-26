@@ -990,6 +990,7 @@ impl Render for Browser {
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|s, _, _, cx| {
+                    s.inspector.selection.held = false;
                     s.drag = None;
                     cx.notify()
                 }),

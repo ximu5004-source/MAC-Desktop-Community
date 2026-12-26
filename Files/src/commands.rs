@@ -314,6 +314,8 @@ impl Browser {
         self.inspector.player = None;
         self.inspector.quick = false;
         self.inspector.info = false;
+        self.inspector.detail.cancel();
+        self.inspector.selection = Default::default();
         self.popup = None;
         self.config = None;
         self.progress = false;

@@ -151,6 +151,50 @@ fn input(h: Handle, value: &str, cx: &mut AsyncApp) {
     })
     .unwrap();
 }
+fn drag_left(h: Handle, x: f32, y: f32, ex: f32, ey: f32, cx: &mut AsyncApp) {
+    let position = point(px(x), px(y));
+    send(
+        h,
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            ..Default::default()
+        }),
+        cx,
+    );
+    send(
+        h,
+        PlatformInput::MouseDown(MouseDownEvent {
+            position,
+            button: MouseButton::Left,
+            click_count: 1,
+            ..Default::default()
+        }),
+        cx,
+    );
+    for i in 1..=24 {
+        let u = i as f32 / 24.;
+        let position = point(px(x + (ex - x) * u), px(y + (ey - y) * u));
+        send(
+            h,
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position,
+                pressed_button: Some(MouseButton::Left),
+                ..Default::default()
+            }),
+            cx,
+        );
+    }
+    send(
+        h,
+        PlatformInput::MouseUp(MouseUpEvent {
+            position: point(px(ex), px(ey)),
+            button: MouseButton::Left,
+            click_count: 1,
+            ..Default::default()
+        }),
+        cx,
+    );
+}
 fn click(h: Handle, x: f32, y: f32, button: MouseButton, cx: &mut AsyncApp) {
     let position = point(px(x), px(y));
     send(
@@ -229,11 +273,88 @@ async fn exercise(h: Handle, root: PathBuf, profile: PathBuf, cx: &mut AsyncApp)
         cx.notify()
     })
     .unwrap();
+    key(h, "alt-enter", cx);
+    delay(420).await;
+    h.update(cx, |s, _, cx| {
+        assert!(s.inspector.info && s.inspector.detail.facts.is_some());
+        s.inspect_content(cx)
+    })
+    .unwrap();
+    delay(250).await;
+    capture(h, &profile, "facts", cx);
+    h.update(cx, |s, _, _| {
+        assert_eq!(s.inspector.detail.digest.as_ref().unwrap().len(), 64)
+    })
+    .unwrap();
+    key(h, "escape", cx);
+    delay(80).await;
+    h.update(cx, |s, _, _| {
+        let table = &mut s.pane_mut().table;
+        let n = (0..table.visible.len())
+            .find(|&i| table.entry(i).item.name == "照片")
+            .unwrap();
+        table.pick(n, false, false)
+    })
+    .unwrap();
+    action(h, Act::Info, cx);
+    delay(310).await;
+    h.update(cx, |s, _, cx| s.inspect_content(cx)).unwrap();
+    delay(320).await;
+    capture(h, &profile, "space", cx);
+    h.update(cx, |s, _, _| {
+        assert_eq!(s.inspector.detail.folder.as_ref().unwrap().files, 32)
+    })
+    .unwrap();
+    key(h, "escape", cx);
+    delay(70).await;
+    h.update(cx, |s, _, _| s.pane_mut().table.pick(4, false, false))
+        .unwrap();
     action(h, Act::Preview, cx);
     delay(450).await;
     capture(h, &profile, "quick", cx);
+    for (pass, end) in [239., 258.].into_iter().enumerate() {
+        drag_left(h, 95., 135., 325., end, cx);
+        delay(100).await;
+        capture(
+            h,
+            &profile,
+            if pass == 0 {
+                "text-selected"
+            } else {
+                "text-zoom"
+            },
+            cx,
+        );
+        h.update(cx, |s, _, _| {
+            let v = &s.inspector;
+            assert!(!v.selection.held && v.selection.focused);
+            let slice = v.selection.selected(&v.preview.text).unwrap();
+            assert!(
+                slice.contains("设计工作室")
+                    && slice.contains("记录")
+                    && slice.contains("动态排版"),
+                "{pass} {slice:?}"
+            );
+            assert_eq!(v.zoom, pass as i16);
+        })
+        .unwrap();
+        if pass == 0 {
+            key(h, "ctrl-a", cx);
+            h.update(cx, |s, _, _| {
+                assert_eq!(
+                    s.inspector.selection.selected(&s.inspector.preview.text),
+                    Some(s.inspector.preview.text.as_str())
+                )
+            })
+            .unwrap();
+            click(h, 1008., 680., MouseButton::Left, cx);
+            delay(120).await;
+        }
+    }
+    key(h, "ctrl-0", cx);
     h.update(cx, |s, _, _| {
         assert!(s.inspector.quick);
+        assert_eq!(s.inspector.zoom, 0);
         assert!(
             s.inspector.preview.text.contains("设计工作室"),
             "preview note {}",
@@ -346,6 +467,47 @@ async fn exercise(h: Handle, root: PathBuf, profile: PathBuf, cx: &mut AsyncApp)
     ready(h, 32, cx).await;
     capture(h, &profile, "search", cx);
     key(h, "escape", cx);
+    ready(h, 164, cx).await;
+    h.update(cx, |s, w, cx| {
+        let item = ClipboardItem::new_string("文稿一 · 摘录".into());
+        s.ask(
+            Prompt::Paste(
+                root.clone(),
+                desktop_files::paste::Paste::read(&item).unwrap(),
+            ),
+            w,
+            cx,
+        );
+    })
+    .unwrap();
+    delay(210).await;
+    input(h, "创作节选", cx);
+    delay(90).await;
+    capture(h, &profile, "paste", cx);
+    key(h, "enter", cx);
+    ready(h, 165, cx).await;
+    assert_eq!(
+        fs::read_to_string(root.join("创作节选.txt")).unwrap(),
+        "文稿一 · 摘录"
+    );
+    key(h, "ctrl-z", cx);
+    ready(h, 164, cx).await;
+    h.update(cx, |s, _, _| {
+        s.pane_mut().table.pick(4, false, false);
+        s.pane_mut().table.pick(5, true, false);
+    })
+    .unwrap();
+    key(h, "ctrl-shift-g", cx);
+    delay(155).await;
+    input(h, "成组", cx);
+    key(h, "enter", cx);
+    ready(h, 163, cx).await;
+    assert_eq!(fs::read_dir(root.join("成组")).unwrap().count(), 2);
+    key(h, "ctrl-z", cx);
+    ready(h, 164, cx).await;
+    key(h, "ctrl-y", cx);
+    ready(h, 163, cx).await;
+    key(h, "ctrl-z", cx);
     ready(h, 164, cx).await;
     key(h, "ctrl-shift-n", cx);
     delay(180).await;

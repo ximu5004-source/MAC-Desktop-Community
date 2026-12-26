@@ -340,6 +340,7 @@ impl Browser {
         self.ensure_preview(cx)
     }
     pub(super) fn focus_pane(&mut self, id: PaneId, w: &mut Window, cx: &mut Cx) {
+        self.inspector.selection = Default::default();
         if self.pane().id != id
             && let Some(side) = self.tab().panes.iter().position(|p| p.id == id)
         {

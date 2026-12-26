@@ -37,6 +37,7 @@ mod browser;
 mod commands;
 mod config;
 mod customize;
+mod facts;
 mod feedback;
 mod flow;
 mod inspect;
@@ -48,6 +49,7 @@ mod live;
 mod menus;
 mod operations;
 mod palette;
+mod reading;
 mod render;
 mod servers;
 
@@ -471,7 +473,8 @@ struct Inspector {
     thumb: ScrollbarDrag,
     zoom: i16,
     player: Option<Player>,
-    folder_total: Option<(u64, u64)>,
+    detail: facts::Detail,
+    selection: reading::Span,
 }
 struct Browser {
     shell: Surface,

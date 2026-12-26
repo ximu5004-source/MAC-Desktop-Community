@@ -13,6 +13,7 @@ pub mod jobs;
 pub mod names;
 mod origin;
 pub mod paste;
+pub mod properties;
 
 pub mod model;
 
