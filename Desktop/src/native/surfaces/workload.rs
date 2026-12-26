@@ -1680,6 +1680,26 @@ async fn presentation(handle: WindowHandle<Desktop>, cx: &mut AsyncApp) {
             .unwrap();
         handle
             .update(cx, |d, _, cx| {
+                d.restore_search(Page::Index, "自动隐藏任务栏".into(), cx);
+                assert_eq!(d.visible_settings_page(cx), Some(Page::Index));
+            })
+            .unwrap();
+        wait(530).await;
+        handle
+            .update(cx, |d, _, _| {
+                assert!(d.browser.loaded_flags().is_some_and(|n| n > 20))
+            })
+            .unwrap();
+        settings
+            .update(cx, |_, w, _| {
+                w.render_to_image()
+                    .unwrap()
+                    .save(config().parent().unwrap().join("settings-catalog.png"))
+                    .unwrap()
+            })
+            .unwrap();
+        handle
+            .update(cx, |d, _, cx| {
                 d.select_page(Page::Notifications, cx);
                 d.layout.dark = Some(false);
                 crate::controls::sync_appearance(Some(false));

@@ -214,6 +214,10 @@ impl Desktop {
                                 )
                             {
                                 d.refresh_slider_values(cx);
+                            } else if w.is_window_active()
+                                && d.visible_settings_page(cx) == Some(Page::Index)
+                            {
+                                d.refresh_catalog(cx);
                             } else if !w.is_window_active() && d.panel == Panel::Home {
                                 d.dragging_slider.reset();
                             }

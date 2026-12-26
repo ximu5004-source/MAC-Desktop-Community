@@ -23,13 +23,13 @@ impl ScrollRegion {
             ))
     }
 }
+mod backgrounds_ui;
+mod concentrate;
 pub mod detail;
 pub mod index;
 mod monitors;
 mod popups;
 mod presentation;
-mod concentrate;
-mod backgrounds_ui;
 #[cfg(test)]
 pub(crate) use backgrounds_ui::WIDGETS_SETTINGS;
 #[cfg(test)]
@@ -240,7 +240,9 @@ impl Page {
                 "灵动岛通知" | "通知预览" | "消息提醒" | "显示预览" => {
                     Some(Page::Notifications)
                 }
-                "墙纸"|"壁纸"|"背景"|"桌面背景"|"小组件"|"天气"|"日历"|"相册" => Some(Page::Backdrop),
+                "墙纸" | "壁纸" | "背景" | "桌面背景" | "小组件" | "天气" | "日历" | "相册" => {
+                    Some(Page::Backdrop)
+                }
                 "勿扰" | "勿扰模式" | "免打扰" | "专注" | "定时" => Some(Page::Focus),
                 "动画速度" | "日期" | "时钟" | "星期" | "歌词" | "秒钟" => {
                     Some(Page::MenuBar)
@@ -260,7 +262,13 @@ impl Page {
             let local = preferred.is_some()
                 || matches!(
                     pages.first(),
-                    Some(Page::MenuBar | Page::Accessibility | Page::Notifications | Page::Focus | Page::Backdrop)
+                    Some(
+                        Page::MenuBar
+                            | Page::Accessibility
+                            | Page::Notifications
+                            | Page::Focus
+                            | Page::Backdrop
+                    )
                 )
                 || (pages.first() == Some(&Page::General)
                     && matches!(
@@ -483,6 +491,9 @@ impl Desktop {
     pub fn refresh_devices(&mut self, cx: &mut Context<Self>) {
         self.refresh_wireless(cx);
         let page = self.visible_settings_page(cx);
+        if page == Some(Page::Index) {
+            self.refresh_catalog(cx);
+        }
         if page == Some(Page::General) {
             self.refresh_login();
         }
@@ -771,7 +782,7 @@ impl Desktop {
                 cx.emit(Redraw::Menu);
             }
             ShowWindowCount => self.layout.hide_dock_window_count = old,
-            Quiet => return self.quiet_notifications(!old,cx),
+            Quiet => return self.quiet_notifications(!old, cx),
             _ => {
                 if self.hardware.busy.is_some() {
                     return;
@@ -1035,7 +1046,12 @@ impl Desktop {
                     })
                     .when(page != p, |d| d.hover(|s| s.bg(theme::wash())))
                     .on_click(cx.listener(move |d, _, w, cx| d.dispatch(Action::Page(p), w, cx)))
-                    .child(visual::page_icon(p, icon, color, (item_h - 9.).clamp(20.,23.)))
+                    .child(visual::page_icon(
+                        p,
+                        icon,
+                        color,
+                        (item_h - 9.).clamp(20., 23.),
+                    ))
                     .when(!collapsed, |d| d.child(title)),
             );
         }
@@ -1199,8 +1215,8 @@ impl Desktop {
             Page::Appearance => return self.appearance_page(body, cx),
             Page::MenuBar => return self.menu_bar_page(body, cx),
             Page::Notifications => return self.notifications_page(body, w, cx),
-            Page::Focus => return self.focus_page(body,cx),
-            Page::Backdrop => return self.backdrop_page(body,cx),
+            Page::Focus => return self.focus_page(body, cx),
+            Page::Backdrop => return self.backdrop_page(body, cx),
             Page::Accessibility => return self.accessibility_page(body, cx),
             DeskPage => {
                 let sizes = self.segments(
