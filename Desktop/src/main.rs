@@ -11,6 +11,7 @@ mod display;
 mod dock_apps;
 mod dock_slide;
 mod favorites;
+mod focus;
 use desktop_kit::chrome as frame;
 mod frost;
 mod glass;
@@ -285,6 +286,7 @@ impl Desktop {
         let icon_paths = std::mem::take(&mut original.icons);
         theme::set_dark(layout.dark.unwrap_or_else(system::dark));
         theme::set_accent(Some(layout.accent.unwrap_or(controls::DEFAULT_ACCENT)));
+        layout.focus_tick(focus::Sample::now());
         layout.experience.apply();
         let clock = layout.experience.clock();
         glass::set_tint(layout.glass_tint);
@@ -597,10 +599,10 @@ impl Desktop {
                             cx.emit(Redraw::Menu);
                         }
                         let attention = d.attention.tick();
-                        if (attention.changed || attention.dock_settled) && !d.layout.quiet_badges {
+                        if (attention.changed || attention.dock_settled) && !d.layout.paused() {
                             cx.emit(Redraw::Dock(None));
                         }
-                        if attention.changed && !d.layout.quiet_badges {
+                        if attention.changed && !d.layout.paused() {
                             cx.emit(Redraw::Menu);
                             if matches!(d.panel, Panel::Tray | Panel::TrayManager) {
                                 cx.emit(Redraw::Overlay);
@@ -652,6 +654,10 @@ impl Desktop {
                         }
                         d.check_island_hover(cx);
                         if ticks.is_multiple_of(5) {
+                            if (d.layout.focus.enabled || d.layout.focus.until.is_some())
+                                && d.layout.focus_tick(focus::Sample::now()) {
+                                d.focus_changed(cx);
+                            }
                             changed |= d.update_island(cx);
                             if d.details.tick_clock() {
                                 cx.emit(Redraw::Settings);

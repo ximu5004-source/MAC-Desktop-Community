@@ -287,6 +287,50 @@ pub(super) async fn run(handle: WindowHandle<Desktop>, frame: isize, cx: &mut As
                 .update(cx, |d, _, _| d.attention.notices(&batch))
                 .unwrap();
         };
+        let menu = cx.update(|cx| {
+            cx.windows()
+                .into_iter()
+                .filter_map(|w| w.downcast::<Surface>())
+                .find(|v| {
+                    let surface = v.read(cx).unwrap();
+                    surface.role == Role::Menu && surface.screen.handle == id
+                })
+                .unwrap()
+        });
+        for pause in [true, false] {
+            menu.update(cx, |_, w, cx| {
+                let at = gpui::point(w.viewport_size().width * 0.5, gpui::px(13.));
+                crate::test_input::press_using(
+                    w,
+                    cx,
+                    at,
+                    gpui::MouseButton::Left,
+                    false,
+                    gpui::Modifiers {
+                        alt: true,
+                        ..Default::default()
+                    },
+                );
+            })
+            .unwrap();
+            wait(360).await;
+            let saved: Layout = serde_json::from_slice(&fs::read(config()).unwrap()).unwrap();
+            assert_eq!(saved.quiet_badges, pause);
+            if pause {
+                send(cx, 10, &["企微"]);
+                wait(540).await;
+                assert!(capsule(cx, id, "quiet") > base);
+            } else {
+                assert_eq!(capsule(cx, id, "resumed"), base);
+            }
+            handle
+                .update(cx, |d, _, _| {
+                    assert!(d.island_messages.is_empty());
+                    assert_ne!(d.panel, Panel::Island);
+                })
+                .unwrap();
+        }
+        println!("alt-click clock toggled Focus twice without opening the island");
         send(cx, 1, &["微信"]);
         wait(600).await;
         assert_eq!(visible_cues(), 0, "chat still spawned a native strip");

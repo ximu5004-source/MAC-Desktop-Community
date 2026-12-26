@@ -682,6 +682,16 @@ impl Desktop {
                 )
             })
             .child(div().flex_none().child(time.to_owned()));
+        if self.layout.paused() {
+            cap = cap.child(
+                div()
+                    .flex_none()
+                    .text_color(rgb(0xc1b5ff))
+                    .font_family("Segoe Fluent Icons")
+                    .text_size(px(12.))
+                    .child("\u{e708}"),
+            );
+        }
         let mut badge = div()
             .min_w_0()
             .flex()
@@ -826,7 +836,14 @@ impl Desktop {
                 }),
             )
             .on_hover(cx.listener(|d, yes: &bool, _, cx| d.island_hover(*yes, cx)))
-            .on_click(cx.listener(|d, _, w, cx| d.toggle_popup(Panel::Island, w, cx)))
+            .on_click(cx.listener(|d, event: &ClickEvent, w, cx| {
+                if event.modifiers().alt {
+                    d.island.suppress_hover = true;
+                    d.quiet_notifications(!d.layout.paused(), cx);
+                } else {
+                    d.toggle_popup(Panel::Island, w, cx);
+                }
+            }))
     }
     fn switch_tab(&mut self, i: usize, cx: &mut Context<Self>) {
         if !self.input.read(cx).text().is_empty() {
@@ -1062,7 +1079,13 @@ impl Desktop {
                                 .inset_0(),
                             )
                             .cursor_pointer()
-                            .on_click(cx.listener(|d, _, w, cx| d.back(w, cx))),
+                            .on_click(cx.listener(|d, event: &ClickEvent, w, cx| {
+                                if event.modifiers().alt {
+                                    d.quiet_notifications(!d.layout.paused(), cx)
+                                } else {
+                                    d.back(w, cx)
+                                }
+                            })),
                     ),
             )
             .child(details)

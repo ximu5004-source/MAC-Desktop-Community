@@ -27,7 +27,7 @@ fn frame(ms: u64, reduced: bool) -> Option<(u8, Duration)> {
 
 impl Desktop {
     pub(crate) fn announce_maximized(&mut self, event: Announcement, cx: &mut Context<Self>) {
-        if self.preview || self.layout.quiet_badges {
+        if self.preview || self.layout.paused() {
             return;
         }
         if let Announcement::Messages(clients) = event {
@@ -52,7 +52,7 @@ impl Desktop {
                 let start = Instant::now();
                 while let Some((alpha, wait)) = frame(start.elapsed().as_millis() as u64, reduced) {
                     let Ok(Some(label)) = weak.update(cx, |d, _| {
-                        if d.layout.quiet_badges
+                        if d.layout.paused()
                             || fullscreen::menu_mode(screen.handle)
                                 != fullscreen::MenuMode::Maximized
                             || !d.monitors.iter().any(|m| m.screen == screen)
@@ -248,7 +248,7 @@ impl Desktop {
                 .attention
                 .unacknowledged(message.clients, message.animation.start);
             let clients = self.layout.experience.island_clients(clients);
-            let retain = !self.layout.quiet_badges
+            let retain = !self.layout.paused()
                 && clients.contains(&true)
                 && message.animation.sample(now).is_some()
                 && fullscreen::accepts_messages(id)
@@ -264,7 +264,7 @@ impl Desktop {
 
     pub(crate) fn island_message(&self, id: isize, w: &mut Window) -> Option<MessageFrame> {
         let msg = self.island_messages.get(&id)?;
-        if self.layout.quiet_badges || !fullscreen::accepts_messages(id) {
+        if self.layout.paused() || !fullscreen::accepts_messages(id) {
             return None;
         }
         let now = Instant::now();

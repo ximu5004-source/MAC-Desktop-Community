@@ -241,7 +241,7 @@ impl Desktop {
         card
     }
     pub fn notifications(&mut self, w: &mut Window, cx: &Context<Self>) -> AnyElement {
-        let quiet = self.layout.quiet_badges;
+        let quiet = self.layout.paused();
         let can_clear = !self.dismissing && !self.notices.is_empty();
         let mut node =
             glass::popover()
@@ -288,8 +288,8 @@ impl Desktop {
                                         .child("\u{e708}"),
                                 )
                                 .on_click(cx.listener(|d, _, _, cx| {
-                                    d.quiet_notifications(!d.layout.quiet_badges, cx);
-                                    d.report(if d.layout.quiet_badges {
+                                    d.quiet_notifications(!d.layout.paused(), cx);
+                                    d.report(if d.layout.paused() {
                                         "已隐藏灵动岛提醒和通知角标"
                                     } else {
                                         "已显示灵动岛提醒和通知角标"

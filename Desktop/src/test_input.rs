@@ -11,6 +11,16 @@ pub(crate) fn press(
     key: MouseButton,
     move_first: bool,
 ) {
+    press_using(w, cx, at, key, move_first, Default::default());
+}
+pub(crate) fn press_using(
+    w: &mut Window,
+    cx: &mut App,
+    at: Point<Pixels>,
+    key: MouseButton,
+    move_first: bool,
+    modifiers: gpui::Modifiers,
+) {
     if move_first {
         let motion = MouseMoveEvent {
             position: at,
@@ -21,12 +31,14 @@ pub(crate) fn press(
     let down = MouseDownEvent {
         click_count: 1,
         button: key,
+        modifiers,
         position: at,
         ..Default::default()
     };
     let up = MouseUpEvent {
         click_count: down.click_count,
         button: down.button,
+        modifiers,
         position: down.position,
         ..Default::default()
     };

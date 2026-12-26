@@ -92,7 +92,7 @@ impl Presentation {
         }
         if self.sides.start.is_some()
             || self.island.start.is_some()
-            || (!hidden && !desktop.layout.quiet_badges && desktop.attention.animating())
+            || (!hidden && !desktop.layout.paused() && desktop.attention.animating())
         {
             window.on_next_frame(|w, _| w.refresh());
         }

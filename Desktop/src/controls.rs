@@ -28,6 +28,9 @@ pub mod index;
 mod monitors;
 mod popups;
 mod presentation;
+mod concentrate;
+#[cfg(test)]
+pub(crate) use concentrate::FOCUS_SETTINGS;
 #[cfg(test)]
 pub(crate) use presentation::{MESSAGE_SETTINGS, MOTION_SETTINGS, SECONDS_SETTINGS};
 mod quick;
@@ -58,6 +61,7 @@ pub enum Page {
     Storage,
     Apps,
     Notifications,
+    Focus,
     Security,
     More,
     Index,
@@ -75,7 +79,7 @@ pub fn sync_appearance(choice: Option<bool>) -> bool {
     theme::set_dark(dark);
     true
 }
-pub const PAGES: [(Page, Icon, u32, &str, &str); 16] = [
+pub const PAGES: [(Page, Icon, u32, &str, &str); 17] = [
     (
         General,
         Icon::Settings,
@@ -168,6 +172,13 @@ pub const PAGES: [(Page, Icon, u32, &str, &str); 16] = [
         "显示预览 免打扰 勿扰模式 消息 提醒 灵动岛通知 未读 微信 企业微信 企微 WeChat WeCom 飞书 Feishu Lark 通知中心",
     ),
     (
+        Page::Focus,
+        Icon::Clock,
+        0x6359d4,
+        "专注模式",
+        "勿扰 时段 免打扰 计划 定时 时间 睡眠 工作日 周末 一小时 控制中心 Focus",
+    ),
+    (
         Security,
         Icon::Lock,
         0x2575cf,
@@ -215,9 +226,10 @@ impl Page {
             .find(|p| p.3.eq_ignore_ascii_case(term))
             .map(|p| p.0)
             .or_else(|| match term {
-                "灵动岛通知" | "通知预览" | "消息提醒" | "显示预览" | "勿扰模式" => {
+                "灵动岛通知" | "通知预览" | "消息提醒" | "显示预览" => {
                     Some(Page::Notifications)
                 }
+                "勿扰" | "勿扰模式" | "免打扰" | "专注" | "定时" => Some(Page::Focus),
                 "动画速度" | "日期" | "时钟" | "星期" | "歌词" | "秒钟" => {
                     Some(Page::MenuBar)
                 }
@@ -236,7 +248,7 @@ impl Page {
             let local = preferred.is_some()
                 || matches!(
                     pages.first(),
-                    Some(Page::MenuBar | Page::Accessibility | Page::Notifications)
+                    Some(Page::MenuBar | Page::Accessibility | Page::Notifications | Page::Focus)
                 )
                 || (pages.first() == Some(&Page::General)
                     && matches!(
@@ -337,6 +349,7 @@ pub enum Toggle {
     HideBarsInFullscreen,
     KeepIslandVisible,
     ShowWindowCount,
+    Quiet,
 }
 use Toggle::*;
 impl Toggle {
@@ -374,6 +387,7 @@ impl Toggle {
             HideBarsInFullscreen => "全屏时隐藏顶栏和 Dock",
             KeepIslandVisible => "窗口最大化时保留灵动岛",
             ShowWindowCount => "显示窗口数量",
+            Quiet => "勿扰模式",
         }
     }
     fn run(self, on: bool, device: Option<display::Device>) -> Result<(), String> {
@@ -644,6 +658,7 @@ impl Desktop {
             HideBarsInFullscreen => Some(!self.layout.keep_bars_in_fullscreen),
             KeepIslandVisible => Some(!self.layout.hide_island_with_menu),
             ShowWindowCount => Some(!self.layout.hide_dock_window_count),
+            Quiet => Some(self.layout.paused()),
         }
     }
     pub fn toggle(&mut self, t: Toggle, cx: &mut Context<Self>) {
@@ -744,6 +759,7 @@ impl Desktop {
                 cx.emit(Redraw::Menu);
             }
             ShowWindowCount => self.layout.hide_dock_window_count = old,
+            Quiet => return self.quiet_notifications(!old,cx),
             _ => {
                 if self.hardware.busy.is_some() {
                     return;
@@ -960,7 +976,7 @@ impl Desktop {
         let item_h = ((height - reserved - 18. - (PAGES.len() + 2) as f32 * list_gap)
             / PAGES.len() as f32)
             .floor()
-            .clamp(30., 36.);
+            .clamp(28., 36.);
         let mut index = 0;
         let mut selected = None;
         let mut links = div()
@@ -1007,7 +1023,7 @@ impl Desktop {
                     })
                     .when(page != p, |d| d.hover(|s| s.bg(theme::wash())))
                     .on_click(cx.listener(move |d, _, w, cx| d.dispatch(Action::Page(p), w, cx)))
-                    .child(visual::page_icon(p, icon, color, (item_h - 9.).min(23.)))
+                    .child(visual::page_icon(p, icon, color, (item_h - 9.).clamp(20.,23.)))
                     .when(!collapsed, |d| d.child(title)),
             );
         }
@@ -1171,6 +1187,7 @@ impl Desktop {
             Page::Appearance => return self.appearance_page(body, cx),
             Page::MenuBar => return self.menu_bar_page(body, cx),
             Page::Notifications => return self.notifications_page(body, w, cx),
+            Page::Focus => return self.focus_page(body,cx),
             Page::Accessibility => return self.accessibility_page(body, cx),
             DeskPage => {
                 let sizes = self.segments(

@@ -1410,7 +1410,7 @@ impl Render for Desktop {
         // behind it. The first exit frame restores them for the crossfade.
         let paint_desktop = paper && !self.launch_covers_desktop();
         if (paint_desktop || matches!(self.panel, Panel::Tray | Panel::TrayManager))
-            && !self.layout.quiet_badges
+            && !self.layout.paused()
             && self.attention.animating()
         {
             w.on_next_frame(|w, _| w.refresh());

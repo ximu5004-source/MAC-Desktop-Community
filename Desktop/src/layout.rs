@@ -63,6 +63,7 @@ pub struct Layout {
     pub tray_pins: Option<Vec<String>>,
     pub sidebar_collapsed: bool,
     pub quiet_badges: bool,
+    pub focus: crate::focus::Focus,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]

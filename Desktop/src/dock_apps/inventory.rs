@@ -135,7 +135,7 @@ impl Desktop {
         } else if refresh_counts {
             self.notice_counts.clients(&self.tasks, &self.attention);
         }
-        if dock_changed || (refresh_counts && !self.layout.quiet_badges) {
+        if dock_changed || (refresh_counts && !self.layout.paused()) {
             cx.emit(crate::Redraw::Dock(None));
         }
         if self.visible_settings_page(cx) == Some(crate::Page::Apps) {

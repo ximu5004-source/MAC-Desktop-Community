@@ -690,7 +690,7 @@ impl Desktop {
         let Some(alpha) = self
             .attention
             .alpha(icon)
-            .filter(|_| !self.layout.quiet_badges)
+            .filter(|_| !self.layout.paused())
         else {
             return face;
         };

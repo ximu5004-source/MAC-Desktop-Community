@@ -148,7 +148,7 @@ impl Desktop {
         bg: Option<&Background>,
     ) -> Status {
         let target = self.dock_target(path);
-        let alerts = if self.layout.quiet_badges {
+        let alerts = if self.layout.paused() {
             0
         } else {
             self.notice_counts.count(target, title, tasks, bg)

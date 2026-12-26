@@ -1553,7 +1553,9 @@ async fn typing_isolation(handle: WindowHandle<Desktop>, cx: &mut AsyncApp) {
 /// Trigger the actual switches and read the file back, including reversing
 /// each choice. Neither user settings nor the real pointer are changed.
 async fn presentation(handle: WindowHandle<Desktop>, cx: &mut AsyncApp) {
-    use crate::controls::{MESSAGE_SETTINGS, MOTION_SETTINGS, Page, SECONDS_SETTINGS};
+    use crate::controls::{
+        FOCUS_SETTINGS, MESSAGE_SETTINGS, MOTION_SETTINGS, Page, SECONDS_SETTINGS,
+    };
     use gpui::MouseButton;
     let timer = cx.background_executor().clone();
     let wait = |ms| timer.timer(Duration::from_millis(ms));
@@ -1565,6 +1567,7 @@ async fn presentation(handle: WindowHandle<Desktop>, cx: &mut AsyncApp) {
     for (page, button, file) in [
         (Page::MenuBar, &SECONDS_SETTINGS, "menu"),
         (Page::Notifications, &MESSAGE_SETTINGS, "notifications"),
+        (Page::Focus, &FOCUS_SETTINGS, "focus"),
         (Page::Accessibility, &MOTION_SETTINGS, "accessibility"),
     ] {
         handle
@@ -1608,6 +1611,10 @@ async fn presentation(handle: WindowHandle<Desktop>, cx: &mut AsyncApp) {
                         Page::Notifications => {
                             assert_eq!(value.no_wechat, expected);
                             assert_eq!(value.island_clients([true; 3]), [!expected, true, true]);
+                        }
+                        Page::Focus => {
+                            assert_eq!(d.layout.focus.enabled, expected);
+                            assert_eq!(restored.focus.enabled, expected);
                         }
                         Page::Accessibility => {
                             assert_eq!(value.reduce_motion, expected);

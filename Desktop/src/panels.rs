@@ -348,7 +348,7 @@ impl Desktop {
                 .into_iter()
                 .map(|i| self.tray[i].clone())
                 .collect::<Vec<_>>();
-            let flashing = |t: &tray::Item| !self.layout.quiet_badges && self.attention.flashing(t);
+            let flashing = |t: &tray::Item| !self.layout.paused() && self.attention.flashing(t);
             for item in self.tray.iter().filter(|t| flashing(t)) {
                 if !pinned.contains(item) {
                     pinned.insert(0, item.clone());
@@ -364,7 +364,7 @@ impl Desktop {
                 pinned.sort_by_key(|t| !flashing(t));
             }
             for (i, t) in pinned.into_iter().take(tray_slots).enumerate() {
-                let active = !self.layout.quiet_badges && self.attention.flashing(&t);
+                let active = !self.layout.paused() && self.attention.flashing(&t);
                 let icon = self.tray_art(&t, tray::ICON_SIZE);
                 bar = bar.child(
                     tray::button(("running", i), t, cx)
@@ -480,7 +480,7 @@ impl Desktop {
                         }),
                     );
             }
-            if i == 3 && !self.layout.quiet_badges && !self.notices.is_empty() {
+            if i == 3 && !self.layout.paused() && !self.notices.is_empty() {
                 control = control.child(badge(self.notices.len()).top(px(0.)).right(px(0.)))
             }
             bar = bar.child(control);
@@ -861,7 +861,7 @@ impl Desktop {
         // let a hidden Dock show the message briefly, without raising it
         // underneath an in-progress external file drag.
         let reveal = (self.layout.auto_hide || blocked)
-            && !self.layout.quiet_badges
+            && !self.layout.paused()
             && !self.attention.reduced()
             && row.slots.iter().any(|slot| {
                 slot.index.is_some()
@@ -1051,7 +1051,7 @@ impl Desktop {
             let pulse = it
                 .status
                 .messenger
-                .filter(|_| !self.layout.quiet_badges && slot.fraction >= 0.85)
+                .filter(|_| !self.layout.paused() && slot.fraction >= 0.85)
                 .and_then(|app| self.attention.dock_pulse(app, now));
             let mut hop = hop;
             if let Some(age) = pulse
