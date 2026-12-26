@@ -60,6 +60,18 @@ impl Browser {
             .child(section(title.to_owned()))
             .child(content)
     }
+    pub(super) fn show_config(&mut self, tab: Section, w: &mut Window, cx: &mut Cx) {
+        self.popup = None;
+        self.panel_scroll = Default::default();
+        self.config = Some(tab);
+        w.focus(&self.focus, cx);
+        match tab {
+            Section::Windows => self.integration_action(None, cx),
+            Section::Search => self.index_action(None, cx),
+            _ => {}
+        }
+        cx.notify()
+    }
     pub(super) fn preferences(&self, active: Section, cx: &mut Cx) -> Div {
         let mut side = column().w(px(145.)).flex_none().gap(px(4.));
         for (i, (title, icon, tab)) in [
@@ -76,18 +88,8 @@ impl Browser {
         .enumerate()
         {
             side = side.child(
-                nav(("preferences-section", i), icon, title, tab == active).on_click(cx.listener(
-                    move |s, _, _, cx| {
-                        s.panel_scroll = Default::default();
-                        s.config = Some(tab);
-                        if tab == Section::Windows {
-                            s.integration_action(None, cx)
-                        } else if tab == Section::Search {
-                            s.index_action(None, cx);
-                        }
-                        cx.notify()
-                    },
-                )),
+                nav(("preferences-section", i), icon, title, tab == active)
+                    .on_click(cx.listener(move |s, _, w, cx| s.show_config(tab, w, cx))),
             )
         }
         let p = &self.prefs;

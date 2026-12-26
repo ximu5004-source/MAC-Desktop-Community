@@ -613,6 +613,53 @@ impl Desktop {
         row
     }
 
+    fn tool_options(&self, cx: &Context<Self>) -> Div {
+        use desktop_files::preferences::Section;
+        use shell::ActivityView;
+        let launch = |id: &'static str, title: &'static str, open: fn() -> Result<(), String>| {
+            Button::new(id, title).on_click(cx.listener(move |s, _, _, cx| {
+                if let Err(e) = open() {
+                    s.report(e);
+                    cx.notify();
+                }
+            }))
+        };
+        let actions = || div().flex().items_center().gap(px(7.)).flex_none();
+        settings_group()
+            .child(self.toggle_row(BuiltInFiles, cx))
+            .when(!self.layout.windows_files, |g| {
+                g.child(row(
+                    "文件管理器设置",
+                    actions()
+                        .child(launch("files-integration", "Windows 集成…", || {
+                            shell::file_preferences(Section::Windows)
+                        }))
+                        .child(launch("files-index", "搜索与索引…", || {
+                            shell::file_preferences(Section::Search)
+                        }))
+                        .child(launch("files-prefs", "更多…", || {
+                            shell::file_preferences(Section::General)
+                        })),
+                ))
+            })
+            .child(self.toggle_row(BuiltInTasks, cx))
+            .when(!self.layout.windows_task_manager, |g| {
+                g.child(row(
+                    "活动监视器设置",
+                    actions()
+                        .child(launch("monitor-past", "性能历史…", || {
+                            ActivityView::History.open(0)
+                        }))
+                        .child(launch("monitor-widgets", "监视组件…", || {
+                            ActivityView::Widgets.open(0)
+                        }))
+                        .child(launch("monitor-prefs", "更多…", || {
+                            ActivityView::Preferences.open(0)
+                        })),
+                ))
+            })
+    }
+
     pub(super) fn general_page(&self, body: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
         let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "这台电脑".into());
         let computer = div()
@@ -659,11 +706,7 @@ impl Desktop {
         }
         body.child(about)
             .child(section("默认工具"))
-            .child(
-                settings_group()
-                    .child(self.toggle_row(BuiltInFiles, cx))
-                    .child(self.toggle_row(BuiltInTasks, cx)),
-            )
+            .child(self.tool_options(cx))
             .child(section("登录选项"))
             .child(settings_group().child(self.login_row(cx)))
             .child(section("诊断与反馈"))

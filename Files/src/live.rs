@@ -716,6 +716,55 @@ async fn exercise(h: Handle, root: PathBuf, profile: PathBuf, cx: &mut AsyncApp)
             .len(),
         2
     );
+    // A reveal from the dock must reset an incompatible tab filter.
+    h.update(cx, |s, _, _| {
+        let table = &mut s.pane_mut().table;
+        table.filter = "does not exist".to_owned();
+        table.collapsed.insert("svg".into());
+    })
+    .unwrap();
+    for cmd in ["--select", "--properties"] {
+        let selected = target.join("配色 02.svg");
+        let start = Start::arguments(vec![cmd.into(), selected.clone().into_os_string()]);
+        assert!(
+            cx.background_spawn(async move { bridge::forward(&start) })
+                .await
+        );
+        ready(h, 32, cx).await;
+        h.update(cx, |s, _, _| {
+            let table = &s.pane().table;
+            assert!(table.filter.is_empty() && table.collapsed.is_empty());
+            assert_eq!(table.focused().unwrap().item.path, selected);
+            assert_eq!(table.chosen.len(), 1);
+            assert_eq!(s.inspector.info, cmd == "--properties");
+        })
+        .unwrap();
+    }
+    key(h, "escape", cx);
+    delay(160).await;
+    for k in ["windows", "search", "general"] {
+        let start = Start::arguments(vec!["--settings".into(), k.into()]);
+        assert!(
+            cx.background_spawn(async move { bridge::forward(&start) })
+                .await
+        );
+        delay(250).await;
+        let resp = rpc(json!({"v":1,"cmd":"state"}), cx).await;
+        assert_eq!(resp["windows"].as_array().unwrap().len(), 1);
+        assert_eq!(resp["windows"][0]["settings"], k);
+        h.update(cx, |s, _, _| {
+            assert_eq!(s.config.unwrap().key(), k);
+            assert_eq!(s.current, 1);
+            assert_eq!(s.tabs.len(), 2);
+            assert_eq!(s.pane().table.chosen.len(), 1)
+        })
+        .unwrap();
+    }
+    key(h, "escape", cx);
+    delay(120).await;
+    eprintln!(
+        "Desktop reveal recovered filtered selection, properties and three direct settings kept the same tabs"
+    );
     let response = rpc(json!({"v":1,"cmd":"run","id":"files.delete"}), cx).await;
     assert_eq!(response["ok"], false);
     let response = rpc(

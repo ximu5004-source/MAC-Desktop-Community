@@ -9,6 +9,7 @@ use desktop_files::{
     names::{self, Naming},
     native,
     player::Player,
+    preferences::Section,
     preview::{self, Preview},
     scan,
 };
@@ -61,6 +62,8 @@ struct Start {
     select: Option<PathBuf>,
     properties: bool,
     new_window: bool,
+    #[serde(default)]
+    settings: Option<Section>,
 }
 impl Start {
     fn path(value: OsString) -> PathBuf {
@@ -73,6 +76,13 @@ impl Start {
         while let Some(arg) = args.next() {
             let raw = arg.to_string_lossy();
             match raw.to_ascii_lowercase().as_str() {
+                "--settings" => {
+                    s.settings = Some(
+                        args.next()
+                            .and_then(|arg| Section::parse(arg.to_str()?))
+                            .unwrap_or(Section::General),
+                    );
+                }
                 "--folder" => {
                     if let Some(raw) = args.next() {
                         s.place = Some(Place::Folder(Self::path(raw)))
@@ -147,6 +157,9 @@ impl Start {
                 _ => (),
             }
         }
+        if s.place.is_some() {
+            s.settings = None;
+        }
         s
     }
 }
@@ -211,17 +224,6 @@ enum Field {
     Search,
     Filter,
     Prompt,
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Section {
-    General,
-    Appearance,
-    Customize,
-    Browse,
-    Shortcuts,
-    Transfer,
-    Windows,
-    Search,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum MenuKind {

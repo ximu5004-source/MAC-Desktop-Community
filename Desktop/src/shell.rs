@@ -295,6 +295,22 @@ fn explorer_target(path: Option<&str>, query: Option<&str>) -> String {
     }
 }
 
+pub(crate) fn file_preferences(section: desktop_files::preferences::Section) -> Result<(), String> {
+    if windows_files() {
+        return Err("请先启用内置文件管理器".to_owned());
+    }
+    let exe = manager_exe().ok_or("没有找到随桌面提供的 desktop-files.exe，请检查安装目录。")?;
+    manager_window(&exe)
+        .arg("--settings")
+        .arg(section.key())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| {
+            crate::diagnostics::io_error("files.preferences", &e);
+            format!("无法打开文件管理器设置，{e}")
+        })
+}
+
 pub fn file_manager(path: Option<&str>, query: Option<&str>) -> Result<(), String> {
     if windows_files() {
         return execute_native(&explorer_target(path, query), 0);
@@ -390,6 +406,8 @@ pub(crate) enum ActivityView {
     Startup,
     Network,
     History,
+    Widgets,
+    Preferences,
     Process(u32, u64),
 }
 impl ActivityView {
@@ -404,6 +422,8 @@ impl ActivityView {
                 Self::Startup => 4,
                 Self::Network => 5,
                 Self::History => 6,
+                Self::Widgets => 7,
+                Self::Preferences => 8,
                 Self::Process(pid, created) => {
                     return Some(("--process", format!("{pid}@{created}")));
                 }
@@ -1098,9 +1118,18 @@ mod tests {
     fn activity_actions_match_the_local_cli_without_launching_another_program() {
         use ActivityView::*;
         assert_eq!(Resume.arguments(), None);
-        for (i, view) in [Tasks, Performance, Services, Startup, Network, History]
-            .into_iter()
-            .enumerate()
+        for (i, view) in [
+            Tasks,
+            Performance,
+            Services,
+            Startup,
+            Network,
+            History,
+            Widgets,
+            Preferences,
+        ]
+        .into_iter()
+        .enumerate()
         {
             assert_eq!(view.arguments(), Some(("--page", (i + 1).to_string())));
         }

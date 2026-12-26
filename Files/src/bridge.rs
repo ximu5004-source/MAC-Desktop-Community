@@ -161,7 +161,7 @@ fn handle(v: &Value, cx: &mut App) -> Result<Value> {
                     "name":t.label(),"active_pane":t.side,
                     "panes":t.panes.iter().map(|p|state(p,selection)).collect::<Vec<_>>()
                 })).collect();
-                json!({"hwnd":ui::hwnd(w).map(|v|v.0 as usize),"active_tab":s.current,"tabs":tabs})
+                json!({"hwnd":ui::hwnd(w).map(|v|v.0 as usize),"active_tab":s.current,"tabs":tabs,"settings":s.config.map(Section::key)})
             }).ok()
                 })
                 .collect();
@@ -169,24 +169,49 @@ fn handle(v: &Value, cx: &mut App) -> Result<Value> {
         }
         "launch" => {
             let start: Start = serde_json::from_value(v["start"].clone())?;
+            ensure!(
+                start.settings.is_none()
+                    || (start.place.is_none() && start.select.is_none() && !start.properties),
+                "请单独打开设置"
+            );
             let reuse = !start.new_window
-                && current.update(cx, |s, _, _| s.prefs.single_window && !s.modal())?;
+                && current.update(cx, |s, _, _| {
+                    if start.settings.is_some() {
+                        s.drag.is_none()
+                            && (!s.modal() || (s.config.is_some() && s.prompt.is_none()))
+                    } else {
+                        s.prefs.single_window && !s.modal() && s.drag.is_none()
+                    }
+                })?;
             if !reuse {
                 let next = open_window(start, cx).context("无法新建文件窗口")?;
                 next.update(cx, |_, w, _| ui::raise(w))?;
             } else {
                 current.update(cx, |s, w, cx| {
-                    if let Some(place) = start.place {
+                    if let Some(tab) = start.settings {
+                        s.show_config(tab, w, cx);
+                    } else if let Some(place) = start.place {
                         let existing = s
                             .tabs
                             .iter()
                             .position(|t| t.panes[t.side].place() == &place);
                         if let Some(i) = existing {
+                            // An explicit reveal is independent of the filter and
+                            // folded groups in a tab that happens to be open.
+                            if start.select.is_some() {
+                                let tab = &mut s.tabs[i];
+                                let p = &mut tab.panes[tab.side];
+                                p.table.clear();
+                                p.table.filter.clear();
+                                p.table.collapsed.clear();
+                                p.reveal_also.clear();
+                            }
                             s.activate_tab(i, w, cx)
                         } else {
                             s.new_tab(place, true, w, cx)
                         }
                         s.pane_mut().reveal = start.select;
+                        s.pane_mut().reveal_also.clear();
                         s.inspector.info = start.properties;
                     }
                     ui::raise(w);

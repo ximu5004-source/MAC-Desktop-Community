@@ -156,6 +156,9 @@ impl Browser {
         s.inspector.info = start.properties;
         s.refresh_devices(cx);
         s.activate_tab(0, w, cx);
+        if let Some(tab) = start.settings {
+            s.show_config(tab, w, cx)
+        }
         s
     }
     fn device_change(&self) -> bool {

@@ -92,7 +92,7 @@ pub const PAGES: [(Page, Icon, u32, &str, &str); 18] = [
         Icon::Settings,
         0x647186,
         "通用",
-        "电脑 系统 关于 内存 版本 信息 开机自启动 登录时自动启动 随系统启动 MAC Desktop 诊断 日志 反馈 报错 log 默认工具 Arke 文件管理器 文件资源管理器 Argus 活动监视器 任务管理器",
+        "电脑 系统 关于 内存 版本 信息 开机自启动 登录时自动启动 随系统启动 MAC Desktop 诊断 日志 反馈 报错 log 默认工具 Arke 文件管理器 文件资源管理器 Argus 活动监视器 任务管理器 文件管理器设置 活动监视器设置 搜索与索引 文件名索引 搜索索引 监视组件 性能历史 Windows 集成",
     ),
     (
         Page::Appearance,
@@ -240,6 +240,14 @@ impl Page {
             .find(|p| p.3.eq_ignore_ascii_case(term))
             .map(|p| p.0)
             .or(match term {
+                "文件管理器设置"
+                | "活动监视器设置"
+                | "搜索与索引"
+                | "文件名索引"
+                | "搜索索引"
+                | "监视组件"
+                | "性能历史"
+                | "Windows 集成" => Some(Page::General),
                 "触发角" | "热角" | "屏幕角" => Some(Page::Desktop),
                 "灵动岛通知" | "通知预览" | "消息提醒" | "显示预览" => {
                     Some(Page::Notifications)

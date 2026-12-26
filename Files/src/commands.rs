@@ -820,12 +820,15 @@ impl Browser {
             }
             Commands => self.ask(Prompt::Palette, w, cx),
             Settings | ShortcutHelp => {
-                self.panel_scroll = Default::default();
-                self.config = Some(if act == ShortcutHelp {
-                    Section::Shortcuts
-                } else {
-                    Section::General
-                });
+                self.show_config(
+                    if act == ShortcutHelp {
+                        Section::Shortcuts
+                    } else {
+                        Section::General
+                    },
+                    w,
+                    cx,
+                );
                 self.refresh_theme(cx)
             }
             Progress => self.progress = true,
