@@ -41,7 +41,7 @@ impl Flag {
             Self::Hud => ("资源面板", "同时显示处理器、内存、磁盘、网络和显卡"),
             Self::Stdio => (
                 "只读助手访问",
-                "允许本地 MCP 客户端查询资源读数和繁忙应用的名称",
+                "允许本地 MCP 客户端查看资源读数、应用、服务、启动项与历史",
             ),
         }
     }
@@ -524,6 +524,15 @@ impl Monitor {
             .child(rule())
             .child(self.setting(Flag::Stdio, cx));
         if self.prefs.stdio {
+            let recent = self
+                .access
+                .last
+                .as_ref()
+                .map(|(t, name)| format!("{}   ·   {name}", timestamp(*t, "%m/%d %H:%M:%S")))
+                .unwrap_or_else(|| "本次运行中尚未收到查询".into());
+            privacy = privacy
+                .child(rule())
+                .child(entry("最近一次只读查询", recent));
             privacy = privacy.child(rule()).child(pref(
                 "标准输入输出",
                 "desktop-activity.exe --mcp",

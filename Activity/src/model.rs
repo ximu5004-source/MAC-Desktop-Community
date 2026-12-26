@@ -92,6 +92,7 @@ impl Monitor {
             width: 1140.,
             height: 748.,
             platform: Default::default(),
+            access: Default::default(),
             meter: None,
             hud: None,
             chart_bounds: Default::default(),
@@ -407,6 +408,12 @@ impl Monitor {
         .detach()
     }
     pub(super) fn changed(&mut self, cx: &mut Cx) {
+        if !self.prefs.stdio || !self.prefs.processes_in_history {
+            self.access.epoch = self.access.epoch.wrapping_add(1);
+        }
+        if !self.prefs.stdio {
+            self.access.last = None
+        }
         self.rebuild(cx);
         self.signal(Command::Preferences(Box::new(self.prefs.clone())));
         cx.notify();

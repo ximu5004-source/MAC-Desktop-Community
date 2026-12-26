@@ -52,6 +52,10 @@ pub(super) fn serve(inbox: instance::Inbox, h: WindowHandle<Monitor>, cx: &mut A
             if call.expired() {
                 continue;
             }
+            if let Ok(req) = serde_json::from_slice::<queries::Query>(&call.data) {
+                queries::serve(req, call, h, cx);
+                continue;
+            }
             let success = serde_json::from_slice::<Open>(&call.data).is_ok_and(|req| {
                 h.update(cx, move |s, w, cx| {
                     s.show(w, cx);
@@ -107,7 +111,7 @@ fn handle(
     v: Value,
     ready: &mut u8,
     allowed: bool,
-    read: impl FnOnce(&str) -> Value,
+    read: impl FnOnce(queries::Query) -> Value,
 ) -> Option<Value> {
     let id = v["id"].clone();
     if v["jsonrpc"] != "2.0" || !v["method"].is_string() {
@@ -135,25 +139,29 @@ fn handle(
         }
         "ping" => json!({}),
         _ if *ready != 2 => return Some(error(id, -32002, "Initialize the session first")),
-        "tools/list" => {
-            let tools=[("resource_summary","Local CPU, memory, GPU utilization and I/O rates"),("busy_apps","Top 8 CPU users with app names and memory use. No paths or arguments.")].map(|(name,desc)|json!({
-                "name":name,"description":desc,"inputSchema":{"type":"object","properties":{},"additionalProperties":false},
-                "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}
-            }));
-            json!({"tools":tools})
-        }
+        "tools/list" => queries::tools(),
         "tools/call" => {
             let params = &v["params"];
-            if params
-                .get("arguments")
-                .is_some_and(|o| !o.as_object().is_some_and(|a| a.is_empty()))
-            {
-                return Some(error(id, -32602, "No arguments accepted"));
-            }
-            let Some(name @ ("resource_summary" | "busy_apps")) = params["name"].as_str() else {
-                return Some(error(id, -32602, "Unknown read-only tool"));
+            let req = queries::Query {
+                tool: params["name"].as_str().unwrap_or("").to_owned(),
+                arguments: params
+                    .get("arguments")
+                    .cloned()
+                    .unwrap_or_else(|| json!({})),
             };
-            json!({"content":[{"type":"text","text":read(name).to_string()}]})
+            if !req.validate() {
+                return Some(error(
+                    id,
+                    -32602,
+                    "Unknown read-only tool or invalid arguments",
+                ));
+            }
+            let mut data = read(req);
+            if let Some(msg) = data["error"].as_str() {
+                json!({"isError":true,"content":[{"type":"text","text":msg}]})
+            } else {
+                json!({"content":[{"type":"text","text":data["value"].take().to_string()}]})
+            }
         }
         _ => return Some(error(id, -32601, "Method not found")),
     };
@@ -166,7 +174,6 @@ pub fn stdio() -> Result<()> {
     ensure!(permission(), "请先在活动监视器中开启只读助手访问");
     let mut stream = std::io::stdin().lock();
     let mut out = std::io::stdout().lock();
-    let mut reader: Option<desktop_activity::sample::Collector> = None;
     let mut ready = 0;
     loop {
         let mut data = Vec::new();
@@ -181,25 +188,12 @@ pub fn stdio() -> Result<()> {
         ensure!((data.len() as u64) <= LIMIT, "请求过长");
         let reply = match serde_json::from_slice(&data) {
             Err(_) => Some(error(Value::Null, -32700, "Invalid JSON")),
-            Ok(v) => handle(v, &mut ready, permission(), |name| {
-                let collector = reader.get_or_insert_with(|| {
-                    let mut c = desktop_activity::sample::Collector::default();
-                    let _ = c.read();
-                    c
-                });
-                std::thread::sleep(Duration::from_millis(260));
-                let mut frame = collector.read();
+            Ok(v) => handle(v, &mut ready, permission(), |request| {
+                let result = queries::request(request);
                 if !permission() {
                     return json!({"error":"Permission revoked"});
                 }
-                if name == "resource_summary" {
-                    return json!({"time":frame.time,"metrics":frame.metrics,"memoryBytes":frame.memory.physical,"running":frame.tasks.len()});
-                }
-                frame.tasks.retain(|t| !t.system());
-                frame
-                    .tasks
-                    .sort_by(|a, b| b.usage.cpu.total_cmp(&a.usage.cpu));
-                json!(frame.tasks.iter().take(8).map(|p|json!({"app":p.app_name(),"cpuPct":p.usage.cpu,"residentBytes":p.usage.resident})).collect::<Vec<_>>())
+                result
             }),
         };
         if let Some(reply) = reply {
@@ -217,7 +211,7 @@ mod tests {
     fn approval_is_checked_after_the_handshake_too() {
         let mut ready = 0;
         let request = |method: &str, name: &str| json!({"jsonrpc":"2.0","method":method,"id":9,"params":{"name":name}});
-        let read = |_: &str| panic!("unexpected read");
+        let read = |_: queries::Query| panic!("unexpected read");
         let busy = request("tools/call", "busy_apps");
         assert!(
             handle(busy.clone(), &mut ready, true, read)
@@ -238,7 +232,7 @@ mod tests {
                 .is_object()
         );
         assert!(
-            handle(busy.clone(), &mut ready, true, |_| json!(42)).unwrap()["result"]["content"]
+            handle(busy.clone(), &mut ready, true, |_| json!({"value":42})).unwrap()["result"]["content"]
                 .is_array()
         );
         assert!(handle(busy, &mut ready, false, read).unwrap()["error"].is_object());

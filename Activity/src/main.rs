@@ -45,6 +45,7 @@ mod manage;
 mod menus;
 mod panel;
 mod processes;
+mod queries;
 mod resident;
 mod resources;
 mod settings;
@@ -292,6 +293,7 @@ struct Monitor {
     width: f32,
     height: f32,
     platform: resident::Host,
+    access: queries::Access,
     meter: Option<WindowHandle<widgets::Meter>>,
     hud: Option<WindowHandle<widgets::Meter>>,
     chart_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,

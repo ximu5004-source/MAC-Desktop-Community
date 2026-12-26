@@ -37,7 +37,7 @@ impl Monitor {
             Confirm::Disconnect(e)=>("断开网络连接".into(),format!("{} 的数据传输可能中断，应用可再次建立连接。\n{}   →   {}",e.app,e.socket.local,e.socket.remote.unwrap()),true),
             Confirm::Clear=>("清除历史记录".into(),"清除内存和本机保存的全部性能历史。已导出的表格会保留。采样会继续。".into(),true),
             Confirm::Defaults=>("恢复默认设置".into(),"外观、关注列表、快捷键与应用规则会重置。保留现有历史文件和系统启动项。".into(),true),
-            Confirm::Stdio=>("允许本地助手读取性能数据".into(),"使用 --mcp 启动的本地客户端可读取系统使用率、最忙的 8 个应用名称和资源占用。只提供查询，关闭开关即可撤销。".into(),false)
+            Confirm::Stdio=>("允许本地助手读取性能数据".into(),"本机 MCP 客户端可查询应用名与进程号、资源用量、服务、启动项和已保留的性能历史。不会提供文件路径、命令行或窗口标题。关闭开关即可撤销。".into(),false)
         }
     }
     fn confirm(&self, task: &Confirm, cx: &mut Cx) -> Div {

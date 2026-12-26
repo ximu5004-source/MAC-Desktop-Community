@@ -376,7 +376,151 @@ async fn exercise(h: Handle, path: &Path, cx: &mut AsyncApp) {
     })
     .unwrap();
     assert_eq!(Preferences::read().unwrap().look.dark, Some(true));
+    exercise_local_client(h, cx).await;
     eprintln!(
         "9 pages / 5 metrics / history click / input / pause / identity / panels / widgets / IPC / dark mode / persisted"
     );
+}
+
+use std::sync::atomic::{AtomicBool, Ordering};
+static HOLD: AtomicBool = AtomicBool::new(false);
+pub(super) fn gate_query() {
+    let start = Instant::now();
+    while HOLD.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(10))
+    }
+}
+#[::core::prelude::v1::test]
+#[ignore = "private subprocess for the isolated client round-trip test"]
+fn stdio_worker() {
+    if std::env::var_os("DESKTOP_STDIN_WORKER").is_none() {
+        return;
+    }
+    bridge::stdio().unwrap()
+}
+fn check_client() {
+    use serde_json::{Value, json};
+    use std::io::Write;
+    use std::os::windows::process::CommandExt;
+    use std::process::Stdio;
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--nocapture", "--exact", "live::stdio_worker"])
+        .env("DESKTOP_STDIN_WORKER", "true")
+        .creation_flags(0x08000000)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut send = |msg: Value| writeln!(stdin, "{msg}").unwrap();
+    send(
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}),
+    );
+    send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+    send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
+    let requests = [
+        ("get_overview", json!({})),
+        ("get_history_series", json!({"points":15})),
+        ("get_process", json!({"pid":std::process::id()})),
+        ("list_services", json!({"limit":3})),
+        ("list_startup_items", json!({"limit":2})),
+        ("find_history_events", json!({"metric":"cpu","limit":2})),
+        ("list_processes", json!({"group":true,"limit":6})),
+        ("list_history_metrics", json!({})),
+        ("get_history_processes", json!({"limit":12})),
+        (
+            "get_history_moment",
+            json!({"at":chrono::Local::now().timestamp()}),
+        ),
+        ("resource_summary", json!({})),
+        ("busy_apps", json!({})),
+    ];
+    for (i, (name, arguments)) in requests.into_iter().enumerate() {
+        send(
+            json!({"jsonrpc":"2.0","id":i+3,"method":"tools/call","params":{"name":name,"arguments":arguments}}),
+        )
+    }
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    let rows = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(&l[l.find('{')?..]).ok())
+        .collect::<Vec<_>>();
+    assert!(
+        output.status.success(),
+        "stdio client failed with {}",
+        output.status
+    );
+    assert_eq!(rows.len(), 14);
+    assert_eq!(rows[1]["result"]["tools"].as_array().unwrap().len(), 12);
+    for (i, line) in rows[2..].iter().enumerate() {
+        assert!(
+            line["error"].is_null() && line["result"]["isError"] != true,
+            "read-only call {} failed",
+            i + 1
+        );
+        let v: Value =
+            serde_json::from_str(line["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert!(!v.to_string().contains(r":\\"));
+        match i {
+            0 => assert!(v["processes"].as_u64().unwrap() > 0),
+            1 => assert!(!v["buckets"].as_array().unwrap().is_empty()),
+            2 => assert_eq!(v["pid"], std::process::id()),
+            3 => assert!(v["services"].as_array().unwrap().len() <= 3),
+            4 => assert!(v["items"].as_array().unwrap().len() <= 2),
+            5 => assert!(!v["events"].as_array().unwrap().is_empty()),
+            6 => assert_eq!(v["processes"].as_array().unwrap().len(), 6),
+            7 => assert!(v["samples"].as_u64().unwrap() > 0),
+            8 => assert!(!v["processes"].as_array().unwrap().is_empty()),
+            9 => assert!(v["time"].is_i64()),
+            10 => assert!(v["running"].as_u64().unwrap() > 0),
+            _ => assert_eq!(v.as_array().unwrap().len(), 8),
+        }
+    }
+}
+async fn exercise_local_client(h: Handle, cx: &mut AsyncApp) {
+    let query = || {
+        queries::request(queries::Query {
+            tool: "busy_apps".into(),
+            arguments: serde_json::json!({}),
+        })
+    };
+    assert!(cx.background_spawn(async move { query() }).await["error"].is_string());
+    h.update(cx, |s, _, cx| {
+        s.prefs.stdio = true;
+        s.changed(cx);
+        s.flush()
+    })
+    .unwrap();
+    cx.background_spawn(async { check_client() }).await;
+    h.update(cx, |s, _, _| {
+        assert!(s.page == Page::Performance);
+        assert_eq!(s.access.last.as_ref().unwrap().1, "busy_apps")
+    })
+    .unwrap();
+    HOLD.store(true, Ordering::Release);
+    let pending = cx.background_spawn(async move { query() });
+    for _ in 0..80 {
+        if h.update(cx, |s, _, _| s.access.in_flight > 0).unwrap() {
+            break;
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(10))
+            .await
+    }
+    h.update(cx, |s, _, cx| {
+        assert_eq!(s.access.in_flight, 1);
+        s.prefs.stdio = false;
+        s.changed(cx);
+        s.flush();
+    })
+    .unwrap();
+    HOLD.store(false, Ordering::Release);
+    assert!(pending.await["error"].is_string());
+    assert!(!Preferences::read().unwrap().stdio);
+    eprintln!(
+        "stdio loopback passed: 12 tools listed, 12 queries verified, revoked in-flight call denied"
+    )
 }
