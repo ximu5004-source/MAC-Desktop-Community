@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 use std::os::windows::ffi::OsStringExt;
 use std::{
     collections::{BinaryHeap, HashSet, VecDeque},
-    fs,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -147,6 +146,8 @@ impl ScanControl {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Summary {
     pub examined: u64,
+    /// Entries checked via a live directory name index.
+    pub indexed: u64,
     pub found: usize,
     pub similar: usize,
     pub unreadable: u32,
@@ -225,6 +226,9 @@ impl Search {
                 queue.push_back(root.clone())
             }
         }
+        let index_names = self.scope != Scope::Here
+            && !self.query.filtered_only()
+            && self.roots.iter().all(|p| crate::catalog::supported(p));
         let mut items = Vec::new();
         let mut next = start + Duration::from_millis(40);
         let mut every = 0;
@@ -237,13 +241,14 @@ impl Search {
                 result.incomplete = true;
                 break;
             }
-            let listing = match fs::read_dir(&dir) {
+            let listing = match crate::catalog::Entries::open(&dir, &self.query, index_names) {
                 Ok(list) => list,
                 Err(_) => {
                     result.unreadable += 1;
                     continue;
                 }
             };
+            let warmed = listing.warmed();
             for child in listing {
                 if control.stopped() {
                     result.cancelled = true;
@@ -254,8 +259,12 @@ impl Search {
                     break 'walk;
                 }
                 result.examined += 1;
-                let entry = match child.and_then(Item::from_entry) {
-                    Ok(v) => v,
+                if warmed {
+                    result.indexed += 1
+                }
+                let entry = match child {
+                    Ok(Some(v)) => v,
+                    Ok(None) => continue,
                     Err(_) => {
                         result.unreadable += 1;
                         continue;
@@ -369,6 +378,7 @@ impl Ord for Ranked {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     #[test]
     fn streaming_order_limits_and_cancel() {
         let dir = tempfile::tempdir().unwrap();

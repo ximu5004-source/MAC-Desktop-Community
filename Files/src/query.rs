@@ -314,7 +314,6 @@ impl Query {
             || (!self.sizes.is_empty()
                 && (item.is_folder() || !self.sizes.iter().all(|r| r.contains(&item.size))))
             || !self.modified.iter().all(|r| r.contains(&item.modified))
-            || !self.globs.iter().all(|re| re.is_match(&item.folded))
         {
             return None;
         }
@@ -329,15 +328,21 @@ impl Query {
                 return None;
             }
         }
+        self.name_hit(&item.folded)
+    }
+    pub(crate) fn name_hit(&self, folded: &str) -> Option<Hit> {
+        if !self.globs.iter().all(|re| re.is_match(folded)) {
+            return None;
+        }
         let mut score = Hit::Exact;
         for word in &self.names {
-            let kind = if word == &item.folded {
+            let kind = if word == folded {
                 Hit::Exact
-            } else if item.folded.starts_with(word) {
+            } else if folded.starts_with(word) {
                 Hit::Prefix
-            } else if item.folded.contains(word) {
+            } else if folded.contains(word) {
                 Hit::Contains
-            } else if !self.exact && subsequence(word, &item.folded) {
+            } else if !self.exact && subsequence(word, folded) {
                 Hit::Similar
             } else {
                 return None;

@@ -12,7 +12,7 @@ impl Desktop {
     fn corner_cell(&self, index: usize, cx: &Context<Self>) -> Stateful<Div> {
         let active = index == self.hardware.corner;
         let binding = self.layout.corners[index];
-        let right = index % 2 != 0;
+        let right = !index.is_multiple_of(2);
         let arrow = ["↖", "↗", "↙", "↘"][index];
         let label = div()
             .flex()
