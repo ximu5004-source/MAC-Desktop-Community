@@ -5,7 +5,9 @@ pub(crate) struct WallpaperLoad {
     pub(crate) busy: bool,
     pub(crate) custom: bool,
     committed: bool,
-    next: Option<Option<String>>,
+    next: Option<backgrounds::Selection>,
+    pub(crate) picking: bool,
+    pub(crate) rotated: Option<Instant>,
 }
 #[derive(Clone)]
 pub enum Action {
@@ -133,37 +135,58 @@ impl Desktop {
     // Decode at most one image at a time. A newer selection supersedes any
     // in-flight one, even when the previous file lives on a slow drive.
     pub(crate) fn load_wallpaper(&mut self, path: Option<String>, cx: &mut Context<Self>) {
+        self.select_background(backgrounds::Selection::Single(path), cx);
+    }
+    pub(crate) fn rotate_background(&mut self, now: Instant, cx: &mut Context<Self>) {
+        if !self.layout.album.rotating() || self.wallpaper_load.busy || self.wallpaper_load.picking
+        {
+            return;
+        }
+        let last = *self.wallpaper_load.rotated.get_or_insert(now);
+        if now.saturating_duration_since(last).as_secs() >= self.layout.album.seconds as u64 {
+            self.select_background(self.layout.next_photo(), cx);
+        }
+    }
+    pub(crate) fn select_background(
+        &mut self,
+        path: backgrounds::Selection,
+        cx: &mut Context<Self>,
+    ) {
         if self.wallpaper_load.busy {
             self.wallpaper_load.next = Some(path);
             return;
         }
         self.wallpaper_load.busy = true;
+        let advancing = matches!(&path, backgrounds::Selection::Next(..));
+        cx.emit(Redraw::Settings);
         let job = cx.background_spawn(async move {
             let start = Instant::now();
-            let image = match path.as_deref() {
-                Some(p) => art::read_wallpaper(p),
-                None => Some(art::system_wallpaper()),
-            };
+            let custom = path.is_custom();
+            let image = path.prepare();
             if diagnostics::Timing::enabled() || image.is_none() {
                 diagnostics::info(
                     "wallpaper.decode",
                     format_args!(
                         "custom={} ok={} elapsed_ms={}",
-                        path.is_some(),
+                        custom,
                         image.is_some(),
                         start.elapsed().as_millis()
                     ),
                 );
             }
-            (path, image)
+            image
         });
         cx.spawn(async move |weak, cx| {
-            let (path, image) = job.await;
+            let image = job.await;
             let _ = weak.update(cx, |d, cx| {
                 d.wallpaper_load.busy = false;
+                d.wallpaper_load.rotated = Some(Instant::now());
                 if let Some(next) = d.wallpaper_load.next.take() {
-                    d.load_wallpaper(next, cx);
-                } else if let Some(image) = image {
+                    d.select_background(next, cx);
+                } else if let Some((path, album, image)) = image {
+                    if let Some(a) = album {
+                        d.layout.album = a;
+                    }
                     let old = std::mem::replace(&mut d.wallpaper, image);
                     cx.drop_image(old, None);
                     d.wallpaper_load.committed = true;
@@ -172,7 +195,11 @@ impl Desktop {
                     d.save();
                     cx.notify();
                 } else {
-                    d.report("无法读取图片，请选择可用的 PNG 或 JPEG 文件");
+                    if advancing && d.layout.album.rotating() {
+                        d.layout.album.seconds = 0;
+                        d.save();
+                    }
+                    d.report("没有可读取的新图片。请选择 PNG、JPEG、BMP 或 WebP 文件");
                     cx.notify();
                 }
             });
@@ -917,14 +944,7 @@ impl Desktop {
                 item("关于本机", A::Page(Page::General)),
                 item("导出诊断日志…", A::ExportLogs),
                 item("启动台    F1", A::Panel(Panel::Launch)),
-                item(
-                    if self.layout.windows_files {
-                        "搜索文件    F2"
-                    } else {
-                        "搜索文件    F2"
-                    },
-                    A::Panel(Panel::Search),
-                ),
+                item("搜索文件    F2", A::Panel(Panel::Search)),
                 item(self.layout.open_manager_label(), A::FileManager),
                 item(
                     self.layout.monitor_name(),
@@ -1057,7 +1077,10 @@ impl Desktop {
             );
         }
         items.push(item("复制路径", A::CopyPath(path.clone())));
-        if !self.layout.windows_files && Path::new(p).is_absolute() && shell::manager_exe().is_some() {
+        if !self.layout.windows_files
+            && Path::new(p).is_absolute()
+            && shell::manager_exe().is_some()
+        {
             items.push(item("属性", A::Properties(path.clone())));
             items.push(item("Windows 属性…", A::WindowsProperties(path.clone())));
         } else {

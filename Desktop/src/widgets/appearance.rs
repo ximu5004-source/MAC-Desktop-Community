@@ -29,9 +29,11 @@ impl Appearance {
 
 impl Desktop {
     fn has_widgets(&self) -> bool {
-        KINDS
-            .iter()
-            .any(|&(kind, _)| self.layout.organizer.widgets[kind] == true)
+        !self.layout.experience.hide_widgets
+            && self.layout.experience.widget_style == Style::Automatic
+            && KINDS
+                .iter()
+                .any(|&(kind, _)| self.layout.organizer.widgets[kind] == true)
     }
 
     pub fn update_widget_focus(&mut self, app: Option<bool>, cx: &mut Context<Self>) {
@@ -61,11 +63,11 @@ impl State {
         self.appearance.set_at(app, Instant::now())
     }
 
-    pub(super) fn tint(&self, preview: bool) -> Tint {
-        Tint(if preview {
-            0.
-        } else {
-            self.appearance.amount(Instant::now())
+    pub(super) fn tint(&self, preview: bool, style: Style) -> Tint {
+        Tint(match style {
+            Style::Automatic if !preview => self.appearance.amount(Instant::now()),
+            Style::Glass => 1.,
+            _ => 0.,
         })
     }
 }
@@ -141,7 +143,12 @@ mod tests {
         );
         let mut state = State::default();
         state.appearance.since = Some(Instant::now() - FADE);
-        assert_eq!(state.tint(true).0, 0.);
-        assert_eq!(state.tint(false).0, 1.);
+        use super::Style;
+        assert_eq!(state.tint(true, Style::Automatic).0, 0.);
+        assert_eq!(state.tint(false, Style::Automatic).0, 1.);
+        for preview in [false, true] {
+            assert_eq!(state.tint(preview, Style::Glass).0, 1.);
+            assert_eq!(state.tint(preview, Style::Color).0, 0.);
+        }
     }
 }

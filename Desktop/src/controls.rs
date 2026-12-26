@@ -29,6 +29,9 @@ mod monitors;
 mod popups;
 mod presentation;
 mod concentrate;
+mod backgrounds_ui;
+#[cfg(test)]
+pub(crate) use backgrounds_ui::WIDGETS_SETTINGS;
 #[cfg(test)]
 pub(crate) use concentrate::FOCUS_SETTINGS;
 #[cfg(test)]
@@ -52,6 +55,7 @@ pub enum Page {
     Appearance,
     Desktop,
     MenuBar,
+    Backdrop,
     Display,
     Sound,
     Network,
@@ -79,7 +83,7 @@ pub fn sync_appearance(choice: Option<bool>) -> bool {
     theme::set_dark(dark);
     true
 }
-pub const PAGES: [(Page, Icon, u32, &str, &str); 17] = [
+pub const PAGES: [(Page, Icon, u32, &str, &str); 18] = [
     (
         General,
         Icon::Settings,
@@ -107,6 +111,13 @@ pub const PAGES: [(Page, Icon, u32, &str, &str); 17] = [
         0x16191f,
         "菜单栏",
         "顶栏 时钟 秒钟 时间格式 24 小时 12 小时 星期 日期 动画速度 灵动岛 歌词 播放器 显示窗口标题 输入法 按钮 控制中心",
+    ),
+    (
+        Page::Backdrop,
+        Icon::Image,
+        0x2395c4,
+        "墙纸与小组件",
+        "桌面背景 墙纸 壁纸 系统 动态壁纸 轮换 相册 照片 图片 自定义 随机 小组件 日历 天气 待办事项 时钟 widget wallpaper",
     ),
     (
         Display,
@@ -225,10 +236,11 @@ impl Page {
             .iter()
             .find(|p| p.3.eq_ignore_ascii_case(term))
             .map(|p| p.0)
-            .or_else(|| match term {
+            .or(match term {
                 "灵动岛通知" | "通知预览" | "消息提醒" | "显示预览" => {
                     Some(Page::Notifications)
                 }
+                "墙纸"|"壁纸"|"背景"|"桌面背景"|"小组件"|"天气"|"日历"|"相册" => Some(Page::Backdrop),
                 "勿扰" | "勿扰模式" | "免打扰" | "专注" | "定时" => Some(Page::Focus),
                 "动画速度" | "日期" | "时钟" | "星期" | "歌词" | "秒钟" => {
                     Some(Page::MenuBar)
@@ -248,7 +260,7 @@ impl Page {
             let local = preferred.is_some()
                 || matches!(
                     pages.first(),
-                    Some(Page::MenuBar | Page::Accessibility | Page::Notifications | Page::Focus)
+                    Some(Page::MenuBar | Page::Accessibility | Page::Notifications | Page::Focus | Page::Backdrop)
                 )
                 || (pages.first() == Some(&Page::General)
                     && matches!(
@@ -976,7 +988,7 @@ impl Desktop {
         let item_h = ((height - reserved - 18. - (PAGES.len() + 2) as f32 * list_gap)
             / PAGES.len() as f32)
             .floor()
-            .clamp(28., 36.);
+            .clamp(27., 36.);
         let mut index = 0;
         let mut selected = None;
         let mut links = div()
@@ -1188,6 +1200,7 @@ impl Desktop {
             Page::MenuBar => return self.menu_bar_page(body, cx),
             Page::Notifications => return self.notifications_page(body, w, cx),
             Page::Focus => return self.focus_page(body,cx),
+            Page::Backdrop => return self.backdrop_page(body,cx),
             Page::Accessibility => return self.accessibility_page(body, cx),
             DeskPage => {
                 let sizes = self.segments(
@@ -1313,11 +1326,11 @@ impl Desktop {
                             .child(row(
                                 "桌面背景",
                                 div().flex().items_center().gap(px(8.)).child(sub(
-                                    if self.wallpaper_load.custom { "自定义图片" }
+                                    if self.wallpaper_load.custom { "自定义" }
                                     else if self.layout.wallpaper.is_some() { "自定义图片未载入，暂时跟随系统" }
                                     else { "跟随系统与动态壁纸" }
                                 ))
-                                    .when(self.layout.wallpaper.is_some(),|v|v.child(cmd("跟随系统",Action::Wallpaper(None),cx))),
+                                    .child(cmd("墙纸与小组件…",Action::Page(Page::Backdrop),cx)),
                             )),
                     )
                     .child(sub(

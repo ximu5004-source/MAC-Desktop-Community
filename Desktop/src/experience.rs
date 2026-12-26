@@ -24,6 +24,8 @@ pub struct Experience {
     pub no_preview: bool,
     pub reduce_motion: bool,
     pub reduce_transparency: bool,
+    pub hide_widgets: bool,
+    pub widget_style: crate::widgets::Style,
 }
 
 impl Experience {

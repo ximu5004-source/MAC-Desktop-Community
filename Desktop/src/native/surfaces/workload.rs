@@ -1554,7 +1554,7 @@ async fn typing_isolation(handle: WindowHandle<Desktop>, cx: &mut AsyncApp) {
 /// each choice. Neither user settings nor the real pointer are changed.
 async fn presentation(handle: WindowHandle<Desktop>, cx: &mut AsyncApp) {
     use crate::controls::{
-        FOCUS_SETTINGS, MESSAGE_SETTINGS, MOTION_SETTINGS, Page, SECONDS_SETTINGS,
+        FOCUS_SETTINGS, MESSAGE_SETTINGS, MOTION_SETTINGS, Page, SECONDS_SETTINGS, WIDGETS_SETTINGS,
     };
     use gpui::MouseButton;
     let timer = cx.background_executor().clone();
@@ -1566,6 +1566,7 @@ async fn presentation(handle: WindowHandle<Desktop>, cx: &mut AsyncApp) {
     let settings = cx.update(|cx| crate::settings_window::handle(cx)).unwrap();
     for (page, button, file) in [
         (Page::MenuBar, &SECONDS_SETTINGS, "menu"),
+        (Page::Backdrop, &WIDGETS_SETTINGS, "backdrop"),
         (Page::Notifications, &MESSAGE_SETTINGS, "notifications"),
         (Page::Focus, &FOCUS_SETTINGS, "focus"),
         (Page::Accessibility, &MOTION_SETTINGS, "accessibility"),
@@ -1612,6 +1613,7 @@ async fn presentation(handle: WindowHandle<Desktop>, cx: &mut AsyncApp) {
                             assert_eq!(value.no_wechat, expected);
                             assert_eq!(value.island_clients([true; 3]), [!expected, true, true]);
                         }
+                        Page::Backdrop => assert_eq!(value.hide_widgets, expected),
                         Page::Focus => {
                             assert_eq!(d.layout.focus.enabled, expected);
                             assert_eq!(restored.focus.enabled, expected);
@@ -1627,11 +1629,53 @@ async fn presentation(handle: WindowHandle<Desktop>, cx: &mut AsyncApp) {
             println!("presentation page={file} changed={expected} persisted=true");
         }
     }
+
+    // Drive the production decoder and latest-wins queue from a private profile,
+    // then rotate while a file is missing. No OS wallpaper APIs are called.
+    let paths = ["画面一.png", "unavailable.png", "画面二.png"]
+        .map(|name| config().parent().unwrap().join(name).display().to_string());
+    for (i, c) in [(0, [45, 78, 143]), (2, [131, 71, 46])] {
+        image::RgbImage::from_pixel(72, 40, image::Rgb(c))
+            .save(&paths[i])
+            .unwrap();
+    }
+    handle
+        .update(cx, |d, _, cx| {
+            d.select_page(Page::Backdrop, cx);
+            d.load_wallpaper(Some(crate::backgrounds::color_path(0x254866)), cx);
+            d.select_background(crate::backgrounds::Selection::New(paths.to_vec()), cx);
+        })
+        .unwrap();
+    wait(675).await;
+    handle
+        .update(cx, |d, _, cx| {
+            assert!(d.wallpaper_load.custom);
+            assert_eq!(d.layout.wallpaper.as_ref(), Some(&paths[0]));
+            assert_eq!(d.layout.album.photos.len(), 3);
+            d.rotate_background(Instant::now() + Duration::from_secs(1802), cx);
+        })
+        .unwrap();
+    wait(590).await;
+    handle
+        .update(cx, |d, _, _| {
+            assert_eq!(d.layout.wallpaper.as_ref(), Some(&paths[2]))
+        })
+        .unwrap();
+    println!("wallpaper queue: two images, skipped unavailable entry, rotated");
     #[cfg(feature = "visual-tests")]
     if std::env::var_os("MAC_DESKTOP_CAPTURE_CAP").is_some() {
         settings
             .update(cx, |_, w, _| {
                 w.resize(gpui::size(gpui::px(740.), gpui::px(520.)))
+            })
+            .unwrap();
+        wait(380).await;
+        settings
+            .update(cx, |_, w, _| {
+                w.render_to_image()
+                    .unwrap()
+                    .save(config().parent().unwrap().join("settings-album.png"))
+                    .unwrap()
             })
             .unwrap();
         handle

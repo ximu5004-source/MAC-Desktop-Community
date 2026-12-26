@@ -36,6 +36,7 @@ pub struct Layout {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quick_controls: Option<Vec<String>>,
     pub wallpaper: Option<String>,
+    pub album: crate::backgrounds::Album,
     pub desktop_display: Option<String>,
     pub positions: BTreeMap<String, [f32; 2]>,
     pub dock_size: u32,

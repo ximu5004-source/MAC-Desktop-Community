@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 mod app_inventory;
 mod art;
+mod backgrounds;
 mod bin_state;
 mod catalog;
 mod connections;
@@ -286,6 +287,7 @@ impl Desktop {
         let icon_paths = std::mem::take(&mut original.icons);
         theme::set_dark(layout.dark.unwrap_or_else(system::dark));
         theme::set_accent(Some(layout.accent.unwrap_or(controls::DEFAULT_ACCENT)));
+        layout.album.clean();
         layout.focus_tick(focus::Sample::now());
         layout.experience.apply();
         let clock = layout.experience.clock();
@@ -658,6 +660,7 @@ impl Desktop {
                                 && d.layout.focus_tick(focus::Sample::now()) {
                                 d.focus_changed(cx);
                             }
+                            d.rotate_background(now,cx);
                             changed |= d.update_island(cx);
                             if d.details.tick_clock() {
                                 cx.emit(Redraw::Settings);

@@ -841,6 +841,7 @@ pub(super) fn page_icon(p: Page, icon: Icon, color: u32, size: f32) -> AnyElemen
         Apps => tile(Icon::ViewGrid, size, 0x177ceb),
         More => system_symbol("\u{e90f}", size, 0x656974),
         Page::MenuBar => system_symbol("\u{e700}", size, 0x212736),
+        Page::Backdrop => system_symbol("\u{eb9f}", size, 0x2395c4),
         Page::Focus => system_symbol("\u{e708}", size, 0x6857d7),
         Page::Notifications => system_symbol("\u{ea8f}", size, 0xf43f55),
         Page::Accessibility => system_symbol("\u{e776}", size, 0x1673f2),
