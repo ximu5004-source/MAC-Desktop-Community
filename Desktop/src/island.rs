@@ -649,6 +649,17 @@ impl Desktop {
         } else {
             date
         };
+        // Segoe UI has proportional digits. Reserve a stable time slot so
+        // minute and second ticks never resize the capsule or its hit region.
+        let clock_width = match (
+            self.layout.experience.twelve_hour,
+            self.layout.experience.seconds,
+        ) {
+            (false, false) => 32.,
+            (false, true) => 49.,
+            (true, false) => 56.,
+            (true, true) => 73.,
+        };
         let mut cap = div()
             .h(px(26.))
             .max_w(px(260.))
@@ -682,7 +693,14 @@ impl Desktop {
                         .child(date.to_owned()),
                 )
             })
-            .child(div().flex_none().child(time.to_owned()));
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(clock_width))
+                    .flex()
+                    .justify_center()
+                    .child(time.to_owned()),
+            );
         if self.layout.paused() {
             cap = cap.child(
                 div()
