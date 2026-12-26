@@ -38,7 +38,7 @@ impl Browser {
                     }),
             )
     }
-    fn group(&self, title: &str, body: Vec<Div>) -> Div {
+    pub(super) fn group(&self, title: &str, body: Vec<Div>) -> Div {
         let mut content = column()
             .flex_none()
             .w_full()
@@ -65,8 +65,11 @@ impl Browser {
         for (i, (title, icon, tab)) in [
             ("通用", Icon::Settings, Section::General),
             ("外观", Icon::Sun, Section::Appearance),
+            ("自定义布局", Icon::Sliders, Section::Customize),
             ("浏览", Icon::Folder, Section::Browse),
             ("键盘快捷键", Icon::Details, Section::Shortcuts),
+            ("Windows 集成", Icon::External, Section::Windows),
+            ("备份与还原", Icon::Download, Section::Transfer),
             ("搜索帮助", Icon::Search, Section::Search),
         ]
         .into_iter()
@@ -77,6 +80,9 @@ impl Browser {
                     move |s, _, _, cx| {
                         s.panel_scroll = Default::default();
                         s.config = Some(tab);
+                        if tab == Section::Windows {
+                            s.integration_action(None, cx)
+                        }
                         cx.notify()
                     },
                 )),
@@ -297,9 +303,19 @@ impl Browser {
                             .h(px(38.))
                             .flex_none()
                             .child(label(id).flex_1())
-                            .child(Button::new(id, code.to_string()).on_click(cx.listener(
-                                move |s, _, w, cx| s.ask(Prompt::Shortcut(id.into()), w, cx),
-                            ))),
+                            .child(
+                                Button::new(
+                                    id,
+                                    if code.is_empty() {
+                                        "添加".to_string()
+                                    } else {
+                                        code.to_string()
+                                    },
+                                )
+                                .on_click(cx.listener(
+                                    move |s, _, w, cx| s.ask(Prompt::Shortcut(id.into()), w, cx),
+                                )),
+                            ),
                     );
                 }
                 main = main
@@ -317,6 +333,9 @@ impl Browser {
                     )
                     .child(self.group("快捷键", rows))
             }
+            Section::Customize => main = main.child(self.customize(cx)),
+            Section::Windows => main = main.child(self.integration_panel(cx)),
+            Section::Transfer => main = main.child(self.transfer_panel(cx)),
             Section::Search => {
                 let mut rows = Vec::new();
                 for (title, sample) in [

@@ -15,7 +15,7 @@ use std::{
 };
 use windows::{
     Win32::{
-        Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives},
+        Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives, QueryDosDeviceW},
         System::Com::CoTaskMemFree,
         UI::Shell::{
             FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music,
@@ -60,12 +60,51 @@ pub enum Drive {
     Optical,
     Other,
 }
+fn network_target(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    [
+        r"\device\mup",
+        r"\device\lanmanredirector",
+        r"\device\webdavredirector",
+        r"\device\rdr",
+        r"\device\hgfs",
+        r"\device\vboxminirdr",
+        r"\??\unc\",
+    ]
+    .iter()
+    .any(|s| n.starts_with(s))
+}
+/// Resolve a drive's DOS symbolic link without first touching an offline share.
+pub fn network_location(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return false;
+    };
+    let disk = match prefix.kind() {
+        Prefix::UNC(_, _) | Prefix::VerbatimUNC(_, _) => return true,
+        Prefix::Disk(v) | Prefix::VerbatimDisk(v) => v,
+        _ => return false,
+    };
+    let mut buf = [0u16; 4096];
+    let n = unsafe { QueryDosDeviceW(&HSTRING::from(format!("{}:", disk as char)), Some(&mut buf)) }
+        as usize;
+    if n == 0 {
+        return false;
+    }
+    let s = &buf[..n.min(buf.len())];
+    network_target(&String::from_utf16_lossy(
+        &s[..s.iter().position(|c| *c == 0).unwrap_or(s.len())],
+    ))
+}
 pub fn drives() -> Vec<(Drive, PathBuf)> {
     let bits = unsafe { GetLogicalDrives() };
     (0..26)
         .filter(|i| bits & (1 << i) != 0)
         .map(|i| {
             let root = format!("{}:\\", (b'A' + i as u8) as char);
+            if network_location(Path::new(&root)) {
+                return (Drive::Remote, PathBuf::from(root));
+            }
             let kind = match unsafe { GetDriveTypeW(&HSTRING::from(&root)) } {
                 3 | 6 => Drive::Local,
                 2 => Drive::Removable,
@@ -379,5 +418,21 @@ mod tests {
         let search = Search::new(dir.path(), Scope::Here, Query::parse("*").unwrap());
         let result = search.stream(&ScanControl::default(), |_, _| false);
         assert!(result.cancelled && result.examined <= 512);
+    }
+}
+
+#[cfg(test)]
+mod shares {
+    use super::*;
+    #[test]
+    fn classify_without_connecting() {
+        for name in [r"\\server\docs", r"\\?\UNC\unknown\share\items"] {
+            assert!(network_location(Path::new(name)))
+        }
+        assert!(network_target(
+            r"\Device\Mup\;LanmanRedirector\;X:0000171\server\docs"
+        ));
+        assert!(network_target(r"\device\WebDavRedirector\foo"));
+        assert!(!network_target(r"\Device\HarddiskVolume3"));
     }
 }

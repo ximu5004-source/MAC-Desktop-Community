@@ -609,6 +609,7 @@ impl Desktop {
                         if d.tick_lyrics() {
                             d.refresh_media(cx);
                         }
+                        if ticks.is_multiple_of(2){d.check_transfers(cx)}
                         let sliding = d.dragging_slider.active();
                         let display_event = !sliding && native::display_changed();
                         let fallback = d.events.is_none() || !geometry.reliable();

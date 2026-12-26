@@ -276,6 +276,7 @@ impl Desktop {
     pub(super) fn set_tasks(&mut self, tasks: Vec<Task>) {
         self.inventory.supersede();
         self.attention.titles(&tasks, &self.tasks);
+        self.inventory.remember_files(&tasks);
         self.tasks = tasks;
         self.sync_dock_order();
     }

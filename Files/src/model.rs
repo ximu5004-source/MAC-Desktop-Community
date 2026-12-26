@@ -381,6 +381,7 @@ pub struct Settings {
     pub show_kb: bool,
     pub confirm_trash: bool,
     pub shortcuts: HashMap<String, String>,
+    pub parts: [Option<Vec<String>>; 3],
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -426,6 +427,7 @@ impl Default for Settings {
             show_kb: false,
             confirm_trash: true,
             shortcuts: HashMap::new(),
+            parts: Default::default(),
         }
     }
 }
@@ -435,6 +437,11 @@ impl Settings {
     }
     pub fn load() -> anyhow::Result<Self> {
         let mut v = profile::read::<Self>(&Self::file())?.unwrap_or_default();
+        v.normalize();
+        Ok(v)
+    }
+    pub fn normalize(&mut self) {
+        let v = self;
         v.default.normalize();
         for a in v.folders.values_mut() {
             a.normalize()
@@ -442,7 +449,6 @@ impl Settings {
         v.sidebar_width = v.sidebar_width.clamp(150, 320);
         v.preview_width = v.preview_width.clamp(205, 520);
         v.last.truncate(48);
-        Ok(v)
     }
     pub fn write(&self) -> anyhow::Result<()> {
         profile::save(&Self::file(), self)
@@ -609,6 +615,7 @@ pub enum Line {
 }
 #[derive(Default)]
 pub struct Table {
+    pub revision: u64,
     pub entries: Vec<Entry>,
     pub visible: Vec<usize>,
     pub rows: Vec<Line>,
@@ -676,7 +683,13 @@ impl Table {
         }
         self.reflow(a, columns)
     }
+    pub fn position_of(&self, path: &Path) -> Option<usize> {
+        self.positions.get(path).copied()
+    }
     pub fn reflow(&mut self, a: &Arrangement, columns: usize) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static VERSION: AtomicU64 = AtomicU64::new(1);
+        self.revision = VERSION.fetch_add(1, Ordering::Relaxed);
         self.rebuild_rows(a, columns);
         self.positions.clear();
         self.positions.reserve(self.visible.len());

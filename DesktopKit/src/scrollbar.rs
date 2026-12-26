@@ -32,12 +32,23 @@ impl Track {
     }
 }
 pub fn scrollbar(handle: ScrollHandle, drag: ScrollbarDrag) -> impl IntoElement {
+    axis_bar(handle, drag, false)
+}
+pub fn horizontal_scrollbar(handle: ScrollHandle, drag: ScrollbarDrag) -> impl IntoElement {
+    axis_bar(handle, drag, true)
+}
+fn axis_bar(handle: ScrollHandle, drag: ScrollbarDrag, horizontal: bool) -> impl IntoElement {
+    let axis = move |p: Point<Pixels>| if horizontal { p.x } else { p.y };
     canvas(
         move |bounds, w, _| {
             let track = Track::new(
-                bounds.size.height.into(),
-                handle.max_offset().y.into(),
-                handle.offset().y.into(),
+                f32::from(if horizontal {
+                    bounds.size.width
+                } else {
+                    bounds.size.height
+                }),
+                axis(handle.max_offset()).into(),
+                axis(handle.offset()).into(),
             )?;
             Some((
                 track,
@@ -52,13 +63,24 @@ pub fn scrollbar(handle: ScrollHandle, drag: ScrollbarDrag) -> impl IntoElement 
             };
             let thick = hit.is_hovered(w) || drag.0.get().is_some();
             let width = if thick { 7. } else { 4. };
-            let thumb = Bounds::new(
-                point(
-                    bounds.right() - px(3. + width),
-                    bounds.top() + px(track.top),
-                ),
-                size(px(width), px(track.thumb)),
-            );
+            let origin = axis(bounds.origin);
+            let thumb = if horizontal {
+                Bounds::new(
+                    point(
+                        bounds.left() + px(track.top),
+                        bounds.bottom() - px(3. + width),
+                    ),
+                    size(px(track.thumb), px(width)),
+                )
+            } else {
+                Bounds::new(
+                    point(
+                        bounds.right() - px(3. + width),
+                        bounds.top() + px(track.top),
+                    ),
+                    size(px(width), px(track.thumb)),
+                )
+            };
             w.paint_quad(
                 fill(
                     thumb,
@@ -71,10 +93,14 @@ pub fn scrollbar(handle: ScrollHandle, drag: ScrollbarDrag) -> impl IntoElement 
                 .corner_radii(px(width / 2.)),
             );
             let update = move |pos: Pixels, grab: f32, w: &mut Window| {
-                let y = track.to_offset((pos - bounds.top()).into(), grab);
+                let y = track.to_offset((pos - origin).into(), grab);
                 let offset = handle.offset();
-                if offset.y != y {
-                    handle.set_offset(point(offset.x, y));
+                if axis(offset) != y {
+                    handle.set_offset(if horizontal {
+                        point(y, offset.y)
+                    } else {
+                        point(offset.x, y)
+                    });
                     w.refresh();
                 }
             };
@@ -82,14 +108,14 @@ pub fn scrollbar(handle: ScrollHandle, drag: ScrollbarDrag) -> impl IntoElement 
             let jump = update.clone();
             w.on_mouse_event(move |e: &MouseDownEvent, phase, w, cx| {
                 if phase.bubble() && e.button == MouseButton::Left && hit.is_hovered(w) {
-                    let within = f32::from(e.position.y - bounds.top()) - track.top;
+                    let within = f32::from(axis(e.position) - origin) - track.top;
                     let grab = if (0.0..=track.thumb).contains(&within) {
                         within
                     } else {
                         track.thumb / 2.
                     };
                     start.0.set(Some(grab));
-                    jump(e.position.y, grab, w);
+                    jump(axis(e.position), grab, w);
                     w.prevent_default();
                     cx.stop_propagation();
                 }
@@ -100,7 +126,7 @@ pub fn scrollbar(handle: ScrollHandle, drag: ScrollbarDrag) -> impl IntoElement 
                     && let Some(grab) = active.0.get()
                 {
                     if e.dragging() {
-                        update(e.position.y, grab, w);
+                        update(axis(e.position), grab, w);
                         cx.stop_propagation()
                     } else {
                         active.0.set(None)
@@ -116,10 +142,10 @@ pub fn scrollbar(handle: ScrollHandle, drag: ScrollbarDrag) -> impl IntoElement 
         },
     )
     .absolute()
-    .top_0()
     .bottom_0()
     .right_0()
-    .w(px(12.))
+    .when(horizontal, |d| d.left_0().h(px(12.)))
+    .when(!horizontal, |d| d.top_0().w(px(12.)))
 }
 
 #[cfg(test)]

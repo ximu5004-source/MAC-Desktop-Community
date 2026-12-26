@@ -94,6 +94,7 @@ pub(super) enum Act {
     LastPath(usize),
     ChooseTag(usize),
     ShortcutHelp,
+    Commands,
 }
 pub(super) fn keys() -> Vec<(&'static str, &'static str, Act)> {
     use Act::*;
@@ -142,6 +143,42 @@ pub(super) fn keys() -> Vec<(&'static str, &'static str, Act)> {
         ("详细信息", "ctrl+shift+6", View(super::View::Details)),
         ("分栏", "ctrl+shift+8", View(super::View::Columns)),
         ("照片", "ctrl+shift+9", View(super::View::Photos)),
+        ("搜索命令", "ctrl+shift+p", Commands),
+        ("在新标签页中打开", "ctrl+enter", OpenTab),
+        ("显示文件扩展名", "", ShowExtensions),
+        ("工作区另存为", "", SaveSpace),
+        ("用其他应用打开", "", OpenWith),
+        ("文件所在位置", "", ShowFolder),
+        ("快捷方式目标", "", ShowLink),
+        ("Windows 属性", "", Properties),
+        ("Windows 菜单", "shift+f10", Native),
+        ("在另一窗格中打开", "", OpenSplit),
+        ("同步浏览", "", Sync),
+        ("比较两个文件夹", "", Compare),
+        ("复制到另一侧", "", CopyOther),
+        ("移动到另一侧", "", MoveOther),
+        ("在此创建快捷方式", "", Shortcut),
+        ("从回收站还原", "", Restore),
+        ("打包压缩", "", Archive),
+        ("解压文件", "", Extract),
+        ("向 ZIP 添加文件", "", ZipAdd),
+        ("输入压缩包密码", "", ArchiveUnlock),
+        ("添加标签", "", Tag),
+        ("从暂存架移除", "", Unstage),
+        ("清空暂存架", "", ClearShelf),
+        ("中断服务器连接", "", Disconnect),
+        ("上传文件", "", Upload),
+        ("下载文件", "", Download),
+        ("最近使用", "", Recent),
+        ("桌面", "", Desktop),
+        ("下载", "", Downloads),
+        ("这台电脑", "", Computer),
+        ("回收站", "", Recycle),
+        ("切换升序与降序", "", Desc),
+        ("优先显示文件夹", "", FoldersFirst),
+        ("取消分组", "", Group(None)),
+        ("恢复文件夹默认视图", "", ClearView),
+        ("键盘快捷键", "", ShortcutHelp),
     ]
 }
 impl Browser {
@@ -705,6 +742,7 @@ impl Browser {
                 self.ensure_preview(cx);
                 self.save(cx)
             }
+            Commands => self.ask(Prompt::Palette, w, cx),
             Settings | ShortcutHelp => {
                 self.panel_scroll = Default::default();
                 self.config = Some(if act == ShortcutHelp {
@@ -878,7 +916,7 @@ impl Browser {
         self.find.update(cx, |v, cx| v.set_text("", cx));
         self.replace.update(cx, |v, cx| v.set_text("", cx));
         let value = match &prompt {
-            Prompt::Trash(_) | Prompt::ArchiveKey(_) => String::new(),
+            Prompt::Palette | Prompt::Trash(_) | Prompt::ArchiveKey(_) => String::new(),
             Prompt::New(dir) => {
                 if *dir {
                     "未命名文件夹".into()
@@ -914,13 +952,20 @@ impl Browser {
                 .unwrap_or_default(),
         };
         self.set_text(Field::Prompt, &value, cx);
+        if matches!(prompt, Prompt::Palette) {
+            self.panel_scroll = Default::default();
+            self.command_index = 0;
+            self.text.update(cx, |v, cx| {
+                v.set_placeholder("输入命令、快捷键或标签页名称", cx)
+            });
+        }
         if matches!(prompt, Prompt::ArchiveKey(_)) {
             self.text.update(cx, |v, cx| {
                 v.set_masked(true, cx);
                 v.set_placeholder("输入压缩包密码", cx)
             });
         }
-        if !matches!(prompt, Prompt::Trash(_)) {
+        if !matches!(prompt, Prompt::Trash(_) | Prompt::Shortcut(_)) {
             self.text.update(cx, |v, cx| v.select_all_text(cx));
             w.focus(&self.text.focus_handle(cx), cx)
         } else {
@@ -992,13 +1037,23 @@ impl Browser {
                 let Some(prompt) = self.prompt.clone() else {
                     return Ok(());
                 };
-                if !matches!(prompt, Prompt::Trash(_) | Prompt::ArchiveKey(_)) {
+                if !matches!(
+                    prompt,
+                    Prompt::Trash(_)
+                        | Prompt::ArchiveKey(_)
+                        | Prompt::Palette
+                        | Prompt::Shortcut(_)
+                ) {
                     ensure!(
                         !v.is_empty() && v.chars().count() <= 255,
                         "请输入 1 到 255 个字符"
                     )
                 }
                 match prompt {
+                    Prompt::Palette => {
+                        self.run_command(self.command_index, w, cx);
+                        return Ok(());
+                    }
                     Prompt::New(folder) => {
                         names::validate(&raw)?;
                         if let Place::Remote { key, sub } = self.pane().place().clone() {
@@ -1067,6 +1122,9 @@ impl Browser {
                             }
                         }
                     }
+                    Prompt::Shortcut(key) if v.is_empty() => {
+                        self.prefs.shortcuts.insert(key, String::new());
+                    }
                     Prompt::Shortcut(key) => {
                         let shortcut = v.replace(' ', "").to_ascii_lowercase();
                         let parts = shortcut.split('+').collect::<Vec<_>>();
@@ -1121,6 +1179,7 @@ impl Browser {
     }
     pub(super) fn edit_panel(&self, prompt: &Prompt, w: &Window, cx: &mut Cx) -> Div {
         let (title, ok) = match prompt {
+            Prompt::Palette => return self.command_sheet(w, cx),
             Prompt::New(true) => ("新建文件夹", "创建"),
             Prompt::New(false) => ("新建文件", "创建"),
             Prompt::Rename(_) => ("重命名", "完成"),
@@ -1252,7 +1311,7 @@ impl Browser {
             }
             Prompt::Archive(_) => panel = panel.child(quiet("支持 .zip、.7z、.tar 和 .tar.gz")),
             Prompt::Shortcut(label) => {
-                panel = panel.child(quiet(format!("{label} · 例如 ctrl+shift+e，仅窗口内生效")))
+                panel = panel.child(quiet(format!("{label} · 按下新组合键，退格清除，回车存储")))
             }
             Prompt::Favorite(_) => panel = panel.child(quiet("更改这里显示的名称，保留原文件名。")),
             _ => (),

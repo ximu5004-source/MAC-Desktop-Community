@@ -147,6 +147,13 @@ impl Browser {
                 .background_spawn(async move { preview::thumbnail(&item, side as i32) })
                 .await;
             let _ = weak.update(cx, |s, cx| {
+                if let Some(pic) = &picture {
+                    let size = pic.size(0);
+                    let ratio = size.width.0 as f32 / size.height.0.max(1) as f32;
+                    for pane in &mut s.tabs[s.current].panes {
+                        pane.flow.measure(&pane.table, &key, ratio)
+                    }
+                }
                 let cache = &mut s.pictures;
                 cache.requested.remove(&key);
                 let mem = |art: &Arc<RenderImage>| art.as_bytes(0).map_or(0, |b| b.len());
@@ -329,18 +336,23 @@ impl Browser {
                 }),
         }
     }
-    fn entry_cell(&self, p: &Pane, pos: usize, cx: &mut Cx) -> Stateful<Div> {
+    pub(super) fn entry_cell(&self, p: &Pane, pos: usize, cx: &mut Cx) -> Stateful<Div> {
         let id = p.id;
         let record = p.table.entry(pos);
         let f = &record.item;
         let selected = p.table.chosen.contains(&f.path);
-        let dim = if p.layout.view.tile() {
+        let photo = p.layout.view == View::Photos;
+        let dim = if photo {
+            (p.layout.size as f32 * 1.8).clamp(96., 380.)
+        } else if p.layout.view.tile() {
             p.layout.size as f32
         } else {
             19.
         };
         let title = record.title(self.prefs.extensions);
-        let picture = self.entry_icon(f, dim, !p.place().virtual_files(), cx);
+        let picture = self
+            .entry_icon(f, dim, !p.place().virtual_files(), cx)
+            .when(photo, |d| d.size_full().rounded(px(5.)).overflow_hidden());
         let cut = self.location_cut.contains(&f.path);
         let mut content = row()
             .id(("entry", pos))
@@ -364,7 +376,10 @@ impl Browser {
                 .when(self.pane().id == id, |d| d.text_color(t::on_signal()))
             })
             .when(!selected, |d| d.hover(|d| d.bg(t::wash_strong())))
-            .when(cut || f.hidden(), |d| d.opacity(0.60));
+            .when(cut || f.hidden(), |d| d.opacity(0.60))
+            .when(photo, |d| {
+                d.p(px(if selected { 3. } else { 0. })).overflow_hidden()
+            });
         if p.layout.view.tile() {
             content = content
                 .flex_col()
@@ -496,9 +511,9 @@ impl Browser {
                 }),
             )
     }
-    fn line(&self, p: &Pane, i: usize, cx: &mut Cx) -> Div {
+    pub(super) fn line(&self, p: &Pane, i: usize, cx: &mut Cx) -> Div {
         let id = p.id;
-        let h = p.row_height();
+        let h = if p.use_flow() { 32. } else { p.row_height() };
         let base = row()
             .h(px(h))
             .min_w_0()
@@ -604,6 +619,17 @@ impl Browser {
                         s.zoom_items(id, if d > px(0.) { 1 } else { -1 }, cx)
                     }
                     cx.stop_propagation()
+                } else if let Some(p) = s.by_id(id)
+                    && p.layout.view == View::List
+                {
+                    let handle = &p.flow.handle;
+                    let delta = e.delta.pixel_delta(px(36.));
+                    if delta.y != px(0.) && delta.x == px(0.) {
+                        let x = (handle.offset().x + delta.y).clamp(-handle.max_offset().x, px(0.));
+                        handle.set_offset(point(x, px(0.)));
+                        cx.stop_propagation();
+                        cx.notify()
+                    }
                 }
             }));
         if let Some(dir) = p.place().writable() {
@@ -642,7 +668,15 @@ impl Browser {
                 empty(
                     Icon::Search,
                     "正在读取…",
-                    format!("已检查 {} 项", p.summary.examined),
+                    if p.notice.is_empty() {
+                        format!("已检查 {} 项", p.summary.examined)
+                    } else {
+                        p.notice.clone()
+                    },
+                )
+                .child(
+                    desktop_kit::components::Button::new(("cancel-list", id), "停止读取")
+                        .on_click(cx.listener(move |s, _, _, cx| s.stop_reading(id, cx))),
                 )
             } else if !p.table.filter.is_empty() || matches!(p.place(), Place::Search { .. }) {
                 empty(
@@ -657,6 +691,9 @@ impl Browser {
             } else {
                 empty(Icon::Folder, "这里是空的", "")
             });
+        }
+        if p.use_flow() {
+            return view.child(self.flow_view(p, cx));
         }
         let rows = uniform_list(
             ("directory-rows", id),

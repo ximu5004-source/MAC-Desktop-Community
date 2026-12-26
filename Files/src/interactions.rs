@@ -210,6 +210,14 @@ impl Browser {
                 let id = *pane;
                 let mut selected = base.clone();
                 let Some(p) = self.by_id_mut(id) else { return };
+                if p.use_flow() {
+                    for i in p.flow.in_box(selection) {
+                        selected.insert(p.table.entry(i).item.path.clone());
+                    }
+                    p.table.replace_selected(selected);
+                    cx.notify();
+                    return;
+                }
                 let handle = p.handle();
                 let bounds = handle.bounds();
                 let offset = handle.offset();
@@ -323,7 +331,11 @@ impl Browser {
     pub(super) fn move_cursor(&mut self, delta: isize, shift: bool, cx: &mut Cx) {
         let p = self.pane_mut();
         if let Some(row) = p.table.next(delta, shift) {
-            p.scroll.scroll_to_item(row, ScrollStrategy::Nearest)
+            if p.use_flow() {
+                p.flow.reveal = p.table.cursor_position()
+            } else {
+                p.scroll.scroll_to_item(row, ScrollStrategy::Nearest)
+            }
         }
         self.ensure_preview(cx);
         cx.notify()
@@ -343,6 +355,10 @@ impl Browser {
         }
         if self.popup.is_some() {
             self.menu_keys(key, w, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if self.command_key(e, w, cx) {
             cx.stop_propagation();
             return;
         }
@@ -403,12 +419,14 @@ impl Browser {
             return;
         }
         if let Some((_, _, act)) = keys().into_iter().find(|(title, orig, _)| {
-            self.prefs
-                .shortcuts
-                .get(*title)
-                .map(String::as_str)
-                .unwrap_or(orig)
-                == stroke
+            !stroke.is_empty()
+                && self
+                    .prefs
+                    .shortcuts
+                    .get(*title)
+                    .map(String::as_str)
+                    .unwrap_or(orig)
+                    == stroke
         }) {
             if !e.is_held {
                 self.perform(act, w, cx)
@@ -418,11 +436,27 @@ impl Browser {
         }
         let cols = self.pane().table.columns.max(1) as isize;
         let rows = (self.pane().height / self.pane().row_height()).max(1.) as isize;
+        let horizontal = self.pane().layout.view == View::List;
+        if horizontal && matches!(key, "left" | "right") {
+            let p = self.pane_mut();
+            let pos = p
+                .table
+                .cursor_position()
+                .and_then(|i| p.flow.neighbor(i, if key == "left" { -1 } else { 1 }));
+            if let Some(i) = pos {
+                p.table.pick(i, false, m.shift);
+                p.flow.reveal = Some(i);
+                self.ensure_preview(cx);
+                cx.notify()
+            }
+            cx.stop_propagation();
+            return;
+        }
         match key {
             "enter" => self.perform(if m.control { Act::OpenTab } else { Act::Open }, w, cx),
             "backspace" => self.travel(true, w, cx),
-            "up" => self.move_cursor(-cols, m.shift, cx),
-            "down" => self.move_cursor(cols, m.shift, cx),
+            "up" => self.move_cursor(if horizontal { -1 } else { -cols }, m.shift, cx),
+            "down" => self.move_cursor(if horizontal { 1 } else { cols }, m.shift, cx),
             "left" if self.pane().layout.view == View::Columns => self.perform(Act::MoveUp, w, cx),
             "right" if self.pane().layout.view == View::Columns => self.perform(Act::Open, w, cx),
             "right" => self.move_cursor(1, m.shift, cx),

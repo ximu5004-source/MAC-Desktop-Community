@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     fs,
+    os::windows::io::AsRawHandle,
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -31,12 +32,23 @@ impl Drop for Worker {
 pub struct Worker {
     stop: Stop,
     events: Receiver<Message>,
+    thread: thread::JoinHandle<()>,
+    network: bool,
 }
 impl Worker {
     pub fn cancel(&self) {
+        if self.stop.scan.stopped() {
+            return;
+        }
         self.stop.scan.cancel();
         self.stop.archive.cancel();
         self.events.close();
+        // The handle is owned by this specific read-only worker. Never
+        // interrupt the shared executor or any of the file operation jobs.
+        if self.network && !self.thread.is_finished() {
+            use windows::Win32::{Foundation::HANDLE, System::IO::CancelSynchronousIo};
+            let _ = unsafe { CancelSynchronousIo(HANDLE(self.thread.as_raw_handle())) };
+        }
     }
     pub fn listen(&self) -> Receiver<Message> {
         self.events.clone()
@@ -73,12 +85,13 @@ impl Request {
         };
         let (send, events) = async_channel::bounded(4);
         let job = stop.clone();
-        thread::Builder::new()
+        let network = self.place.location().is_some_and(scan::network_location);
+        let thread = thread::Builder::new()
             .name("directory-read".into())
             .spawn(move || {
                 let mut watcher = None;
                 let (pulse, changes) = std::sync::mpsc::sync_channel::<()>(1);
-                if let Place::Folder(dir) = &self.place {
+                if !network && let Place::Folder(dir) = &self.place {
                     let cb = move |event: notify::Result<Event>| {
                         if event.is_ok_and(|e| !matches!(e.kind, EventKind::Access(_))) {
                             let _ = pulse.try_send(());
@@ -131,7 +144,12 @@ impl Request {
                 }
                 drop(watcher);
             })?;
-        Ok(Worker { stop, events })
+        Ok(Worker {
+            stop,
+            events,
+            thread,
+            network,
+        })
     }
     fn read(self, stop: &Stop, mut update: impl FnMut(Message)) -> Result<Listing> {
         let t = Instant::now();
@@ -492,5 +510,43 @@ mod tests {
         let reply = reply(q).unwrap();
         assert_eq!(reply["hits"][0]["name"], "会议");
         assert_eq!(reply["found"], 3);
+    }
+}
+
+#[cfg(test)]
+mod network_checks {
+    use super::*;
+    #[test]
+    fn blocked_read_can_be_cancelled_without_interrupting_the_writer() {
+        use std::io::{Read, Write, pipe};
+        let (mut reader, mut writer) = pipe().unwrap();
+        let (started, rx) = std::sync::mpsc::channel();
+        let (done, io) = std::sync::mpsc::channel();
+        let (_send, events) = async_channel::bounded(1);
+        let worker = Worker {
+            stop: Stop {
+                scan: Default::default(),
+                archive: Default::default(),
+            },
+            events,
+            network: true,
+            thread: thread::spawn(move || {
+                started.send(()).unwrap();
+                let result = reader.read(&mut [0u8; 8]);
+                done.send(result).unwrap()
+            }),
+        };
+        rx.recv().unwrap();
+        thread::sleep(Duration::from_millis(100));
+        let t = Instant::now();
+        worker.cancel();
+        assert!(worker.listen().is_closed());
+        let result = io.recv_timeout(Duration::from_secs(2));
+        if result.is_err() {
+            let _ = writer.write(b"stop");
+        }
+        let why = result.expect("read remained blocked").unwrap_err();
+        assert_eq!(why.raw_os_error(), Some(995));
+        eprintln!("blocked read released in {:?}", t.elapsed());
     }
 }

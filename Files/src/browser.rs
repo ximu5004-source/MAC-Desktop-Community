@@ -118,14 +118,19 @@ impl Browser {
             devices: vec![],
             popup: None,
             prompt: None,
+            command_index: 0,
             server: None,
             err: String::new(),
             config: None,
+            custom_area: 0,
+            transfer: Default::default(),
+            integration: Default::default(),
             progress: false,
             inspector: Default::default(),
             shelf_height: false,
             drag: None,
             ops: Default::default(),
+            feedback: feedback::Feedback::for_window(w),
             pictures: Default::default(),
             status: String::new(),
             toast: 0,
@@ -543,6 +548,23 @@ impl Browser {
         cx.notify()
     }
 
+    pub(super) fn stop_reading(&mut self, id: PaneId, cx: &mut Cx) {
+        let Some(p) = self.by_id_mut(id) else { return };
+        if !p.loading {
+            return;
+        }
+        p.worker = None;
+        p.epoch += 1;
+        p.loading = false;
+        p.reveal = None;
+        p.reveal_also.clear();
+        p.notice = format!(
+            "已停止读取 · 保留 {} 项，按 F5 重新载入",
+            p.table.visible.len()
+        );
+        p.fail = p.table.visible.is_empty();
+        cx.notify()
+    }
     pub(super) fn load(&mut self, id: PaneId, reset: bool, cx: &mut Cx) {
         let prefs = self.prefs.clone();
         let Some(p) = self.by_id_mut(id) else { return };
@@ -558,6 +580,7 @@ impl Browser {
             p.table = Table::default();
             p.expanded.clear();
             p.scroll = UniformListScrollHandle::new();
+            p.flow = Default::default();
             p.ancestor.clear();
             (p.layout, p.explicit) = prefs.layout(p.place());
         }
@@ -582,7 +605,26 @@ impl Browser {
             }
         };
         let events = job.listen();
+        let network = p.place().location().is_some_and(scan::network_location);
         p.worker = Some(job);
+        if network {
+            cx.spawn(async move |weak, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(1200))
+                    .await;
+                let _ = weak.update(cx, |s, cx| {
+                    if let Some(p) = s.by_id_mut(id)
+                        && p.epoch == ticket
+                        && p.loading
+                        && p.table.visible.is_empty()
+                    {
+                        p.notice = "网络位置尚未响应，请检查共享连接或继续等待".into();
+                        cx.notify()
+                    }
+                });
+            })
+            .detach();
+        }
         cx.notify();
         self.load_ancestors(id, cx);
         cx.spawn(async move |weak, cx| {
@@ -707,6 +749,9 @@ impl Browser {
         let Some(path) = p.place().writable().map(PathBuf::from) else {
             return;
         };
+        if scan::network_location(&path) {
+            return;
+        }
         let ticket = p.epoch;
         let hidden = self.prefs.hidden;
         cx.spawn(async move |weak, cx| {
@@ -778,6 +823,10 @@ impl Browser {
     }
     pub(super) fn input_change(&mut self, w: &mut Window, cx: &mut Cx) {
         match self.field {
+            Field::Prompt if matches!(self.prompt, Some(Prompt::Palette)) => {
+                self.command_index = 0;
+                self.panel_scroll.scroll_to_item(0)
+            }
             Field::Search | Field::Filter => {
                 self.search_gen += 1;
                 let token = self.search_gen;

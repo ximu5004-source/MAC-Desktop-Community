@@ -36,6 +36,12 @@ fn live_files() {
                 80 + n * 3,
                 colors[(n + 2) % 7]
             );
+            let (width, height) =
+                [(300, 240), (170, 250), (380, 205), (230, 230), (340, 240)][n % 5];
+            let svg = svg.replace(
+                "width=\"300\" height=\"240\"",
+                &format!("width=\"{width}\" height=\"{height}\""),
+            );
             fs::write(
                 root.join("照片").join(format!("配色 {:02}.svg", n + 1)),
                 svg,
@@ -194,6 +200,30 @@ async fn exercise(h: Handle, root: PathBuf, profile: PathBuf, cx: &mut AsyncApp)
     ready(h, 164, cx).await;
     delay(400).await;
     capture(h, &profile, "list", cx);
+    h.update(cx, |s, w, _| {
+        use desktop_kit::transfer::TransferState;
+        let handle = ui::hwnd(w).unwrap();
+        assert_eq!(TransferState::read(handle), None);
+        let control = Progress::default();
+        s.ops.history.push_back(Work {
+            id: 0,
+            title: "进度".into(),
+            control: control.clone(),
+            done: false,
+            err: None,
+            outputs: vec![],
+            started: Instant::now() - Duration::from_secs(2),
+        });
+        s.feedback.sync(&s.ops);
+        assert_eq!(TransferState::read(handle), Some(TransferState::default()));
+        control.pause(true);
+        s.feedback.sync(&s.ops);
+        assert!(TransferState::read(handle).unwrap().paused);
+        s.ops.history.clear();
+        s.feedback.sync(&s.ops);
+        assert_eq!(TransferState::read(handle), None);
+    })
+    .unwrap();
     h.update(cx, |s, _, cx| {
         s.pane_mut().table.pick(4, false, false);
         cx.notify()
@@ -225,6 +255,14 @@ async fn exercise(h: Handle, root: PathBuf, profile: PathBuf, cx: &mut AsyncApp)
     action(h, Act::View(View::Photos), cx);
     delay(550).await;
     capture(h, &profile, "photos", cx);
+    h.update(cx, |s, _, _| {
+        let p = s.pane();
+        let a = p.flow.slot(0).unwrap();
+        let b = p.flow.slot(1).unwrap();
+        assert!((a.width - b.width).abs() > 12., "{a:?} {b:?}");
+        assert!(!a.rect().intersects(&b.rect()))
+    })
+    .unwrap();
     h.update(cx, |s, w, cx| {
         s.prefs.look.dark = Some(true);
         s.refresh_theme(cx);
@@ -248,6 +286,46 @@ async fn exercise(h: Handle, root: PathBuf, profile: PathBuf, cx: &mut AsyncApp)
     action(h, Act::View(View::Details), cx);
     delay(280).await;
     capture(h, &profile, "dark", cx);
+    key(h, "ctrl-shift-5", cx);
+    delay(370).await;
+    capture(h, &profile, "horizontal", cx);
+    h.update(cx, |s, _, _| {
+        let p = s.pane_mut();
+        p.table.pick(0, false, false);
+        assert_eq!(p.layout.view, View::List);
+        assert!(
+            p.flow.handle.max_offset().x > px(0.),
+            "{:?}",
+            p.flow.handle.bounds()
+        );
+        let a = p.flow.slot(0).unwrap();
+        let b = p.flow.slot(1).unwrap();
+        assert!(a.left == b.left && b.top > a.top)
+    })
+    .unwrap();
+    key(h, "right", cx);
+    delay(70).await;
+    h.update(cx, |s, _, _| {
+        assert!(s.pane().table.cursor_position().unwrap() > 10)
+    })
+    .unwrap();
+    key(h, "down", cx);
+    key(h, "end", cx);
+    delay(190).await;
+    capture(h, &profile, "horizontal-end", cx);
+    h.update(cx, |s, _, _| {
+        let p = s.pane();
+        assert_eq!(p.table.cursor_position(), Some(163));
+        assert!(
+            p.flow.handle.offset().x < px(-30.),
+            "{:?}",
+            p.flow.handle.offset()
+        );
+    })
+    .unwrap();
+    key(h, "home", cx);
+    key(h, "ctrl-shift-6", cx);
+    delay(200).await;
     click(h, 375., 265., MouseButton::Right, cx);
     delay(300).await;
     capture(h, &profile, "menu", cx);
@@ -337,6 +415,121 @@ async fn exercise(h: Handle, root: PathBuf, profile: PathBuf, cx: &mut AsyncApp)
     key(h, "escape", cx);
     delay(150).await;
     h.update(cx, |s, _, _| assert!(s.server.is_none())).unwrap();
+    action(h, Act::Settings, cx);
+    delay(140).await;
+    h.update(cx, |s, _, cx| {
+        s.config = Some(Section::Customize);
+        cx.notify()
+    })
+    .unwrap();
+    delay(210).await;
+    capture(h, &profile, "layout", cx);
+    let start = point(px(401.), px(263.));
+    send(
+        h,
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: start,
+            ..Default::default()
+        }),
+        cx,
+    );
+    send(
+        h,
+        PlatformInput::MouseDown(MouseDownEvent {
+            position: start,
+            button: MouseButton::Left,
+            click_count: 1,
+            ..Default::default()
+        }),
+        cx,
+    );
+    for t in 1..=12 {
+        send(
+            h,
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: start + point(px(7. * t as f32), px(7. * t as f32)),
+                pressed_button: Some(MouseButton::Left),
+                ..Default::default()
+            }),
+            cx,
+        );
+        delay(18).await;
+    }
+    capture(h, &profile, "layout-moving", cx);
+    send(
+        h,
+        PlatformInput::MouseUp(MouseUpEvent {
+            position: point(px(485.), px(347.)),
+            button: MouseButton::Left,
+            click_count: 1,
+            ..Default::default()
+        }),
+        cx,
+    );
+    delay(175).await;
+    capture(h, &profile, "layout-moved", cx);
+    h.update(cx, |s, _, _| {
+        assert_eq!(customize::chosen(&s.prefs, 0)[2].id, "new-folder")
+    })
+    .unwrap();
+    click(h, 890., 161., MouseButton::Left, cx);
+    delay(150).await;
+    h.update(cx, |s, _, _| assert!(s.prefs.parts[0].is_none()))
+        .unwrap();
+    h.update(cx, |s, _, cx| {
+        s.config = Some(Section::Windows);
+        s.integration_action(None, cx);
+        cx.notify()
+    })
+    .unwrap();
+    delay(300).await;
+    capture(h, &profile, "integrate", cx);
+    h.update(cx, |s, _, cx| {
+        s.config = Some(Section::Transfer);
+        cx.notify()
+    })
+    .unwrap();
+    delay(180).await;
+    capture(h, &profile, "backup", cx);
+    key(h, "escape", cx);
+    delay(120).await;
+    key(h, "ctrl-shift-p", cx);
+    delay(140).await;
+    input(h, "分组", cx);
+    delay(160).await;
+    key(h, "down", cx);
+    delay(100).await;
+    capture(h, &profile, "commands", cx);
+    h.update(cx, |s, _, _| assert_eq!(s.command_index, 1))
+        .unwrap();
+    key(h, "ctrl-a", cx);
+    input(h, "键盘快捷键", cx);
+    delay(100).await;
+    key(h, "enter", cx);
+    delay(180).await;
+    h.update(cx, |s, w, cx| {
+        assert_eq!(s.config, Some(Section::Shortcuts));
+        s.ask(Prompt::Shortcut("输入压缩包密码".into()), w, cx);
+    })
+    .unwrap();
+    delay(160).await;
+    key(h, "ctrl-k", cx);
+    key(h, "enter", cx);
+    delay(100).await;
+    h.update(cx, |s, _, _| assert!(s.err.contains("已使用"), "{}", s.err))
+        .unwrap();
+    key(h, "ctrl-alt-u", cx);
+    key(h, "enter", cx);
+    delay(150).await;
+    h.update(cx, |s, _, _| {
+        assert_eq!(
+            s.prefs.shortcuts.get("输入压缩包密码").unwrap(),
+            "ctrl+alt+u"
+        )
+    })
+    .unwrap();
+    key(h, "escape", cx);
+    delay(120).await;
     let bundle = profile.join("版本记录.zip");
     archives::pack(
         &[root.join("项目日志 001.md")],
@@ -369,7 +562,7 @@ async fn exercise(h: Handle, root: PathBuf, profile: PathBuf, cx: &mut AsyncApp)
     })
     .unwrap();
     key(h, "escape", cx);
-    action(h, Act::ArchiveUnlock, cx);
+    key(h, "ctrl-alt-u", cx);
     delay(180).await;
     input(h, "DemoKey.142", cx);
     delay(140).await;

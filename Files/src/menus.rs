@@ -294,6 +294,7 @@ impl Browser {
                     list.act("清空暂存架", Icon::Tray, Act::ClearShelf)
                 }
                 list.rule();
+                list.act("搜索命令…", Icon::Search, Act::Commands);
                 list.act("键盘快捷键", Icon::Details, Act::ShortcutHelp);
                 list.act("文件设置…", Icon::Settings, Act::Settings)
             }
@@ -361,6 +362,33 @@ impl Browser {
             MenuKind::Filter => {
                 list.act("在文件夹中查找", Icon::Search, Act::Search);
                 list.act("筛选当前列表", Icon::Filter, Act::Filter)
+            }
+        }
+        if matches!(kind, MenuKind::Files | MenuKind::Background)
+            && self.prefs.parts[2].is_some()
+            && !p.place().virtual_files()
+        {
+            let known = customize::available(2);
+            let shown = customize::chosen(&self.prefs, 2);
+            let mut customized = Vec::new();
+            let mut others = Vec::new();
+            for row in list.0 {
+                if row.title.is_empty() {
+                    continue;
+                }
+                if row.act.is_some() && known.iter().any(|item| item.act == row.act) {
+                    if let Some(rank) = shown.iter().position(|item| item.act == row.act) {
+                        customized.push((rank, row))
+                    }
+                } else {
+                    others.push(row)
+                }
+            }
+            customized.sort_by_key(|(rank, _)| *rank);
+            list = List(customized.into_iter().map(|(_, row)| row).collect());
+            if !others.is_empty() {
+                list.rule();
+                list.0.extend(others)
             }
         }
         list.0

@@ -31,17 +31,23 @@ use std::{
     time::{Duration, Instant},
 };
 mod archive_ui;
+mod backup;
 mod bridge;
 mod browser;
 mod commands;
 mod config;
+mod customize;
+mod feedback;
+mod flow;
 mod inspect;
+mod integration;
 mod interactions;
 mod items;
 #[cfg(all(test, feature = "visual-tests"))]
 mod live;
 mod menus;
 mod operations;
+mod palette;
 mod render;
 mod servers;
 
@@ -63,6 +69,11 @@ impl Start {
         while let Some(arg) = args.next() {
             let raw = arg.to_string_lossy();
             match raw.to_ascii_lowercase().as_str() {
+                "--folder" => {
+                    if let Some(raw) = args.next() {
+                        s.place = Some(Place::Folder(Self::path(raw)))
+                    }
+                }
                 "--new-window" | "-n" => s.new_window = true,
                 "--properties" | "--select" | "/select," => {
                     if let Some(v) = args.next() {
@@ -108,7 +119,16 @@ impl Start {
                 "--tab" | "-t" => (),
                 _ if !raw.starts_with('-') => {
                     let p = Self::path(arg);
-                    if archives::supported(&p) && !p.is_dir() {
+                    if scan::network_location(&p) {
+                        s.place = Some(if archives::supported(&p) {
+                            Place::Archive {
+                                file: p,
+                                sub: String::new(),
+                            }
+                        } else {
+                            Place::Folder(p)
+                        });
+                    } else if archives::supported(&p) && !p.is_dir() {
                         s.place = Some(Place::Archive {
                             file: p,
                             sub: String::new(),
@@ -128,6 +148,12 @@ impl Start {
 }
 fn main() {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if args.first().is_some_and(|a| a == "--remove-folder-menu") {
+        if integration::uninstall().is_err() {
+            std::process::exit(1)
+        }
+        return;
+    }
     if args.first().is_some_and(|a| a == "--api") {
         if bridge::api(args.get(1)).is_err() {
             std::process::exit(1)
@@ -185,8 +211,11 @@ enum Field {
 enum Section {
     General,
     Appearance,
+    Customize,
     Browse,
     Shortcuts,
+    Transfer,
+    Windows,
     Search,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -213,6 +242,7 @@ struct Menu {
 }
 #[derive(Clone, Debug)]
 enum Prompt {
+    Palette,
     New(bool),
     Rename(Vec<PathBuf>),
     Archive(Vec<PathBuf>),
@@ -274,6 +304,7 @@ struct Pane {
     height: f32,
     ancestor: Vec<(PathBuf, Vec<PathBuf>)>,
     column_scroll: ScrollHandle,
+    flow: flow::Flow,
 }
 impl Pane {
     fn new(place: Place, prefs: &Settings) -> Self {
@@ -302,6 +333,7 @@ impl Pane {
             height: 480.,
             ancestor: vec![],
             column_scroll: Default::default(),
+            flow: Default::default(),
         }
     }
     fn place(&self) -> &Place {
@@ -333,6 +365,10 @@ impl Pane {
         }
     }
     fn focus_selection(&mut self) {
+        if self.use_flow() {
+            self.flow.reveal = self.table.cursor_position();
+            return;
+        }
         if let Some(index) = self
             .table
             .cursor_position()
@@ -451,14 +487,19 @@ struct Browser {
     devices: Vec<(scan::Drive, PathBuf)>,
     popup: Option<Menu>,
     prompt: Option<Prompt>,
+    command_index: usize,
     server: Option<servers::Form>,
     err: String,
     config: Option<Section>,
+    custom_area: usize,
+    transfer: backup::TransferPanel,
+    integration: integration::Options,
     progress: bool,
     inspector: Inspector,
     shelf_height: bool,
     drag: Option<Drag>,
     ops: Operations,
+    feedback: feedback::Feedback,
     pictures: Pictures,
     status: String,
     toast: u64,

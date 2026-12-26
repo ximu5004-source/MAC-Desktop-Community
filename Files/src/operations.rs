@@ -66,6 +66,10 @@ impl Browser {
             let Some(work) = self.ops.history.iter_mut().find(|j| j.id == id) else {
                 continue;
             };
+            let moved = match &job {
+                Job::Send(paths, _, Transfer::Move) | Job::Trash(paths) => paths.clone(),
+                _ => vec![],
+            };
             let control = work.control.clone();
             work.started = Instant::now();
             let title = work.title.clone();
@@ -148,13 +152,16 @@ impl Browser {
                         }
                     } else {
                         s.message(format!("已完成{title}"), cx);
-                        s.location_cut.retain(|p| p.exists())
+                        for path in moved {
+                            s.location_cut.remove(&path);
+                        }
                     }
                     while s.ops.history.len() > 45 && s.ops.history.back().is_some_and(|j| j.done) {
                         s.ops.history.pop_back();
                     }
                     s.refresh(cx);
                     s.start_jobs(cx);
+                    s.feedback.sync(&s.ops);
                 });
             })
             .detach();
@@ -167,7 +174,10 @@ impl Browser {
                         .update(cx, |s, cx| {
                             let live = s.ops.history.iter().any(|j| j.id == id && !j.done);
                             if live {
-                                cx.notify()
+                                s.feedback.sync(&s.ops);
+                                if s.progress {
+                                    cx.notify()
+                                }
                             }
                             live
                         })

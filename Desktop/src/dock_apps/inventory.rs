@@ -19,9 +19,20 @@ pub(crate) struct Inventory {
     scans: u32,
     longest_us: u128,
     checks: u32,
+    file_windows: Vec<isize>,
+    pub(crate) transfer: Option<desktop_kit::transfer::TransferState>,
 }
 
 impl Inventory {
+    pub(super) fn remember_files(&mut self, tasks: &[Task]) {
+        self.file_windows.clear();
+        self.file_windows.extend(
+            tasks
+                .iter()
+                .filter(|t| shell::is_manager(&t.path))
+                .map(|t| t.handle),
+        );
+    }
     fn request(&mut self) -> bool {
         if self.stage != Scan::Idle {
             self.stage = Scan::Reread;
@@ -79,6 +90,23 @@ fn counters_changed(before: &[Task], next: &[Task]) -> bool {
 }
 
 impl Desktop {
+    pub(crate) fn check_transfers(&mut self, cx: &mut Context<Self>) {
+        use desktop_kit::transfer::TransferState;
+        use windows::Win32::Foundation::HWND;
+        if self.inventory.file_windows.is_empty() && self.inventory.transfer.is_none() {
+            return;
+        }
+        let now = TransferState::combined(
+            self.inventory
+                .file_windows
+                .iter()
+                .filter_map(|&h| TransferState::read(HWND(h as *mut _))),
+        );
+        if self.inventory.transfer != now {
+            self.inventory.transfer = now;
+            cx.emit(crate::Redraw::Dock(None))
+        }
+    }
     pub(crate) fn check_modes(&mut self, immediate: bool, moved: bool, cx: &mut Context<Self>) {
         if self.preview || !self.inventory.mode.due(immediate, moved) {
             return;
@@ -97,6 +125,7 @@ impl Desktop {
         let dock_changed = affects_dock(&self.tasks, &next);
         let refresh_counts = !dock_changed && counters_changed(&self.tasks, &next);
         self.attention.titles(&next, &self.tasks);
+        self.inventory.remember_files(&next);
         self.tasks = next;
         if front_changed {
             cx.emit(crate::Redraw::Menu);

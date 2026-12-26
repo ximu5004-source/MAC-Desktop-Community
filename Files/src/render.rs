@@ -151,91 +151,124 @@ impl Browser {
             .px(px(10.))
             .gap(px(1.5))
             .pb(px(10.))
-            .flex_none()
-            .when(self.prefs.home, |d| {
-                d.child(self.nav_to("home", Icon::Home, "个人主页", Place::Home, cx))
-            })
-            .child(self.nav_to("recent", Icon::Clock, "最近使用", Place::Recent, cx))
-            .child(self.nav_to("computer", Icon::KfDesktop, "这台电脑", Place::Computer, cx));
-        if self.prefs.tabs_side {
-            list = list.child(section("标签页"));
-            for i in 0..self.tabs.len() {
-                list = list.child(self.tab_label(i, true, cx))
-            }
-        }
-        let mut favorites = column()
-            .id("sidenav-favorites")
-            .flex_none()
-            .rounded(px(10.))
-            .gap(px(1.))
-            .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(t::signal_wash()))
-            .on_drop(cx.listener(|s, files: &ExternalPaths, _, cx| {
-                for p in files.paths() {
-                    s.add_bookmark(p.clone(), cx)
+            .flex_none();
+        for part in customize::chosen(&self.prefs, 1) {
+            match part.id {
+                "places" => {
+                    list = list
+                        .when(self.prefs.home, |d| {
+                            d.child(self.nav_to("home", Icon::Home, "个人主页", Place::Home, cx))
+                        })
+                        .child(self.nav_to("recent", Icon::Clock, "最近使用", Place::Recent, cx))
+                        .child(self.nav_to(
+                            "computer",
+                            Icon::KfDesktop,
+                            "这台电脑",
+                            Place::Computer,
+                            cx,
+                        ));
                 }
-                cx.stop_propagation()
-            }))
-            .child(section("个人收藏"));
-        for (i, v) in self.prefs.favorites.iter().enumerate() {
-            favorites = favorites.child(
-                self.nav_to(
-                    ("favorite", i),
-                    v.icon(),
-                    v.title.clone(),
-                    Place::Folder(v.path.clone()),
-                    cx,
-                )
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |s, e: &MouseDownEvent, w, cx| {
-                        s.menu(MenuKind::Favorite(i), e.position, w, cx)
-                    }),
-                ),
-            )
-        }
-        list = list.child(favorites).child(section("位置"));
-        for (i, (kind, root)) in self.devices.iter().enumerate() {
-            let (icon, desc) = match kind {
-                scan::Drive::Local => (Icon::Drive, "本地磁盘"),
-                scan::Drive::Remote => (Icon::Globe, "网络"),
-                scan::Drive::Optical => (Icon::Drive, "光驱"),
-                _ => (Icon::Drive, "可移动磁盘"),
-            };
-            let title = format!("{desc} ({})", root.to_string_lossy().trim_end_matches('\\'));
-            list =
-                list.child(self.nav_to(("drive", i), icon, title, Place::Folder(root.clone()), cx))
-        }
-        list = list.child(self.nav_to("recycle", Icon::Trash, "回收站", Place::Recycle, cx));
-        list = list.child(
-            nav("network", Icon::Network, "连接服务器…", false)
-                .on_click(cx.listener(|s, _, w, cx| s.perform(Act::Connect, w, cx))),
-        );
-        for (i, key) in desktop_files::remote::active().into_iter().enumerate() {
-            let p = Place::Remote {
-                key,
-                sub: String::new(),
-            };
-            list = list.child(self.nav_to(("server", i), Icon::Globe, p.label(), p, cx));
-        }
-        if !self.prefs.workspaces.is_empty() {
-            list = list.child(section("工作区"));
-            for (i, (s, _)) in self.prefs.workspaces.iter().enumerate() {
-                list =
-                    list.child(nav(("work", i), Icon::Stack, s.clone(), false).on_click(
-                        cx.listener(move |s, _, w, cx| s.perform(Act::Workspace(i), w, cx)),
-                    ))
-            }
-        }
-        if !self.prefs.tags.is_empty() {
-            list = list.child(section("标签"));
-            for (i, tag) in self.prefs.tags.keys().enumerate() {
-                list = list.child(self.nav_to(
-                    ("tag", i),
-                    Icon::Tag,
-                    tag.clone(),
-                    Place::Tag(tag.clone()),
-                    cx,
-                ))
+                "tabs" if self.prefs.tabs_side => {
+                    list = list.child(section("标签页"));
+                    for i in 0..self.tabs.len() {
+                        list = list.child(self.tab_label(i, true, cx))
+                    }
+                }
+                "favorites" => {
+                    let mut favorites = column()
+                        .id("sidenav-favorites")
+                        .flex_none()
+                        .rounded(px(10.))
+                        .gap(px(1.))
+                        .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(t::signal_wash()))
+                        .on_drop(cx.listener(|s, files: &ExternalPaths, _, cx| {
+                            for p in files.paths() {
+                                s.add_bookmark(p.clone(), cx)
+                            }
+                            cx.stop_propagation()
+                        }))
+                        .child(section("个人收藏"));
+                    for (i, v) in self.prefs.favorites.iter().enumerate() {
+                        favorites = favorites.child(
+                            self.nav_to(
+                                ("favorite", i),
+                                v.icon(),
+                                v.title.clone(),
+                                Place::Folder(v.path.clone()),
+                                cx,
+                            )
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |s, e: &MouseDownEvent, w, cx| {
+                                    s.menu(MenuKind::Favorite(i), e.position, w, cx)
+                                }),
+                            ),
+                        )
+                    }
+                    list = list.child(favorites);
+                }
+                "devices" => {
+                    list = list.child(section("位置"));
+                    for (i, (kind, root)) in self.devices.iter().enumerate() {
+                        let (icon, desc) = match kind {
+                            scan::Drive::Local => (Icon::Drive, "本地磁盘"),
+                            scan::Drive::Remote => (Icon::Globe, "网络"),
+                            scan::Drive::Optical => (Icon::Drive, "光驱"),
+                            _ => (Icon::Drive, "可移动磁盘"),
+                        };
+                        let title =
+                            format!("{desc} ({})", root.to_string_lossy().trim_end_matches('\\'));
+                        list = list.child(self.nav_to(
+                            ("drive", i),
+                            icon,
+                            title,
+                            Place::Folder(root.clone()),
+                            cx,
+                        ))
+                    }
+                    list = list.child(self.nav_to(
+                        "recycle",
+                        Icon::Trash,
+                        "回收站",
+                        Place::Recycle,
+                        cx,
+                    ));
+                }
+                "servers" => {
+                    list = list.child(
+                        nav("network", Icon::Network, "连接服务器…", false)
+                            .on_click(cx.listener(|s, _, w, cx| s.perform(Act::Connect, w, cx))),
+                    );
+                    for (i, key) in desktop_files::remote::active().into_iter().enumerate() {
+                        let p = Place::Remote {
+                            key,
+                            sub: String::new(),
+                        };
+                        list =
+                            list.child(self.nav_to(("server", i), Icon::Globe, p.label(), p, cx));
+                    }
+                }
+                "workspaces" if !self.prefs.workspaces.is_empty() => {
+                    list = list.child(section("工作区"));
+                    for (i, (s, _)) in self.prefs.workspaces.iter().enumerate() {
+                        list = list.child(nav(("work", i), Icon::Stack, s.clone(), false).on_click(
+                            cx.listener(move |s, _, w, cx| s.perform(Act::Workspace(i), w, cx)),
+                        ))
+                    }
+                }
+                "tags" if !self.prefs.tags.is_empty() => {
+                    list = list.child(section("标签"));
+                    for (i, tag) in self.prefs.tags.keys().enumerate() {
+                        list = list.child(self.nav_to(
+                            ("tag", i),
+                            Icon::Tag,
+                            tag.clone(),
+                            Place::Tag(tag.clone()),
+                            cx,
+                        ))
+                    }
+                }
+                _ => (),
             }
         }
         let active = *self.pane().place() == Place::Shelf;
@@ -348,43 +381,27 @@ impl Browser {
                     .window_control_area(WindowControlArea::Drag),
             )
             .child(drag().min_w(px(24.)));
-        if wide > 750. {
-            head = head
-                .child(self.tool(
-                    "new-folder",
-                    "新建文件夹",
-                    Icon::FolderPlus,
-                    false,
-                    Act::NewFolder,
-                    cx,
-                ))
-                .child(self.tool(
-                    "jobs",
-                    "文件操作",
-                    Icon::Tray,
-                    self.ops.active > 0,
-                    Act::Progress,
-                    cx,
-                ));
+        let mut parts = customize::chosen(&self.prefs, 0);
+        if self.prefs.parts[0].is_none() && wide <= 750. {
+            parts.drain(0..2);
         }
-        if wide > 640. {
-            head = head
-                .child(self.tool(
-                    "split",
-                    "拆分窗口",
-                    Icon::Split,
-                    self.tab().panes.len() > 1,
-                    Act::Split,
-                    cx,
-                ))
-                .child(self.tool(
-                    "preview",
-                    "预览栏",
-                    Icon::Inspector,
-                    self.prefs.preview,
-                    Act::Inspector,
-                    cx,
-                ));
+        let limit = if self.prefs.parts[0].is_none() {
+            if wide <= 640. { 0 } else { 4 }
+        } else {
+            ((wide - if wide >= 850. { 615. } else { 538. }) / 34.)
+                .floor()
+                .clamp(0., 12.) as usize
+        };
+        for part in parts.into_iter().take(limit) {
+            let Some(act) = part.act else { continue };
+            let active = match act {
+                Act::Progress => self.ops.active > 0,
+                Act::Split => self.tab().panes.len() > 1,
+                Act::Inspector => self.prefs.preview,
+                Act::ShowHidden => self.prefs.hidden,
+                _ => false,
+            };
+            head = head.child(self.tool(part.id, part.title, part.icon, active, act, cx))
         }
         head = head.child(self.launcher("more", "更多操作", Icon::More, MenuKind::More, cx));
         if !inline {
@@ -813,6 +830,12 @@ impl Browser {
                 .border_t_1()
                 .border_color(t::line())
                 .child(quiet(title).flex_1());
+            if p.loading {
+                status = status.child(
+                    Button::new(("stop-reading", id), "停止")
+                        .on_click(cx.listener(move |s, _, _, cx| s.stop_reading(id, cx))),
+                );
+            }
             if p.layout.view.tile() {
                 status = status
                     .child(
@@ -939,7 +962,7 @@ impl Render for Browser {
         };
         let full = remain - iw - if peek { 5. } else { 0. } - if split { 5. } else { 0. };
         let ratio = self.tab().ratio;
-        for (n, p) in self.tab_mut().panes.iter_mut().enumerate() {
+        for (n, p) in self.tabs[self.current].panes.iter_mut().enumerate() {
             p.width = if split {
                 full * if n == 0 { ratio } else { 1. - ratio }
             } else {
@@ -950,6 +973,7 @@ impl Render for Browser {
             if p.table.columns != cols {
                 p.table.resize(cols)
             }
+            p.compute_flow(&self.pictures, self.prefs.extensions);
         }
         let title = format!("{} · 文件", self.tab().label());
         let mut frame = self

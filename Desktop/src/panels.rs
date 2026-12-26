@@ -1106,6 +1106,38 @@ impl Desktop {
                 .bottom(px(8. + hop + inset))
                 .size(px(s))
                 .child(art);
+            if let Some(job) = self.inventory.transfer
+                && ((!self.layout.windows_files && matches!(it.action, A::FileManager))
+                    || it
+                        .path
+                        .as_deref()
+                        .is_some_and(|p| shell::is_manager(self.dock_target(p))))
+            {
+                let length = (s * 0.64).max(12.);
+                let amount = job.fraction.map_or(0.28, |v| v as f32 / 1000.);
+                face = face.child(
+                    div()
+                        .absolute()
+                        .bottom(px(1.))
+                        .left(px((s - length) * 0.5 - 2.))
+                        .w(px(length + 4.))
+                        .h(px(7.))
+                        .rounded_full()
+                        .bg(rgba(0x0b101ecc))
+                        .p(px(2.))
+                        .child(
+                            div()
+                                .rounded_full()
+                                .h(px(3.))
+                                .w(px((length * amount).clamp(2., length)))
+                                .bg(if job.paused {
+                                    rgb(0xffb52b)
+                                } else {
+                                    rgb(0x84dbff)
+                                }),
+                        ),
+                )
+            }
             if alerts {
                 let mark = if it.status.alerts == 0 {
                     badges::alert_dot((s * 0.28).clamp(12., 16.))
