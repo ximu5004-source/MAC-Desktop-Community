@@ -32,6 +32,8 @@ pub(super) enum Act {
     Shortcut,
     Archive,
     Extract,
+    ZipAdd,
+    ArchiveUnlock,
     Favorite,
     Stage,
     Unstage,
@@ -45,6 +47,10 @@ pub(super) enum Act {
     Inspector,
     Settings,
     Progress,
+    Connect,
+    Disconnect,
+    Upload,
+    Download,
     Refresh,
     Undo,
     Redo,
@@ -127,6 +133,7 @@ pub(super) fn keys() -> Vec<(&'static str, &'static str, Act)> {
         ("添加到收藏", "ctrl+shift+d", Favorite),
         ("文件操作", "ctrl+j", Progress),
         ("主页", "alt+home", Home),
+        ("连接服务器", "ctrl+k", Connect),
         ("设置", "ctrl+,", Settings),
         ("关闭窗口", "ctrl+shift+w", CloseWindow),
         ("显示的列", "ctrl+alt+c", Columns),
@@ -157,6 +164,37 @@ impl Browser {
             return;
         }
         let e = self.pane().table.entry(pos).clone();
+        if matches!(self.pane().place(), Place::Computer)
+            && let Some(key) = e.member.as_deref().filter(|m| m.starts_with("portable://"))
+        {
+            let to = Place::Remote {
+                key: key.to_string(),
+                sub: String::new(),
+            };
+            if tab {
+                self.new_tab(to, true, w, cx)
+            } else {
+                self.navigate(to, w, cx)
+            }
+            return;
+        }
+        if let Place::Remote { key, .. } = self.pane().place() {
+            if e.item.is_folder() {
+                let to = Place::Remote {
+                    key: key.clone(),
+                    sub: e.member.unwrap_or_default(),
+                };
+                if tab {
+                    self.new_tab(to, true, w, cx)
+                } else {
+                    self.navigate(to, w, cx)
+                }
+            } else {
+                self.pane_mut().table.pick(pos, false, false);
+                self.transfer_server(false, cx)
+            }
+            return;
+        }
         if let Place::Archive { file, .. } = self.pane().place() {
             if e.item.is_folder() {
                 let v = Place::Archive {
@@ -233,6 +271,7 @@ impl Browser {
         cx.notify()
     }
     pub(super) fn dismiss(&mut self, w: &mut Window, cx: &mut Cx) {
+        self.server = None;
         self.inspector.player = None;
         self.inspector.quick = false;
         self.inspector.info = false;
@@ -285,6 +324,7 @@ impl Browser {
     }
     pub(super) fn modal(&self) -> bool {
         self.prompt.is_some()
+            || self.server.is_some()
             || self.inspector.info
             || self.inspector.quick
             || self.progress
@@ -321,6 +361,46 @@ impl Browser {
                 | Act::CopyOther
                 | Act::MoveOther
         );
+        if matches!(place, Place::Computer)
+            && pane.table.focused().is_some_and(|e| e.member.is_some())
+        {
+            if act == Act::OpenTab {
+                if let Some(i) = pane.table.cursor_position() {
+                    self.open_entry(i, true, w, cx)
+                }
+                return;
+            }
+            if local {
+                return;
+            }
+        }
+        if matches!(place, Place::Remote { .. }) {
+            match act {
+                Act::OpenTab => {
+                    if let Some(pos) = self.pane().table.cursor_position() {
+                        self.open_entry(pos, true, w, cx)
+                    }
+                    return;
+                }
+                Act::Copy | Act::CopyOther => {
+                    self.transfer_server(false, cx);
+                    return;
+                }
+                Act::Paste => {
+                    self.transfer_server(true, cx);
+                    return;
+                }
+                Act::Search => {
+                    self.show_field(Field::Filter, w, cx);
+                    return;
+                }
+                _ if local => {
+                    self.message("请先将项目下载到本地", cx);
+                    return;
+                }
+                _ => (),
+            }
+        }
         if virtual_files && local {
             self.message("请先解压或还原所选项目", cx);
             return;
@@ -413,6 +493,9 @@ impl Browser {
                     self.split(Some(Place::Folder(p)), w, cx)
                 }
             }
+            Connect => self.connect_form(w, cx),
+            Disconnect => self.disconnect(w, cx),
+            Upload | Download => self.transfer_server(act == Upload, cx),
             Path => self.show_field(Field::Path, w, cx),
             Search => self.show_field(Field::Search, w, cx),
             Filter => self.show_field(Field::Filter, w, cx),
@@ -421,7 +504,7 @@ impl Browser {
                 self.ensure_preview(cx)
             }
             NewFolder | NewFile => {
-                if parent.is_some() {
+                if parent.is_some() || act == NewFolder && matches!(place, Place::Remote { .. }) {
                     self.ask(Prompt::New(act == NewFolder), w, cx)
                 } else {
                     self.message("请先进入目标文件夹", cx)
@@ -515,6 +598,14 @@ impl Browser {
                     self.ask(Prompt::Archive(files), w, cx)
                 }
             }
+            ArchiveUnlock => {
+                if let Place::Archive { file, .. } = place
+                    && archives::can_unlock(&file)
+                {
+                    self.ask(Prompt::ArchiveKey(file), w, cx);
+                }
+            }
+            ZipAdd => self.pick_archive_files(cx),
             Extract => {
                 let (file, selection) = if let Place::Archive { file, .. } = place {
                     let selected = self
@@ -787,7 +878,7 @@ impl Browser {
         self.find.update(cx, |v, cx| v.set_text("", cx));
         self.replace.update(cx, |v, cx| v.set_text("", cx));
         let value = match &prompt {
-            Prompt::Trash(_) => String::new(),
+            Prompt::Trash(_) | Prompt::ArchiveKey(_) => String::new(),
             Prompt::New(dir) => {
                 if *dir {
                     "未命名文件夹".into()
@@ -823,6 +914,12 @@ impl Browser {
                 .unwrap_or_default(),
         };
         self.set_text(Field::Prompt, &value, cx);
+        if matches!(prompt, Prompt::ArchiveKey(_)) {
+            self.text.update(cx, |v, cx| {
+                v.set_masked(true, cx);
+                v.set_placeholder("输入压缩包密码", cx)
+            });
+        }
         if !matches!(prompt, Prompt::Trash(_)) {
             self.text.update(cx, |v, cx| v.select_all_text(cx));
             w.focus(&self.text.focus_handle(cx), cx)
@@ -895,7 +992,7 @@ impl Browser {
                 let Some(prompt) = self.prompt.clone() else {
                     return Ok(());
                 };
-                if !matches!(prompt, Prompt::Trash(_)) {
+                if !matches!(prompt, Prompt::Trash(_) | Prompt::ArchiveKey(_)) {
                     ensure!(
                         !v.is_empty() && v.chars().count() <= 255,
                         "请输入 1 到 255 个字符"
@@ -904,6 +1001,18 @@ impl Browser {
                 match prompt {
                     Prompt::New(folder) => {
                         names::validate(&raw)?;
+                        if let Place::Remote { key, sub } = self.pane().place().clone() {
+                            self.submit(
+                                Job::Remote(desktop_files::remote::Transfer::NewFolder {
+                                    key,
+                                    sub,
+                                    name: raw,
+                                }),
+                                cx,
+                            );
+                            self.dismiss(w, cx);
+                            return Ok(());
+                        }
                         let p = self
                             .pane()
                             .place()
@@ -925,6 +1034,15 @@ impl Browser {
                         names::validate(v)?;
                         let target = paths[0].parent().context("没有上一级文件夹")?.join(v);
                         self.submit(Job::Archive(paths, target), cx)
+                    }
+                    Prompt::ArchiveKey(file) => {
+                        archives::set_password(&file, zeroize::Zeroizing::new(raw));
+                        self.stop_preview(cx);
+                        if let Place::Archive { file: current, .. } = self.pane().place()
+                            && current == &file
+                        {
+                            self.refresh(cx)
+                        }
                     }
                     Prompt::Trash(paths) => self.submit(Job::Trash(paths), cx),
                     Prompt::TabName(i) => {
@@ -1007,6 +1125,7 @@ impl Browser {
             Prompt::New(false) => ("新建文件", "创建"),
             Prompt::Rename(_) => ("重命名", "完成"),
             Prompt::RenameFormat(_) => ("批量重命名", "应用"),
+            Prompt::ArchiveKey(_) => ("输入压缩包密码", "应用"),
             Prompt::Archive(_) => ("压缩所选项目", "压缩"),
             Prompt::Trash(_) => ("移到回收站", "移到回收站"),
             Prompt::TabName(_) => ("标签页名称", "完成"),
@@ -1127,6 +1246,9 @@ impl Browser {
                     }
                     Err(e) => panel = panel.child(quiet(e.to_string()).text_color(t::danger())),
                 }
+            }
+            Prompt::ArchiveKey(_) => {
+                panel = panel.child(quiet("密码仅用于本次会话。留空后点“应用”可清除。"))
             }
             Prompt::Archive(_) => panel = panel.child(quiet("支持 .zip、.7z、.tar 和 .tar.gz")),
             Prompt::Shortcut(label) => {

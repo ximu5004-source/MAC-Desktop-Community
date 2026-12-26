@@ -118,6 +118,7 @@ impl Browser {
             devices: vec![],
             popup: None,
             prompt: None,
+            server: None,
             err: String::new(),
             config: None,
             progress: false,
@@ -839,7 +840,8 @@ impl Browser {
                 },
                 cx,
             );
-            v.set_text(value, cx)
+            v.set_text(value, cx);
+            v.set_masked(false, cx)
         })
     }
 }

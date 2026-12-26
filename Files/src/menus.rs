@@ -89,6 +89,25 @@ impl Browser {
         let focus = t.focused();
         let chosen = focus.map(|i| &i.item);
         match kind {
+            MenuKind::Files
+                if matches!(place, Place::Computer)
+                    && focus.is_some_and(|e| e.member.is_some()) =>
+            {
+                list.act("打开", Icon::Drive, Act::Open);
+                list.act("在新标签页中打开", Icon::Plus, Act::OpenTab)
+            }
+            MenuKind::Files | MenuKind::Background if matches!(place, Place::Remote { .. }) => {
+                if n > 0 {
+                    list.act("打开", Icon::Folder, Act::Open);
+                    list.act("下载所选…", Icon::Download, Act::Download);
+                    list.act("显示简介", Icon::Info, Act::Info);
+                    list.rule();
+                }
+                list.act("上传文件…", Icon::Upload, Act::Upload);
+                list.act("新建文件夹", Icon::FolderPlus, Act::NewFolder);
+                list.act("刷新", Icon::Refresh, Act::Refresh);
+                list.act("断开连接", Icon::Stop, Act::Disconnect);
+            }
             MenuKind::Files if *place == Place::Recycle => {
                 list.act("还原", Icon::Undo, Act::Restore);
                 list.act("显示简介", Icon::Info, Act::Info);
@@ -106,6 +125,15 @@ impl Browser {
                     Icon::Package,
                     Act::Extract,
                 );
+                if let Place::Archive { file, .. } = place {
+                    if archives::editable(file) {
+                        list.act("添加文件到此处…", Icon::Plus, Act::ZipAdd);
+                        list.act("粘贴副本", Icon::Paste, Act::Paste);
+                    }
+                    if archives::can_unlock(file) {
+                        list.act("输入密码…", Icon::Lock, Act::ArchiveUnlock)
+                    }
+                }
                 list.act("显示压缩包所在位置", Icon::ArrowUp, Act::MoveUp);
                 list.sub("显示方式", Icon::ViewGrid, MenuKind::View);
             }
@@ -238,6 +266,7 @@ impl Browser {
                 }
             }
             MenuKind::More => {
+                list.act("连接服务器…", Icon::Network, Act::Connect);
                 if place.writable().is_some() {
                     list.act("新建文件夹", Icon::FolderPlus, Act::NewFolder);
                     list.act("新建文稿", Icon::FtText, Act::NewFile)

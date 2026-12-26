@@ -27,6 +27,10 @@ pub enum Place {
     Recent,
     Shelf,
     Tag(String),
+    Remote {
+        key: String,
+        sub: String,
+    },
     Search {
         root: PathBuf,
         scope: Scope,
@@ -52,6 +56,19 @@ impl Place {
             Self::Recent => "最近使用".into(),
             Self::Shelf => "暂存架".into(),
             Self::Tag(s) => s.clone(),
+            Self::Remote { key, sub } if key.starts_with("portable://") && sub.is_empty() => {
+                crate::remote::portable::title(key)
+            }
+            Self::Remote { key, sub } => {
+                if sub.is_empty() {
+                    crate::remote::address(key)
+                        .ok()
+                        .and_then(|u| u.host_str().map(str::to_owned))
+                        .unwrap_or_else(|| "服务器".into())
+                } else {
+                    sub.rsplit('/').next().unwrap_or(sub).into()
+                }
+            }
             Self::Folder(p) => name(p),
             Self::Search { query, .. } => format!("搜索 “{query}”"),
             Self::Archive { file, sub } => {
@@ -71,6 +88,8 @@ impl Place {
             Self::Recent => Icon::Clock,
             Self::Shelf => Icon::Tray,
             Self::Tag(_) => Icon::Tag,
+            Self::Remote { key, .. } if key.starts_with("portable://") => Icon::Drive,
+            Self::Remote { .. } => Icon::Network,
             Self::Folder(_) => Icon::Folder,
             Self::Search { .. } => Icon::Search,
             Self::Archive { .. } => Icon::Package,
@@ -92,7 +111,10 @@ impl Place {
         }
     }
     pub fn virtual_files(&self) -> bool {
-        matches!(self, Self::Archive { .. } | Self::Recycle)
+        matches!(
+            self,
+            Self::Archive { .. } | Self::Recycle | Self::Remote { .. }
+        )
     }
     pub fn parent(&self) -> Option<Self> {
         Some(match self {
@@ -102,6 +124,10 @@ impl Place {
                 .map(|p| Self::Folder(p.to_owned()))
                 .unwrap_or(Self::Computer),
             Self::Search { root, .. } => Self::Folder(root.clone()),
+            Self::Remote { key, sub } if !sub.is_empty() => Self::Remote {
+                key: key.clone(),
+                sub: sub.rsplit_once('/').map(|r| r.0).unwrap_or_default().into(),
+            },
             Self::Archive { file, sub } if sub.is_empty() => Self::Folder(file.parent()?.into()),
             Self::Archive { file, sub } => Self::Archive {
                 file: file.clone(),
@@ -859,7 +885,10 @@ impl Table {
         )
     }
     pub fn paths(&self) -> Vec<PathBuf> {
-        self.selected().map(|e| e.item.path.clone()).collect()
+        self.selected()
+            .filter(|e| e.member.is_none())
+            .map(|e| e.item.path.clone())
+            .collect()
     }
     pub fn find_row(&self, cursor: usize) -> Option<usize> {
         self.entry_lines.get(cursor).copied()

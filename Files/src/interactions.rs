@@ -337,6 +337,10 @@ impl Browser {
         let stroke = chord(e);
         let m = e.keystroke.modifiers;
         let key = e.keystroke.key.as_str();
+        if self.server.is_some() {
+            self.server_key(e, w, cx);
+            return;
+        }
         if self.popup.is_some() {
             self.menu_keys(key, w, cx);
             cx.stop_propagation();

@@ -44,6 +44,15 @@ impl Browser {
     }
     fn fetch_preview(&mut self, page: u32, cx: &mut Cx) {
         let virtual_item = self.pane().place().virtual_files();
+        let archived = match (self.pane().place(), self.pane().table.focused()) {
+            (Place::Archive { file, .. }, Some(e))
+                if e.item.size <= 32 << 20
+                    && matches!(e.item.kind, Kind::Document | Kind::Code | Kind::Image) =>
+            {
+                e.member.as_ref().map(|name| (file.clone(), name.clone()))
+            }
+            _ => None,
+        };
         let state = &mut self.inspector;
         let Some(item) = state.source.clone() else {
             return;
@@ -59,9 +68,9 @@ impl Browser {
         state.scroll = Default::default();
         state.preview = Default::default();
         state.folder_total = None;
-        if virtual_item {
+        if virtual_item && archived.is_none() {
             state.busy = false;
-            state.preview.note = "项目还原或解压后可预览内容".into();
+            state.preview.note = "请先将项目保存到本地文件夹再预览".into();
             cx.notify();
             return;
         }
@@ -77,7 +86,12 @@ impl Browser {
             }
             let preview = cx
                 .background_spawn(async move {
-                    Preview::of(&item, page, if full { 1920 } else { 760 }, &control)
+                    let side = if full { 1920 } else { 760 };
+                    if let Some((file, name)) = archived {
+                        Preview::archived(&file, &name, page, side, &control)
+                    } else {
+                        Preview::of(&item, page, side, &control)
+                    }
                 })
                 .await;
             let _ = weak.update(cx, |s, cx| {

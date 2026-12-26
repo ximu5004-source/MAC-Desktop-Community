@@ -612,6 +612,28 @@ impl Browser {
                 s.dropped(files, to.clone(), w, cx)
             }))
         }
+        if !p.fail
+            && let Place::Archive { file, sub } = p.place()
+            && archives::editable(file)
+        {
+            let (file, sub) = (file.clone(), sub.clone());
+            view = view
+                .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(t::signal_wash()))
+                .on_drop(cx.listener(move |s, files: &ExternalPaths, _, cx| {
+                    cx.stop_propagation();
+                    s.drag = None;
+                    if !files.paths().is_empty() {
+                        s.submit(
+                            Job::AddToZip {
+                                file: file.clone(),
+                                sub: sub.clone(),
+                                paths: files.paths().to_vec(),
+                            },
+                            cx,
+                        )
+                    }
+                }))
+        }
         if p.fail {
             return view.child(empty(Icon::Info, "无法读取此位置", p.notice.clone()));
         }

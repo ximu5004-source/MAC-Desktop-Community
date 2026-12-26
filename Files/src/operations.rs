@@ -343,6 +343,18 @@ impl Browser {
         }
     }
     pub(super) fn paste_to(&mut self, path: Option<PathBuf>, cx: &mut Cx) {
+        if path.is_none()
+            && let Place::Archive { file, sub } = self.pane().place().clone()
+        {
+            if !archives::editable(&file) {
+                self.message("目前可向 ZIP 添加文件", cx);
+                return;
+            }
+            if let Some((paths, _)) = self.report(native::paste(), cx) {
+                self.submit(Job::AddToZip { file, sub, paths }, cx);
+            }
+            return;
+        }
         let Some(path) = path.or_else(|| self.pane().place().writable().map(PathBuf::from)) else {
             self.message("请先进入目标文件夹", cx);
             return;

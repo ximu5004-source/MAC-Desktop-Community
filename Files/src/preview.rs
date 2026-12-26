@@ -230,6 +230,24 @@ pub fn duration(seconds: u64) -> String {
     }
 }
 impl Preview {
+    pub fn archived(input: &Path, member: &str, page: u32, side: u32, progress: &Progress) -> Self {
+        let read = || -> Result<Self> {
+            let parent = Item::from_path(input)?;
+            ensure!(local(&parent), "此位置不自动读取预览");
+            let tmp = tempfile::tempdir()?;
+            let path = archives::for_preview(input, member, tmp.path(), progress)?;
+            let item = Item::from_path(path)?;
+            ensure!(
+                matches!(item.kind, Kind::Code | Kind::Image | Kind::Document),
+                "请解压后打开此文件"
+            );
+            Ok(Self::of(&item, page, side, progress))
+        };
+        read().unwrap_or_else(|e| Self {
+            note: e.to_string(),
+            ..Default::default()
+        })
+    }
     pub fn of(item: &Item, page: u32, side: u32, progress: &Progress) -> Self {
         let mut data = Self::default();
         if !local(item) {

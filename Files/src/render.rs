@@ -206,6 +206,17 @@ impl Browser {
                 list.child(self.nav_to(("drive", i), icon, title, Place::Folder(root.clone()), cx))
         }
         list = list.child(self.nav_to("recycle", Icon::Trash, "回收站", Place::Recycle, cx));
+        list = list.child(
+            nav("network", Icon::Network, "连接服务器…", false)
+                .on_click(cx.listener(|s, _, w, cx| s.perform(Act::Connect, w, cx))),
+        );
+        for (i, key) in desktop_files::remote::active().into_iter().enumerate() {
+            let p = Place::Remote {
+                key,
+                sub: String::new(),
+            };
+            list = list.child(self.nav_to(("server", i), Icon::Globe, p.label(), p, cx));
+        }
         if !self.prefs.workspaces.is_empty() {
             list = list.child(section("工作区"));
             for (i, (s, _)) in self.prefs.workspaces.iter().enumerate() {
@@ -750,6 +761,10 @@ impl Browser {
             .when(!active || self.tab().panes.len() == 1, |d| d.child(rule()));
         if matches!(p.place(), Place::Search { .. }) {
             pane = pane.child(self.scopes(p, cx))
+        } else if matches!(p.place(), Place::Remote { .. }) {
+            pane = pane.child(self.server_actions(p, cx))
+        } else if let Place::Archive { file, .. } = p.place() {
+            pane = pane.child(self.archive_actions(p, file, cx))
         }
         if p.layout.view == View::Details {
             pane = pane.child(self.headers(id, cx))
@@ -816,21 +831,6 @@ impl Browser {
                         s.perform(Act::Restore, w, cx)
                     },
                 )))
-            } else if matches!(p.place(), Place::Archive { .. }) {
-                status = status.child(
-                    Button::new(
-                        ("expand-archive", id),
-                        if n > 0 {
-                            "解压所选"
-                        } else {
-                            "解压全部"
-                        },
-                    )
-                    .on_click(cx.listener(move |s, _, w, cx| {
-                        s.focus_pane(id, w, cx);
-                        s.perform(Act::Extract, w, cx)
-                    })),
-                )
             } else if p.summary.unreadable > 0 {
                 status = status.child(quiet(format!("{} 项无法读取", p.summary.unreadable)))
             }
@@ -1055,7 +1055,9 @@ impl Render for Browser {
             canvas = canvas.child(self.shelf(cx))
         }
         frame = frame.child(canvas).children(self.selection_outline());
-        let panel = if let Some(prompt) = &self.prompt {
+        let panel = if self.server.is_some() {
+            Some(self.server_sheet(w, cx))
+        } else if let Some(prompt) = &self.prompt {
             Some(self.edit_panel(prompt, w, cx))
         } else if let Some(section) = self.config {
             Some(self.preferences(section, cx))

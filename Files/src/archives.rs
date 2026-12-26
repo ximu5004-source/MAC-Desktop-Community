@@ -16,6 +16,37 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
+mod edit;
+pub(crate) use edit::{Revision, append_zip, restore_zip};
+use std::sync::{Arc, LazyLock, Mutex};
+use zeroize::Zeroizing;
+type Key = Arc<Zeroizing<String>>;
+static KEYS: LazyLock<Mutex<std::collections::HashMap<PathBuf, Key>>> =
+    LazyLock::new(Default::default);
+
+pub fn set_password(file: &Path, value: Zeroizing<String>) {
+    let mut keys = KEYS.lock().unwrap_or_else(|e| e.into_inner());
+    if value.is_empty() {
+        keys.remove(file);
+    } else {
+        if keys.len() > 32 {
+            keys.clear()
+        }
+        keys.insert(file.to_path_buf(), Arc::new(value));
+    }
+}
+fn password(file: &Path) -> Option<Key> {
+    KEYS.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(file)
+        .cloned()
+}
+pub fn editable(file: &Path) -> bool {
+    Codec::detect(file).ok() == Some(Codec::Zip)
+}
+pub fn can_unlock(file: &Path) -> bool {
+    matches!(Codec::detect(file), Ok(Codec::Zip | Codec::Seven))
+}
 const MAX_ENTRIES: usize = 200_000;
 const UNPACK_LIMIT: u64 = 64 * 1024 * 1024 * 1024;
 #[derive(Clone, Debug)]
@@ -107,8 +138,19 @@ struct Sink<'a> {
     seen: HashSet<String>,
     entries: Vec<Member>,
     total: u64,
+    single: Option<&'a str>,
 }
 impl Sink<'_> {
+    fn wanted(&self, path: &str) -> bool {
+        if let Some(only) = self.single {
+            return path == only;
+        }
+        self.selection.is_none_or(|names| {
+            names.iter().any(|name| {
+                name == path || path.strip_prefix(name).is_some_and(|r| r.starts_with('/'))
+            })
+        })
+    }
     fn put(&mut self, path: &str, dir: bool, bytes: u64, stream: &mut dyn Read) -> Result<()> {
         self.control.check()?;
         let path = safe_relative(path)?;
@@ -131,12 +173,11 @@ impl Sink<'_> {
             bytes,
         });
         let Some(root) = self.path else { return Ok(()) };
-        if self.selection.is_some_and(|names| {
-            !names.iter().any(|name| {
-                *name == path || path.strip_prefix(name).is_some_and(|r| r.starts_with('/'))
-            })
-        }) {
+        if !self.wanted(&path) {
             return Ok(());
+        }
+        if self.single.is_some() {
+            ensure!(!dir && bytes <= 32 << 20, "解压后可以预览此文件")
         }
         ensure!(self.seen.insert(path.to_lowercase()), "发现重复名称 {path}");
         let target = root.join(&path);
@@ -202,13 +243,28 @@ impl Sink<'_> {
     }
     fn run(&mut self, path: &Path) -> Result<()> {
         let file = File::open(path)?;
+        let pass = password(path);
         match Codec::detect(path)? {
             Codec::Zip => {
                 let mut zip = zip::ZipArchive::new(BufReader::new(file))?;
                 ensure!(zip.len() <= MAX_ENTRIES, "压缩包文件数量过多");
                 for i in 0..zip.len() {
-                    let mut entry = zip.by_index(i)?;
-                    ensure!(!entry.is_symlink(), "压缩包包含符号链接");
+                    let info = zip.by_index_raw(i)?;
+                    ensure!(!info.is_symlink(), "压缩包包含符号链接");
+                    let name = safe_relative(info.name())?;
+                    let encrypted = info.encrypted();
+                    if self.path.is_none() || !self.wanted(&name) {
+                        self.put(&name, info.is_dir(), info.size(), &mut io::empty())?;
+                        continue;
+                    }
+                    drop(info);
+                    let mut entry = if encrypted {
+                        let key = pass.as_ref().context("请点“输入密码”解锁压缩包")?;
+                        zip.by_index_decrypt(i, key.as_bytes())
+                            .context("请检查压缩包密码")?
+                    } else {
+                        zip.by_index(i)?
+                    };
                     self.put(
                         &entry.name().to_owned(),
                         entry.is_dir(),
@@ -220,7 +276,9 @@ impl Sink<'_> {
             Codec::Seven => {
                 let mut a = ArchiveReader::new_with_memory_limit(
                     BufReader::new(file),
-                    Password::empty(),
+                    pass.as_ref()
+                        .map(|key| Password::from(key.as_str()))
+                        .unwrap_or_else(Password::empty),
                     256 * 1024,
                 )?;
                 if self.path.is_none() {
@@ -257,10 +315,34 @@ pub fn inspect(input: &Path, control: &Progress) -> Result<Vec<Member>> {
         seen: HashSet::new(),
         entries: vec![],
         total: 0,
+        single: None,
     };
     sink.run(input)?;
     Ok(sink.entries)
 }
+pub(crate) fn for_preview(
+    input: &Path,
+    member: &str,
+    into: &Path,
+    ctrl: &Progress,
+) -> Result<PathBuf> {
+    let name = safe_relative(member)?;
+    ensure!(!name.is_empty(), "没有选择要预览的文件");
+    let mut sink = Sink {
+        path: Some(into),
+        selection: None,
+        control: ctrl,
+        seen: HashSet::new(),
+        entries: vec![],
+        total: 0,
+        single: Some(&name),
+    };
+    sink.run(input)?;
+    ensure!(sink.seen.len() == 1, "未找到压缩包成员");
+    ctrl.check()?;
+    Ok(into.join(name))
+}
+
 pub fn unpack(
     input: &Path,
     into: &Path,
@@ -277,6 +359,7 @@ pub fn unpack(
         seen: HashSet::new(),
         entries: vec![],
         total: 0,
+        single: None,
     };
     sink.run(input)?;
     ensure!(
@@ -320,6 +403,10 @@ fn add_tar<T: Write>(mut writer: tar::Builder<T>, list: &[Source], ctrl: &Progre
 pub fn pack(paths: &[PathBuf], target: &Path, ctrl: &Progress) -> Result<()> {
     let fmt = Codec::detect(target)?;
     ensure!(fmt != Codec::System, "请选择 zip、7z、tar 或 tar.gz");
+    let list = collect_sources(paths, ctrl)?;
+    write_bundle(fmt, target, list, ctrl)
+}
+fn collect_sources(paths: &[PathBuf], ctrl: &Progress) -> Result<Vec<Source>> {
     let mut names = HashSet::new();
     let mut list = Vec::new();
     let mut queue = paths.to_vec();
@@ -353,6 +440,9 @@ pub fn pack(paths: &[PathBuf], target: &Path, ctrl: &Progress) -> Result<()> {
             });
         }
     }
+    Ok(list)
+}
+fn write_bundle(fmt: Codec, target: &Path, list: Vec<Source>, ctrl: &Progress) -> Result<()> {
     let temp = staging(target)?;
     let tmp = temp.path().join("bundle");
     let file = File::create_new(&tmp)?;

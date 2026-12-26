@@ -21,3 +21,4 @@ pub mod native;
 pub mod preview;
 
 pub mod player;
+pub mod remote;

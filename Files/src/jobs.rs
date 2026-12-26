@@ -109,7 +109,13 @@ pub enum Job {
     Trash(Vec<PathBuf>),
     Restore(Vec<trash::TrashItem>),
     Archive(Vec<PathBuf>, PathBuf),
+    AddToZip {
+        file: PathBuf,
+        sub: String,
+        paths: Vec<PathBuf>,
+    },
     Expand(PathBuf, PathBuf, Option<Vec<String>>),
+    Remote(crate::remote::Transfer),
     Reverse(Undo),
 }
 impl Job {
@@ -123,7 +129,11 @@ impl Job {
             Self::Trash(_) => "移到回收站",
             Self::Restore(_) => "还原",
             Self::Archive(..) => "压缩",
+            Self::AddToZip { .. } => "添加到 ZIP 包",
             Self::Expand(..) => "解压缩",
+            Self::Remote(crate::remote::Transfer::Download { .. }) => "下载",
+            Self::Remote(crate::remote::Transfer::Upload { .. }) => "上传",
+            Self::Remote(crate::remote::Transfer::NewFolder { .. }) => "新建远端文件夹",
             Self::Reverse(_) => "恢复文件操作",
         }
     }
@@ -141,6 +151,7 @@ impl Job {
     fn perform(self, control: &Progress, r: &mut Report) -> Result<()> {
         control.check()?;
         match self {
+            Self::Remote(transfer) => transfer.run(control, |p| r.created(p))?,
             Self::Create(path, folder) => {
                 names::validate(
                     path.file_name()
@@ -237,6 +248,10 @@ impl Job {
                 crate::archives::pack(&top_level(inputs)?, &path, control)?;
                 r.created(path)?;
             }
+            Self::AddToZip { file, sub, paths } => {
+                let old = crate::archives::append_zip(&file, &sub, &top_level(paths)?, control)?;
+                r.revised(&file, old)?;
+            }
             Self::Expand(archive, dir, selection) => {
                 crate::archives::unpack(&archive, &dir, selection.as_deref(), control)?;
                 r.created(dir)?;
@@ -258,6 +273,12 @@ impl Job {
                             move_path(&stamp.path, to, control)?;
                             r.moved(&stamp.path, to)?;
                             control.finish_one();
+                        }
+                        Inverse::Zip(file, backup, old) => {
+                            file.verify()?;
+                            backup.verify()?;
+                            let previous = crate::archives::restore_zip(&file.path, old)?;
+                            r.revised(&file.path, previous)?;
                         }
                         Inverse::Rename(pairs) => {
                             Self::Rename(pairs.clone()).perform(control, r)?
@@ -283,6 +304,7 @@ pub struct Report {
 pub struct Undo(Vec<Inverse>);
 #[derive(Debug, Clone)]
 enum Inverse {
+    Zip(Stamp, Stamp, crate::archives::Revision),
     Trash(Vec<Stamp>),
     Move(Stamp, PathBuf),
     Rename(Vec<(PathBuf, PathBuf)>),
@@ -300,6 +322,14 @@ impl Report {
         } else {
             self.reverse.push(Inverse::Trash(vec![stamp]))
         }
+        Ok(())
+    }
+    fn revised(&mut self, file: &Path, old: crate::archives::Revision) -> Result<()> {
+        self.reverse.push(Inverse::Zip(
+            Stamp::read(file)?,
+            Stamp::read(&old.path())?,
+            old,
+        ));
         Ok(())
     }
     fn moved(&mut self, src: &Path, dst: &Path) -> Result<()> {

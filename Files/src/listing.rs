@@ -299,6 +299,11 @@ impl Request {
                         }
                     }
                 }
+                if !home && !stop.scan.stopped() {
+                    if let Ok(devices) = crate::remote::portable::discover() {
+                        table.entries.extend(devices)
+                    }
+                }
             }
             Place::Recent | Place::Shelf | Place::Tag(_) => {
                 let paths = match &self.place {
@@ -335,6 +340,9 @@ impl Request {
                     entry.bin = Some(record);
                     table.entries.push(entry);
                 }
+            }
+            Place::Remote { key, sub } => {
+                table.entries = crate::remote::list(key, sub, &stop.archive)?;
             }
             Place::Archive { file, sub } => {
                 let prefix = if sub.is_empty() {

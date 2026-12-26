@@ -129,13 +129,14 @@ fn state(p: &Pane, selection: bool) -> Value {
         Place::Folder(path) => json!({"kind":"folder","path":path}),
         Place::Archive { file, sub } => json!({"kind":"archive","path":file,"inside":sub}),
         Place::Tag(s) => json!({"kind":"tag","name":s}),
+        Place::Remote { key, sub } => json!({"kind":"remote","url":format!("{key}{sub}")}),
         p => json!({"kind":format!("{p:?}").to_lowercase()}),
     };
     info["loading"] = json!(p.loading);
     info["view"] = json!(p.layout.view);
     if selection {
         let mut chosen = vec![];
-        if !matches!(p.place(), Place::Archive { .. } | Place::Recycle) {
+        if !p.place().virtual_files() {
             chosen.extend(p.table.chosen.iter().take(4096));
         }
         info["truncated"] = json!(chosen.len() < p.table.chosen.len());

@@ -330,6 +330,70 @@ async fn exercise(h: Handle, root: PathBuf, profile: PathBuf, cx: &mut AsyncApp)
     )
     .await;
     assert_eq!(response["ok"], false);
+    key(h, "ctrl-k", cx);
+    delay(280).await;
+    h.update(cx, |s, _, _| assert!(s.server.is_some())).unwrap();
+    capture(h, &profile, "server", cx);
+    key(h, "escape", cx);
+    delay(150).await;
+    h.update(cx, |s, _, _| assert!(s.server.is_none())).unwrap();
+    let bundle = profile.join("版本记录.zip");
+    archives::pack(
+        &[root.join("项目日志 001.md")],
+        &bundle,
+        &Progress::default(),
+    )
+    .unwrap();
+    h.update(cx, |s, w, cx| {
+        s.navigate(
+            Place::Archive {
+                file: bundle.clone(),
+                sub: String::new(),
+            },
+            w,
+            cx,
+        )
+    })
+    .unwrap();
+    ready(h, 1, cx).await;
+    h.update(cx, |s, _, _| s.pane_mut().table.pick(0, false, false))
+        .unwrap();
+    action(h, Act::Preview, cx);
+    delay(350).await;
+    h.update(cx, |s, _, _| {
+        assert!(
+            s.inspector.preview.text.contains("设计工作室"),
+            "{:?}",
+            s.inspector.preview.note
+        )
+    })
+    .unwrap();
+    key(h, "escape", cx);
+    action(h, Act::ArchiveUnlock, cx);
+    delay(180).await;
+    input(h, "DemoKey.142", cx);
+    delay(140).await;
+    capture(h, &profile, "zip-pass", cx);
+    key(h, "escape", cx);
+    h.update(cx, |s, _, cx| {
+        assert!(s.text.read(cx).committed_text().is_empty());
+        s.submit(
+            Job::AddToZip {
+                file: bundle.clone(),
+                sub: String::new(),
+                paths: vec![root.join("项目日志 002.md")],
+            },
+            cx,
+        )
+    })
+    .unwrap();
+    ready(h, 2, cx).await;
+    delay(260).await;
+    capture(h, &profile, "zip", cx);
+    key(h, "ctrl-z", cx);
+    ready(h, 1, cx).await;
+    key(h, "ctrl-y", cx);
+    ready(h, 2, cx).await;
     let start = Start {
         new_window: true,
         place: Some(Place::Folder(root)),

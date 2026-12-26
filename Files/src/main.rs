@@ -30,6 +30,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+mod archive_ui;
 mod bridge;
 mod browser;
 mod commands;
@@ -42,6 +43,7 @@ mod live;
 mod menus;
 mod operations;
 mod render;
+mod servers;
 
 #[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct Start {
@@ -214,6 +216,7 @@ enum Prompt {
     New(bool),
     Rename(Vec<PathBuf>),
     Archive(Vec<PathBuf>),
+    ArchiveKey(PathBuf),
     Trash(Vec<PathBuf>),
     Workspace,
     TabName(usize),
@@ -448,6 +451,7 @@ struct Browser {
     devices: Vec<(scan::Drive, PathBuf)>,
     popup: Option<Menu>,
     prompt: Option<Prompt>,
+    server: Option<servers::Form>,
     err: String,
     config: Option<Section>,
     progress: bool,

@@ -24,19 +24,26 @@ serde.workspace = true
 serde_json.workspace = true
 winreg.workspace = true
 notify.workspace = true
+percent-encoding = "2.3"
+url = "2.5"
+zeroize = "1"
+tokio = { version = "1", features=["net","io-util","time","fs","rt","macros"] }
+russh = {version = "0.65.2", default-features = false, features=["ring"]}
+russh-sftp = "3"
+reqwest = {version="0.12",default-features=false,features=["blocking","native-tls"]}
 async-channel.workspace = true
 regex.workspace = true
 rayon.workspace = true
 zip.workspace = true
 tar = {version="0.4",default-features=false}
 flate2 = "1"
-sevenz-rust2 = {version="0.25",default-features=false,features=["compress"]}
+sevenz-rust2 = {version="0.25",default-features=false,features=["compress","aes256","deflate","bzip2","ppmd"]}
 trash = {version="5.4",default-features=false,features=["coinit_apartmentthreaded"]}
 tempfile.workspace = true
 quick-xml.workspace = true
 lopdf = {version="0.47", default-features=false}
 encoding_rs = "0.8"
-windows = {workspace = true, features = ["Win32_System_Memory", "Win32_Storage_EnhancedStorage", "Win32_UI_Shell_PropertiesSystem", "Storage", "Storage_Search", "Storage_FileProperties", "Data_Pdf", "Win32_Media_MediaFoundation"]}
+windows = {workspace = true, features = ["Devices_Portable","Win32_System_Memory","Win32_System_Ioctl", "Win32_Storage_EnhancedStorage", "Win32_UI_Shell_PropertiesSystem", "Storage", "Storage_Search", "Storage_FileProperties", "Data_Pdf", "Win32_Media_MediaFoundation"]}
 
 [build-dependencies]
 embed-resource = "3"
