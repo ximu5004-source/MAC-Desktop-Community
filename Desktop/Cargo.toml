@@ -10,6 +10,7 @@ visual-tests = ["gpui_windows/test-support"]
 
 [dependencies]
 desktop-kit.workspace = true
+desktop-files.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 gpui_windows.workspace = true
@@ -31,6 +32,7 @@ image.workspace = true
 windows.workspace = true
 
 [dev-dependencies]
+desktop-kit = { workspace = true, features = ["visual-tests"] }
 windows = { workspace = true, features = ["Win32_System_StationsAndDesktops"] }
 
 [build-dependencies]

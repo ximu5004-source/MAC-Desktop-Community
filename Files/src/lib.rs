@@ -1,0 +1,23 @@
+//! Common discovery path for the file browser and desktop search.
+//! No shell hooks, network requests or background index on app startup.
+pub mod content;
+pub mod item;
+pub mod query;
+pub mod scan;
+pub use item::{Item, Kind};
+pub use query::{Hit, Query};
+pub use scan::{ScanControl, Scope, Search, Summary};
+
+pub mod archives;
+pub mod jobs;
+pub mod names;
+
+pub mod model;
+
+pub mod listing;
+
+pub mod native;
+
+pub mod preview;
+
+pub mod player;

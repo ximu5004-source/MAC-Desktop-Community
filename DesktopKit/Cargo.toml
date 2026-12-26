@@ -9,13 +9,22 @@ publish.workspace = true
 [dependencies]
 raw-window-handle = "0.6"
 anyhow.workspace = true
+async-channel.workspace = true
+tokio = { version = "1", features = ["net","io-util","sync","time","rt","macros"] }
 gpui.workspace = true
 image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+winreg.workspace = true
 unicode-segmentation.workspace = true
-windows = {workspace = true, features = ["Win32_Graphics_Direct2D","Win32_Graphics_Imaging"]}
+windows = {workspace = true, features = ["Win32_Graphics_Direct2D","Win32_Graphics_Imaging","Win32_System_Pipes"]}
 windows-collections = "0.3"
 windows-numerics = "0.3"
 windows-core.workspace = true
 
+[features]
+visual-tests = ["windows/Win32_System_StationsAndDesktops"]
+
 [dev-dependencies]
+tempfile.workspace = true
 resvg.workspace = true

@@ -111,7 +111,8 @@ pub fn entries(dir: &Path) -> Vec<Entry> {
 }
 pub fn special_name(p: &str) -> Option<String> {
     unsafe {
-        let obj: IShellItem = SHCreateItemFromParsingName(&desktop_kit::shell::parsing_name(p), None).ok()?;
+        let obj: IShellItem =
+            SHCreateItemFromParsingName(&desktop_kit::shell::parsing_name(p), None).ok()?;
         let name = obj.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?;
         let text = name.to_string().ok();
         CoTaskMemFree(Some(name.0.cast()));
@@ -161,9 +162,15 @@ pub(crate) struct Applications {
 /// the installed-app filter, which also removes duplicate executable targets.
 pub(crate) fn applications() -> Applications {
     let mut entries = crate::catalog::discover();
-    for (name,tool) in [("活动监视器",activity_exe()),("文件管理器",manager_exe())]{
-        if let Some(exe)=tool {
-            entries.push(Entry{name:name.into(),path:exe.to_string_lossy().into_owned()});
+    for (name, tool) in [
+        ("活动监视器", activity_exe()),
+        ("文件管理器", manager_exe()),
+    ] {
+        if let Some(exe) = tool {
+            entries.push(Entry {
+                name: name.into(),
+                path: exe.to_string_lossy().into_owned(),
+            });
         }
     }
     let mut aliases = std::collections::HashMap::new();
@@ -221,40 +228,30 @@ pub(crate) fn applications() -> Applications {
     entries.sort_by_cached_key(|e| e.name.to_lowercase());
     Applications { entries, aliases }
 }
-pub fn find(query: &str) -> Result<Vec<Entry>, String> {
-    if windows_files() {
-        return Ok(Vec::new());
+pub fn find(
+    query: &str,
+    control: &desktop_files::ScanControl,
+) -> Result<(Vec<Entry>, bool), String> {
+    use desktop_files::{Query, Scope, Search};
+    if windows_files() || control.stopped() {
+        return Ok((Vec::new(), false));
     }
-    use std::{io::Write, os::windows::process::CommandExt, process::Stdio};
-    let mut cmd = Command::new(manager_exe().ok_or("文件管理器未安装")?);
-    let mut child = cmd
-        .args(["--api", "-"])
-        .creation_flags(0x08000000)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    let req = serde_json::json!({"v":1,"cmd":"search","query":query,"limit":6});
-    if let Some(mut writer) = child.stdin.take() {
-        let _ = writer.write_all(req.to_string().as_bytes());
-    }
-    let r = child.wait_with_output().map_err(|e| e.to_string())?;
-    let reply: serde_json::Value = serde_json::from_slice(&r.stdout).map_err(|e| e.to_string())?;
-    let items = reply["hits"].as_array().ok_or("文件索引当前不可用")?;
-    Ok(items
-        .iter()
-        .filter_map(|v| {
-            let path = v["path"].as_str()?;
-            if !Path::new(path).is_absolute() {
-                return None;
-            }
+    let q = Query::parse(query).map_err(|e| e.to_string())?;
+    let search = Search::new(&desktop_files::scan::home(), Scope::Computer, q)
+        .with_deadline(std::time::Duration::from_millis(650))
+        .with_limit(1000);
+    let (hits, status) = search.best(6, control);
+    let entries = hits
+        .into_iter()
+        .filter_map(|item| {
+            let path = item.path.to_str()?.to_owned();
             Some(Entry {
-                name: label(path),
-                path: path.into(),
+                name: item.name,
+                path,
             })
         })
-        .collect())
+        .collect();
+    Ok((entries, status.incomplete))
 }
 pub const ACTIVITY: &str = "macdesktop:activity";
 
@@ -274,16 +271,18 @@ pub(crate) fn windows_tasks() -> bool {
 
 /// Resolve tools beside the desktop executable. Never search a user's
 /// current directory or PATH for a similarly named program.
-fn bundled(name:&str)->Option<PathBuf>{
-    let exe=std::env::current_exe().ok()?.parent()?.join(name);
+fn bundled(name: &str) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?.parent()?.join(name);
     exe.is_file().then_some(exe)
 }
-pub fn activity_exe()->Option<PathBuf>{bundled("desktop-activity.exe")}
-pub fn manager_exe()->Option<PathBuf>{bundled("desktop-files.exe")}
-fn manager_window(exe:&Path)->Command{
-    let mut cmd=Command::new(exe);
-    cmd.arg("--new-window");
-    cmd
+pub fn activity_exe() -> Option<PathBuf> {
+    bundled("desktop-activity.exe")
+}
+pub fn manager_exe() -> Option<PathBuf> {
+    bundled("desktop-files.exe")
+}
+fn manager_window(exe: &Path) -> Command {
+    Command::new(exe)
 }
 fn explorer_target(path: Option<&str>, query: Option<&str>) -> String {
     if let Some(query) = query.filter(|q| !q.is_empty()) {
@@ -387,7 +386,8 @@ fn open_with_mask(path: &str, mask: u32) -> Result<(), String> {
         if windows_tasks() {
             return execute_native("taskmgr.exe", mask);
         }
-        let exe = activity_exe().ok_or("没有找到随桌面提供的 desktop-activity.exe，请检查安装目录。")?;
+        let exe =
+            activity_exe().ok_or("没有找到随桌面提供的 desktop-activity.exe，请检查安装目录。")?;
         let mut cmd = Command::new(&exe);
         if let Some(parent) = exe.parent() {
             cmd.current_dir(parent);
@@ -420,7 +420,9 @@ fn open_with_mask(path: &str, mask: u32) -> Result<(), String> {
             .as_ref()
             .is_some_and(|(target, args)| !args && system_explorer(target))
         || is_manager(path)
-        || link.as_ref().is_some_and(|(target,has_args)|!has_args && is_manager(target))
+        || link
+            .as_ref()
+            .is_some_and(|(target, has_args)| !has_args && is_manager(target))
     {
         return file_manager(None, None);
     }
@@ -479,14 +481,21 @@ pub fn reveal(path: &str) -> Result<(), String> {
         // An absolute PIDL with no children selects this item in its parent.
         unsafe {
             let mut pidl = std::ptr::null_mut();
-            SHParseDisplayName(&desktop_kit::shell::parsing_name(file), None, &mut pidl, 0, None)
-                .map_err(|e| format!("无法定位文件，{e}"))?;
+            SHParseDisplayName(
+                &desktop_kit::shell::parsing_name(file),
+                None,
+                &mut pidl,
+                0,
+                None,
+            )
+            .map_err(|e| format!("无法定位文件，{e}"))?;
             let result = SHOpenFolderAndSelectItems(pidl, None, 0);
             CoTaskMemFree(Some(pidl.cast()));
             return result.map_err(|e| format!("无法打开文件所在位置，{e}"));
         }
     }
-    let exe = manager_exe().ok_or("未找到内置文件管理器，请将 desktop-files.exe 放在桌面程序旁。")?;
+    let exe =
+        manager_exe().ok_or("未找到内置文件管理器，请将 desktop-files.exe 放在桌面程序旁。")?;
     manager_window(&exe)
         .arg("--select")
         .arg(path)
@@ -495,8 +504,15 @@ pub fn reveal(path: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 pub fn windows_properties(path: &str) -> Result<(), String> {
-    if unsafe { SHObjectProperties(None, SHOP_FILEPATH, &desktop_kit::shell::parsing_name(path), PCWSTR::null()) }
-        .as_bool()
+    if unsafe {
+        SHObjectProperties(
+            None,
+            SHOP_FILEPATH,
+            &desktop_kit::shell::parsing_name(path),
+            PCWSTR::null(),
+        )
+    }
+    .as_bool()
     {
         Ok(())
     } else {
@@ -1103,7 +1119,11 @@ mod tests {
         let path = Path::new(r"C:\Desktop Preview\desktop-files.exe");
         let cmd = manager_window(path);
         assert_eq!(cmd.get_program(), path);
-        assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["--new-window"]);
+        assert_eq!(
+            cmd.get_args().count(),
+            0,
+            "reuse or detach follows the file manager preference"
+        );
     }
     #[test]
     fn only_folder_windows_can_close_on_start() {

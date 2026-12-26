@@ -199,6 +199,7 @@ struct Desktop {
     hits: Vec<Entry>,
     search_status: String,
     search_generation: u64,
+    search_control: desktop_files::ScanControl,
     modes: Vec<display::Mode>,
     chosen: Option<display::Mode>,
     trial: Option<display::Trial>,
@@ -508,6 +509,7 @@ impl Desktop {
             hits: Vec::new(),
             search_status: String::new(),
             search_generation: 0,
+            search_control: Default::default(),
             modes: vec![],
             chosen: None,
             trial: None,
@@ -990,6 +992,7 @@ impl Desktop {
             self.favorites = self.layout.launch_personal;
             self.launch = launch::State::default();
         }
+        self.search_control.cancel();
         self.search_generation += 1;
         self.hits.clear();
         self.search_status.clear();
@@ -1273,7 +1276,10 @@ impl Desktop {
         self.sync_monitor(cx);
     }
     fn preview_search(&mut self, cx: &mut Context<Self>) {
+        self.search_control.cancel();
         self.search_generation += 1;
+        self.search_control = Default::default();
+        let control = self.search_control.clone();
         let sequence = self.search_generation;
         self.hits.clear();
         self.search_status.clear();
@@ -1293,15 +1299,17 @@ impl Desktop {
                 return;
             }
             let result = cx
-                .background_spawn(async move { shell::find(&query) })
+                .background_spawn(async move { shell::find(&query, &control) })
                 .await;
             let _ = weak.update(cx, |d, cx| {
                 if d.search_generation != sequence {
                     return;
                 }
                 match result {
-                    Ok(items) => {
-                        d.search_status = if items.is_empty() {
+                    Ok((items, incomplete)) => {
+                        d.search_status = if items.is_empty() && incomplete {
+                            "按回车在文件管理器中继续搜索".into()
+                        } else if items.is_empty() {
                             "没有找到匹配的文件".into()
                         } else {
                             "按回车在文件管理器中查看全部结果".into()
