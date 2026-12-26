@@ -48,6 +48,14 @@ impl Monitor {
         op: impl FnOnce() -> Result<String> + Send + 'static,
         cx: &mut Cx,
     ) {
+        self.background_result(op, |_, msg| msg, cx)
+    }
+    fn background_result<T: Send + 'static>(
+        &mut self,
+        op: impl FnOnce() -> Result<T> + Send + 'static,
+        apply: impl FnOnce(&mut Self, T) -> String + 'static,
+        cx: &mut Cx,
+    ) {
         if self.working {
             return;
         }
@@ -60,7 +68,10 @@ impl Monitor {
             let _ = weak.update(cx, |s, cx| {
                 s.working = false;
                 match result {
-                    Ok(msg) => s.toast(msg, false, cx),
+                    Ok(value) => {
+                        let msg = apply(s, value);
+                        s.toast(msg, false, cx)
+                    }
                     Err(e) => s.error(e, cx),
                 }
                 s.refresh(cx)
@@ -84,6 +95,30 @@ impl Monitor {
             ),
             Confirm::Tasks(ids, op) => self.background(move || operate::batch(&ids, op), cx),
             Confirm::Startup(item) => self.background(move || startup::toggle(&item), cx),
+            Confirm::RemoveStartup(item) => self.background_result(
+                move || startup::remove(&item),
+                |s, entry| {
+                    if s.sys.removed.len() == 20 {
+                        s.sys.removed.remove(0);
+                    }
+                    s.sys.removed.push(Arc::new(entry));
+                    s.sys.start_key = None;
+                    "启动项已移除，可在「已移除」中恢复".into()
+                },
+                cx,
+            ),
+            Confirm::RestoreStartup(i) => {
+                if let Some(record) = self.sys.removed.get(i).cloned() {
+                    self.background_result(
+                        move || record.restore(),
+                        move |s, ()| {
+                            s.sys.removed.remove(i);
+                            "启动项已恢复".into()
+                        },
+                        cx,
+                    )
+                }
+            }
             Confirm::Service(s, act) => self.background(move || services::change(&s, act), cx),
             Confirm::Disconnect(e) => self.background(
                 move || connections::disconnect(e.socket, e.owner.context("应用已退出")?),

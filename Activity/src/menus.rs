@@ -289,6 +289,16 @@ impl Monitor {
                         cx,
                     )
                 }
+                if item.can_remove() {
+                    let target = item.clone();
+                    items.add(
+                        "移除启动项…",
+                        Icon::Trash,
+                        false,
+                        move |s, w, cx| s.ask(Confirm::RemoveStartup(target.clone()), w, cx),
+                        cx,
+                    )
+                }
                 items.add(
                     "系统启动应用",
                     Icon::External,

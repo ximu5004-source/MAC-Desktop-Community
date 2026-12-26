@@ -121,6 +121,19 @@ impl Entry {
             _ => "当前账户",
         }
     }
+    pub fn can_remove(&self) -> bool {
+        self.enabled.is_some()
+            && !self.key.is_empty()
+            && !self.key.contains('\0')
+            && matches!(
+                self.source,
+                Source::Classic {
+                    user: true,
+                    kind: "Run",
+                    ..
+                }
+            )
+    }
     pub fn can_edit(&self, elevated: bool) -> bool {
         self.enabled.is_some()
             && match self.source {
@@ -180,6 +193,9 @@ fn view(kind: &str) -> u32 {
         KEY_WOW64_64KEY
     }
 }
+fn command_revision(value: &winreg::RegValue<'_>) -> u64 {
+    fingerprint((value.vtype.clone() as isize, value.bytes.as_ref()))
+}
 fn executable(value: &winreg::RegValue<'_>) -> Option<PathBuf> {
     use winreg::types::FromRegValue;
     let raw = String::from_reg_value(value).ok()?;
@@ -233,7 +249,7 @@ fn classic(catalog: &mut Catalog, user: bool, kind: &'static str) -> Result<()> 
         let run = hive.open_subkey_with_flags(RUN, KEY_READ | view(kind))?;
         for (name, v) in run.enum_values().flatten() {
             if !name.is_empty() && matches!(v.vtype, REG_SZ | REG_EXPAND_SZ) {
-                add(name, fingerprint(v.bytes.as_ref()), executable(&v))
+                add(name, command_revision(&v), executable(&v))
             }
         }
     }
@@ -258,7 +274,7 @@ fn toggle_classic(root: &RegKey, item: &Entry, next: bool) -> Result<()> {
         let current = root
             .open_subkey_with_flags(RUN, KEY_QUERY_VALUE | view(kind))?
             .get_raw_value(&item.key)?;
-        fingerprint(current.bytes.as_ref())
+        command_revision(&current)
     };
     ensure!(
         current == stamp && approved::state(root, kind, &item.key) == item.enabled,
@@ -542,6 +558,178 @@ pub fn toggle(item: &Entry) -> Result<String> {
         item.title
     ))
 }
+// Avoid serialising, displaying, or logging command arguments. The restore
+// record lives only in the current monitor instance.
+pub struct Removed {
+    key: String,
+    command: winreg::RegValue<'static>,
+    approval: Option<winreg::RegValue<'static>>,
+}
+impl Removed {
+    pub fn name(&self) -> &str {
+        &self.key
+    }
+    pub fn enabled(&self) -> bool {
+        approved::decode(self.approval.as_ref()) == Some(true)
+    }
+    pub fn restore(&self) -> Result<()> {
+        let tx = winreg::transaction::Transaction::new()?;
+        restore_record(&root(true), &tx, self)?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+fn absent<T>(v: std::io::Result<T>) -> Result<Option<T>> {
+    match v {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+fn startup_approval(
+    hive: &RegKey,
+    tx: &winreg::transaction::Transaction,
+    name: &str,
+) -> Result<Option<winreg::RegValue<'static>>> {
+    let Some(k) = absent(hive.open_subkey_transacted_with_flags(
+        format!(r"{}\Run", approved::APPROVED),
+        tx,
+        KEY_QUERY_VALUE | KEY_WOW64_64KEY,
+    ))?
+    else {
+        return Ok(None);
+    };
+    absent(k.get_raw_value(name))
+}
+fn take_record(
+    hive: &RegKey,
+    tx: &winreg::transaction::Transaction,
+    item: &Entry,
+) -> Result<Removed> {
+    ensure!(item.can_remove(), "只支持移除当前用户的注册表启动项");
+    let Source::Classic { revision, .. } = item.source else {
+        bail!("不支持此类型")
+    };
+    let run = hive.open_subkey_transacted_with_flags(
+        RUN,
+        tx,
+        KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_WOW64_64KEY,
+    )?;
+    let command = run
+        .get_raw_value(&item.key)
+        .context("找不到启动项，请刷新")?;
+    let approval = startup_approval(hive, tx, &item.key)?;
+    ensure!(
+        matches!(command.vtype, REG_SZ | REG_EXPAND_SZ)
+            && command_revision(&command) == revision
+            && approved::decode(approval.as_ref()) == item.enabled,
+        "启动项或启用状态已更改，请刷新"
+    );
+    ensure!(command.bytes.len() <= 64 * 1024, "启动命令过长，无法暂存");
+    run.delete_value(&item.key)?;
+    ensure!(
+        absent(run.get_raw_value(&item.key))?.is_none(),
+        "无法确认移除结果"
+    );
+    Ok(Removed {
+        key: item.key.clone(),
+        command,
+        approval,
+    })
+}
+fn restore_record(
+    hive: &RegKey,
+    tx: &winreg::transaction::Transaction,
+    item: &Removed,
+) -> Result<()> {
+    let run = hive.open_subkey_transacted_with_flags(
+        RUN,
+        tx,
+        KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_WOW64_64KEY,
+    )?;
+    ensure!(
+        absent(run.get_raw_value(&item.key))?.is_none(),
+        "已有同名启动项，未覆盖"
+    );
+    ensure!(
+        startup_approval(hive, tx, &item.key)? == item.approval,
+        "Windows 启动状态已更改，未恢复"
+    );
+    run.set_raw_value(&item.key, &item.command)?;
+    ensure!(
+        run.get_raw_value(&item.key)? == item.command,
+        "无法确认恢复结果"
+    );
+    Ok(())
+}
+pub fn remove(item: &Entry) -> Result<Removed> {
+    let tx = winreg::transaction::Transaction::new()?;
+    let record = take_record(&root(true), &tx, item)?;
+    tx.commit()?;
+    Ok(record)
+}
+
+#[test]
+#[ignore = "a synthetic user root rolled back without registering a login program"]
+fn live_remove_undo() {
+    use winreg::transaction::Transaction;
+    let t = Transaction::new().unwrap();
+    let hive = root(true);
+    let name = format!(r"Software\ActivityRemoveTest-{}", std::process::id());
+    assert!(hive.open_subkey(&name).is_err());
+    {
+        let (base, _) = hive.create_subkey_transacted(&name, &t).unwrap();
+        let (run, _) = base.create_subkey_transacted(RUN, &t).unwrap();
+        let key = "办公 · 测试";
+        run.set_value(key, &r#""%TEMP%\业务 程序.exe" --test"#)
+            .unwrap();
+        let mut raw = run.get_raw_value(key).unwrap();
+        raw.vtype = REG_EXPAND_SZ;
+        run.set_raw_value(key, &raw).unwrap();
+        let mut entry = Entry {
+            title: key.into(),
+            key: key.into(),
+            enabled: Some(true),
+            target: None,
+            source: Source::Classic {
+                user: true,
+                kind: "Run",
+                revision: command_revision(&raw),
+            },
+        };
+        assert!(entry.can_remove());
+        approved::set(&base, "Run", key, false).unwrap();
+        assert!(take_record(&base, &t, &entry).is_err());
+        entry.enabled = Some(false);
+        let undo = take_record(&base, &t, &entry).unwrap();
+        assert!(!undo.enabled());
+        assert!(run.get_raw_value(key).is_err());
+        run.set_value(key, &"other").unwrap();
+        assert!(restore_record(&base, &t, &undo).is_err());
+        assert_eq!(run.get_value::<String, _>(key).unwrap(), "other");
+        run.delete_value(key).unwrap();
+        restore_record(&base, &t, &undo).unwrap();
+        assert!(run.get_raw_value(key).unwrap() == raw);
+        assert_eq!(approved::state(&base, "Run", key), Some(false));
+        let undo = take_record(&base, &t, &entry).unwrap();
+        approved::set(&base, "Run", key, true).unwrap();
+        assert!(restore_record(&base, &t, &undo).is_err());
+        assert!(run.get_raw_value(key).is_err());
+        entry.source = Source::Classic {
+            user: false,
+            kind: "Run",
+            revision: 0,
+        };
+        assert!(!entry.can_remove());
+        assert!(take_record(&base, &t, &entry).is_err());
+    }
+    t.rollback().unwrap();
+    assert!(hive.open_subkey(&name).is_err());
+    eprintln!(
+        "Remove and undo preserved type and approval, refused stale, occupied, changed and machine cases"
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -623,7 +811,7 @@ mod tests {
         let (run, _) = base.create_subkey_transacted(RUN, &t).unwrap();
         let key = "测试程序";
         run.set_value(key, &"fake.exe").unwrap();
-        let stamp = fingerprint(run.get_raw_value(key).unwrap().bytes.as_ref());
+        let stamp = command_revision(&run.get_raw_value(key).unwrap());
         let mut entry = Entry {
             title: key.into(),
             key: key.into(),

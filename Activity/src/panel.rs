@@ -35,6 +35,8 @@ impl Monitor {
             }
             Confirm::Startup(e)=>(format!("{}启动项目",if e.enabled==Some(true){"停用"}else{"启用"}),
                 format!("{}  ·  {}\n{}",e.scope(),e.kind(),e.title),false),
+            Confirm::RemoveStartup(e)=>("从登录启动项中移除？".into(),format!("「{}」将从当前账户的启动列表移除。应用和文件仍会保留。可在活动监视器退出前从「已移除」中恢复。",e.title),true),
+            Confirm::RestoreStartup(i)=>("恢复启动项？".into(),self.sys.removed.get(*i).map(|e|format!("「{}」将恢复到当前账户，状态为{}。同名项目不会被覆盖。",e.name(), if e.enabled(){"已启用"}else{"已停用"})).unwrap_or_else(||"此记录已失效。".into()),false),
             Confirm::Disconnect(e)=>("断开网络连接".into(),format!("{} 的数据传输可能中断，应用可再次建立连接。\n{}   →   {}",e.app,e.socket.local,e.socket.remote.unwrap()),true),
             Confirm::Clear=>("清除历史记录".into(),"清除内存和本机保存的全部性能历史。已导出的表格会保留。采样会继续。".into(),true),
             Confirm::Defaults=>("恢复默认设置".into(),"外观、关注列表、快捷键与应用规则会重置。保留现有历史文件和系统启动项。".into(),true),
@@ -76,6 +78,8 @@ impl Monitor {
                             Confirm::CloseWindow(_) => "请求关闭",
                             Confirm::Tasks(_, Operation::End) => "结束进程",
                             Confirm::Clear => "清除",
+                            Confirm::RemoveStartup(_) => "移除",
+                            Confirm::RestoreStartup(_) => "恢复",
                             Confirm::Stdio => "允许读取",
                             _ => "确认",
                         },
@@ -638,6 +642,44 @@ impl Monitor {
             Panel::Endpoint(e) => ("连接", self.connection_controls(e, cx)),
             Panel::Locks(name) => ("文件占用", self.file_locks(name, cx)),
             Panel::Columns => ("进程列", self.columns(cx)),
+            Panel::RemovedLogins => {
+                let mut list = sheet_contents("recent-logins").gap(px(5.));
+                for (i, item) in self.sys.removed.iter().enumerate().rev() {
+                    list = list.child(
+                        row()
+                            .w_full()
+                            .flex_none()
+                            .py(px(5.))
+                            .gap(px(12.))
+                            .child(
+                                strong(item.name().to_string())
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate(),
+                            )
+                            .child(quiet(if item.enabled() {
+                                "已启用"
+                            } else {
+                                "已停用"
+                            }))
+                            .child(Button::new(("restore-login", i), "恢复…").on_click(
+                                cx.listener(move |s, _, w, cx| {
+                                    s.ask(Confirm::RestoreStartup(i), w, cx)
+                                }),
+                            )),
+                    );
+                }
+                (
+                    "已移除的启动项",
+                    column()
+                        .gap(px(9.))
+                        .min_h_0()
+                        .child(explanatory(
+                            "仅保留当前会话最近移除的 20 项。退出活动监视器后无法在这里恢复。",
+                        ))
+                        .child(list.max_h(px(200.))),
+                )
+            }
             Panel::Run => ("运行新任务", self.run_card(w, cx)),
             Panel::Bind { key, error, .. } => {
                 ("更改全局快捷键", self.binding_card(*key, *error, cx))

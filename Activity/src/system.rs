@@ -524,6 +524,27 @@ impl Monitor {
     pub(super) fn system_page(&self, cx: &mut Cx) -> Div {
         let idx = self.page.index();
         let mut page = column().flex_1().child(self.system_toolbar(cx));
+        if self.page == Page::Startup && !self.sys.removed.is_empty() {
+            page = page.child(
+                row()
+                    .px(px(16.))
+                    .pb(px(8.))
+                    .gap(px(10.))
+                    .w_full()
+                    .child(quiet("退出活动监视器前可恢复移除的启动项"))
+                    .child(space())
+                    .child(
+                        Button::new(
+                            "deleted-logins",
+                            format!("已移除 ({})", self.sys.removed.len()),
+                        )
+                        .icon(Icon::Undo)
+                        .on_click(
+                            cx.listener(|s, _, w, cx| s.present(Panel::RemovedLogins, w, cx)),
+                        ),
+                    ),
+            );
+        }
         let (count, note) = match self.page {
             Page::Services => (self.sys.service_rows.len(), None),
             Page::Startup => (self.sys.start_rows.len(), self.sys.startup.warnings.first()),

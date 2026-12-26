@@ -479,6 +479,34 @@ async fn exercise(h: Handle, path: &Path, cx: &mut AsyncApp) {
                     })
                     .unwrap();
                 }
+                h.update(cx, |s, w, cx| {
+                    let fixture = Entry {
+                        title: "日程 · 界面测试".into(),
+                        key: format!("Synthetic-{}", std::process::id()),
+                        enabled: Some(true),
+                        source: startup::Source::Classic {
+                            user: true,
+                            kind: "Run",
+                            revision: 0,
+                        },
+                        target: None,
+                    };
+                    s.popup(Menu::Startup(fixture), point(px(300.), px(224.)), w, cx)
+                })
+                .unwrap();
+                wait(260).await;
+                click(h, 380., 301., MouseButton::Left, cx);
+                until!(|s: &Monitor| matches!(
+                    s.panel,
+                    Some(Panel::Confirm(Confirm::RemoveStartup(_)))
+                ));
+                shot(h, path, "remove-login", cx);
+                key(h, "escape", cx);
+                wait(200).await;
+                h.update(cx, |s, _, _| {
+                    assert!(s.panel.is_none() && s.sys.removed.is_empty() && !s.working)
+                })
+                .unwrap();
             }
             Page::Connections => h
                 .update(cx, |s, _, _| assert!(!s.sys.endpoints.is_empty()))
