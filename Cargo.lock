@@ -1518,7 +1518,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-activity"
-version = "1.1.0-preview.1"
+version = "1.1.0-preview.2"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1543,7 +1543,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-files"
-version = "1.1.0-preview.1"
+version = "1.1.0-preview.2"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1586,7 +1586,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-kit"
-version = "1.1.0-preview.1"
+version = "1.1.0-preview.2"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -3753,7 +3753,7 @@ checksum = "ef1d73c59a56771343712b22ea5615092c612c16ba291c0979e3105dfeec4890"
 
 [[package]]
 name = "mac-desktop"
-version = "1.1.0-preview.1"
+version = "1.1.0-preview.2"
 dependencies = [
  "base64 0.22.1",
  "chrono",

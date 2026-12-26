@@ -250,7 +250,12 @@ impl Desktop {
             match opened {
                 Ok(h) => {
                     let _ = h.update(cx, |_, w, _| activate(w));
-                    desktop.update(cx, |d, cx| d.select_page(d.page, cx));
+                    desktop.update(cx, |d, cx| {
+                        d.select_page(d.page, cx);
+                        // Settings is a client of this process, so no external
+                        // task-created event will invalidate the monitor Docks.
+                        cx.emit(Redraw::Dock(None));
+                    });
                 }
                 Err(e) => {
                     crate::diagnostics::error("window.settings", "open_failed");
@@ -271,8 +276,11 @@ impl Render for SettingsWindow {
         crate::diagnostics::View::Settings.record(true);
         #[cfg(test)]
         FRAMES.set(FRAMES.get() + 1);
-        self.corners
-            .sync(w, WindowBackgroundAppearance::Transparent);
+        self.corners.sync(
+            w,
+            WindowBackgroundAppearance::Transparent,
+            glass::window_radius(w),
+        );
         glass::begin(w, None, cx);
         let t = motion::enter("settings-window-in", 165, w, cx);
         let reveal = motion::curve(t, 0.18, 0.82, 0.24, 1.);

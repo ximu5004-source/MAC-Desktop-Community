@@ -2,8 +2,8 @@
 # Run only named, isolated UI scenarios. Never start the entire ignored test set.
 [CmdletBinding()]
 param(
-    [ValidateSet('Island','Launcher','Workload','Files','Activity','Radios','Render','Package')]
-    [string[]]$Scenario = @('Island', 'Launcher', 'Workload', 'Files', 'Activity', 'Radios', 'Render'),
+    [ValidateSet('Island','Launcher','Workload','Files','Activity','Settings','Radios','Render','Package')]
+    [string[]]$Scenario = @('Island', 'Launcher', 'Workload', 'Files', 'Activity', 'Settings', 'Radios', 'Render'),
     [string]$PackageDirectory
 )
 $ErrorActionPreference = 'Stop'
@@ -23,6 +23,7 @@ $plan = @{
     Launcher = @('mac-desktop', $surface, 'LAUNCH_DRAG')
     Workload = @('mac-desktop', $surface, '')
     Files    = @('desktop-files', 'live::live_files', '')
+    Settings = @('mac-desktop', $surface, 'PRESENTATION')
     Activity = @('desktop-activity', 'live::live_activity', '')
     Radios   = @('mac-desktop', 'controls::radios::tests::wireless_windows', '')
     Render   = @('mac-desktop', 'render_stress::live_rendered_launchpad_cycles', '')
@@ -34,8 +35,9 @@ $evidence = @{
     Island   = @('Restored three private HWNDs', 'island tasks tab=true', 'independent 5s read times')
     Launcher = @('launch_drag group=true append=true')
     Workload = @('with_surfaces_document_files_verified=128', 'dock_pinned_restore samples=')
-    Files    = @('File shortcuts distinct from desktop', 'text_preview=zip-reopen', 'RPC resumed minimized window')
-    Activity = @('Settings links: six routes', '12 queries verified', '9 pages / 5 metrics')
+    Files    = @('File shortcuts distinct from desktop', 'text_preview=zip-reopen', 'RPC resumed minimized window','window-corners Files maximized=true','window-corners Files maximized=false')
+    Settings = @('window-corners Settings maximized=true','window-corners Settings maximized=false','presentation page=accessibility changed=false persisted=true','wallpaper queue: two images')
+    Activity = @('Settings links: six routes', '12 queries verified', '9 pages / 5 metrics','window-corners Activity maximized=true','window-corners Activity maximized=false')
     Radios   = @('network editor: popup + settings')
     Render   = @('launch_view round=', 'launch_switch_search_clear=12', 'idle_launch_renders_per_2s=')
     Package  = @('packaged_preview panel=--settings', 'packaged_preview panel=--files', 'packaged_preview panel=--activity')
@@ -77,7 +79,7 @@ try {
         if (Test-Path -LiteralPath $env:MAC_DESKTOP_PROFILE) { throw '拒绝复用测试配置' }
         if ($mode) { [Environment]::SetEnvironmentVariable("MAC_DESKTOP_$($mode)_ONLY", '1', 'Process') }
         if ($name -eq 'Package') { $env:MAC_DESKTOP_PREVIEW_BIN = Join-Path $PackageDirectory 'mac-desktop.exe' }
-        if ($name -eq 'Island') { $env:MAC_DESKTOP_CAPTURE_CAP = '1' }
+        if ($name -in 'Island','Settings') { $env:MAC_DESKTOP_CAPTURE_CAP = '1' }
         if ($name -eq 'Render') {
             $env:MAC_DESKTOP_FRAME_METRICS = '1'
             $env:MAC_DESKTOP_RENDER_ROUNDS = '8'

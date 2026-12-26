@@ -90,6 +90,7 @@ foreach ($binary in 'mac-desktop.exe','desktop-files.exe','desktop-activity.exe'
     'start "" "%~dp0mac-desktop.exe" --preview --preserve-explorer --keep-taskbar --launchpad'
 ) | Set-Content -LiteralPath (Join-Path $payload '预览启动台.cmd') -Encoding ascii
 Copy-Item -LiteralPath (Join-Path $root 'docs\guide.md') -Destination (Join-Path $payload '使用说明.md')
+Copy-Item -LiteralPath (Join-Path $desktop 'assets/MacTahoe') -Destination $payload -Recurse
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $payload 'LICENSE.txt')
 foreach ($notice in 'LICENSING.md','UPSTREAM.md') {
     Copy-Item -LiteralPath (Join-Path $root $notice) -Destination $payload

@@ -2011,6 +2011,19 @@ unsafe extern "system" fn window_procedure(
     result
 }
 
+/// Clip a transparent client surface after all child layers have been drawn.
+/// Radius is in physical pixels. A zero radius restores the rectangular client.
+pub fn set_window_corner_radius(hwnd: isize, radius: f32) -> bool {
+    if let Some(window) = window_from_hwnd(HWND(hwnd as _))
+        && let Ok(mut renderer) = window.state.renderer.try_borrow_mut()
+        && radius.is_finite()
+    {
+        renderer.surface_radius = radius.max(0.0);
+        return true;
+    }
+    false
+}
+
 /// Arke: lets mouse input through a popup (`WindowKind::AnchoredPopup`) to the window below it in
 /// this thread, as while a closed menu fades out, or stops letting it through. `hwnd` is the
 /// popup's window handle; other windows are left alone.

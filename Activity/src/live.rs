@@ -38,6 +38,7 @@ type Handle = WindowHandle<Monitor>;
 fn shot(h: Handle, path: &Path, name: &str, cx: &mut AsyncApp) {
     h.update(cx, |s, w, _| {
         let img = w.render_to_image().expect("GPU capture");
+        desktop_kit::test_host::check_frame(w, &img, name);
         eprintln!(
             "{name} {:?}  ·  processes={} selected={} paused={} menu={} sheet={} alerts={}",
             img.dimensions(),
@@ -124,6 +125,8 @@ async fn exercise(h: Handle, path: &Path, cx: &mut AsyncApp) {
     }
     until!(|s: &Monitor| s.frame.tasks.len() > 1 && s.data.timeline.live.len() >= 2);
     shot(h, path, "tasks", cx);
+    desktop_kit::test_host::zoom_cycle(h.into(), cx, "Activity", |w| w.render_to_image().unwrap())
+        .await;
     key(h, "ctrl-n", cx);
     wait(260).await;
     for (i, text) in [

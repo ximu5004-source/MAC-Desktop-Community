@@ -70,10 +70,14 @@ impl Surface {
             self.title = title.into();
             w.set_window_title(title)
         }
-        self.corners
-            .sync(w, WindowBackgroundAppearance::Transparent);
         let flat = w.is_fullscreen() || w.is_maximized();
-        let r = if flat { 0. } else { 18. };
+        let r = if flat {
+            0.
+        } else {
+            (18. * w.scale_factor()).round() / w.scale_factor()
+        };
+        self.corners
+            .sync(w, WindowBackgroundAppearance::Transparent, r);
         let glass = self.sheet.sync(w, r, p.glass);
         let color = if p.graphite {
             rgb(0x323335)

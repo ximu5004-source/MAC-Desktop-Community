@@ -11,7 +11,7 @@
 
 桌面延续 JONA 的 MAC Desktop 项目。以 [Arke](https://github.com/Koimsurai/Arke) 与 [Argus](https://github.com/Ray-lea/Argus) 为功能对照，新应用采用独立的数据结构、交互实现和本地接口。Rust 工作区不把旧版 Arke、Argus 或 MAC UI 的应用库作为编译依赖，安装包也不携带这些程序。保留旧配置中工具名称、路径与搜索别名，以便读取用户的既有选择。旧版本的来源记录见 [1.0.0 组件说明](https://github.com/ximu5004-source/MAC-Desktop-Community/blob/f423374/UPSTREAM.md)。
 
-桌面的夜间模式使用有限的 Windows 数据格式识别，遇到未知格式时拒绝写入。音频默认设备通过 Windows 端点接口切换。两部分均依赖可能随系统更新而变化的 Windows 行为。应用内置图形位于 DesktopKit/assets。外部应用优先读取本机图标。
+桌面的夜间模式使用有限的 Windows 数据格式识别，遇到未知格式时拒绝写入。音频默认设备通过 Windows 端点接口切换。两部分均依赖可能随系统更新而变化的 Windows 行为。应用内置图形位于 DesktopKit/assets。启动台使用 JONA 绘制的 1.0 版 MAC UI 图标。Finder 与系统设置优先读取程序旁的 [MacTahoe 图标](Desktop/assets/MacTahoe/NOTICE.md)，缺少主题时回退到内置图形。外部应用优先读取本机图标。
 
 ## 第三方基础组件
 

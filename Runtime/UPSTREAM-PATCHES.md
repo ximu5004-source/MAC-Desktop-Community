@@ -17,3 +17,9 @@ That directory documents the patches and their licenses in its
 The GPUI components retain the changes to window composition, input dispatch
 and rendering invalidation. The AccessKit project supplies the two license
 files included here. All application views live outside this directory.
+
+
+The Windows renderer has an opt-in final alpha clip for transparent client
+windows. It uses the existing rounded quad shader on four small corner tiles,
+preserving rectangular hit testing for edge resizing. Switching to a maximized
+or fullscreen window removes the clip.

@@ -1564,6 +1564,44 @@ async fn presentation(handle: WindowHandle<Desktop>, cx: &mut AsyncApp) {
         .unwrap();
     wait(950).await;
     let settings = cx.update(|cx| crate::settings_window::handle(cx)).unwrap();
+    #[cfg(feature = "visual-tests")]
+    {
+        desktop_kit::test_host::zoom_cycle(settings.into(), cx, "Settings", |w| {
+            w.render_to_image().unwrap()
+        })
+        .await;
+        if std::env::var_os("MAC_DESKTOP_CAPTURE_CAP").is_some() {
+            handle.update(cx, |d, _, _| d.check_system_tiles()).unwrap();
+            let dock = cx
+                .update(|cx| {
+                    cx.windows()
+                        .into_iter()
+                        .filter_map(|h| h.downcast::<Surface>())
+                        .find(|h| h.read(cx).is_ok_and(|s| s.role == Role::Dock))
+                })
+                .unwrap();
+            dock.update(cx, |_, w, _| {
+                let pixels = w.render_to_image().unwrap();
+                let mut visible = (pixels.width(), pixels.height(), 0, 0);
+                for (x, y, _) in pixels
+                    .enumerate_pixels()
+                    .filter(|(_, _, pixel)| pixel[3] >= 90)
+                {
+                    visible.0 = visible.0.min(x);
+                    visible.1 = visible.1.min(y);
+                    visible.2 = visible.2.max(x + 1);
+                    visible.3 = visible.3.max(y + 1);
+                }
+                let (l, t, r, b) = visible;
+                assert!(r > l && b > t, "Dock has no visible icons");
+                image::imageops::crop_imm(&pixels, l, t, r - l, b - t)
+                    .to_image()
+                    .save(config().parent().unwrap().join("dock-icons.png"))
+                    .unwrap();
+            })
+            .unwrap();
+        }
+    }
     for (page, button, file) in [
         (Page::MenuBar, &SECONDS_SETTINGS, "menu"),
         (Page::Backdrop, &WIDGETS_SETTINGS, "backdrop"),
@@ -1580,6 +1618,7 @@ async fn presentation(handle: WindowHandle<Desktop>, cx: &mut AsyncApp) {
             settings
                 .update(cx, |_, w, _| {
                     let image = w.render_to_image().unwrap();
+                    desktop_kit::test_host::check_frame(w, &image, file);
                     image
                         .save(
                             config()

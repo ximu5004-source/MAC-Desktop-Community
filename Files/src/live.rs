@@ -164,6 +164,7 @@ async fn text_preview(h: Handle, label: &str, cx: &mut AsyncApp) {
 fn capture(h: Handle, path: &Path, name: &str, cx: &mut AsyncApp) {
     h.update(cx, |s, w, _| {
         let pic = w.render_to_image().expect("GPU readback");
+        desktop_kit::test_host::check_frame(w, &pic, name);
         eprintln!(
             "{name} {:?} pane=({},{}) visible={} thumb={}",
             pic.dimensions(),
@@ -1193,6 +1194,22 @@ async fn exercise(h: Handle, root: PathBuf, profile: PathBuf, cx: &mut AsyncApp)
     h.update(cx, |s, _, _| assert_eq!(s.prefs.sidebar_width, 197))
         .unwrap();
     assert_eq!(Settings::load().unwrap().sidebar_width, 197);
+    h.update(cx, |s, w, cx| {
+        s.prefs.look.dark = Some(false);
+        s.refresh_theme(cx);
+        s.go(Place::Home, None, false, w, cx);
+        w.resize(size(px(1575.), px(1073.)));
+    })
+    .unwrap();
+    delay(600).await;
+    action(h, Act::View(View::Icons), cx);
+    delay(350).await;
+    capture(h, &profile, "home", cx);
+    for _ in 0..3 {
+        desktop_kit::test_host::zoom_cycle(h.into(), cx, "Files", |w| w.render_to_image().unwrap())
+            .await;
+    }
+    capture(h, &profile, "home-restored", cx);
     eprintln!(
         "RPC resumed minimized window, opened tab, selected 2, refused invalid command/path, opened detached window"
     );

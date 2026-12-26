@@ -7,10 +7,10 @@ pub const DECORATIONS: WindowDecorations = WindowDecorations::Client;
 
 #[derive(Default)]
 pub struct WindowCorners {
-    last: Option<(isize, bool, bool)>,
+    last: Option<(isize, bool, u32)>,
 }
 impl WindowCorners {
-    pub fn sync(&mut self, w: &Window, background: WindowBackgroundAppearance) {
+    pub fn sync(&mut self, w: &Window, background: WindowBackgroundAppearance, radius: f32) {
         let Ok(handle) = HasWindowHandle::window_handle(w) else {
             return;
         };
@@ -20,11 +20,18 @@ impl WindowCorners {
         let hwnd = HWND(win.hwnd.get() as *mut _);
         let square = w.is_maximized() || w.is_fullscreen();
         let transparent = matches!(background, WindowBackgroundAppearance::Transparent);
-        let key = (win.hwnd.get(), square, transparent);
+        let radius = if square || !transparent {
+            0
+        } else {
+            (radius * w.scale_factor()).round() as u32
+        };
+        let key = (win.hwnd.get(), transparent, radius);
         if self.last == Some(key) {
             return;
         }
-        self.last = Some(key);
+        if gpui_windows::set_window_corner_radius(win.hwnd.get(), radius as f32) {
+            self.last = Some(key);
+        }
         let mode = if square {
             DWMWCP_DONOTROUND
         } else {

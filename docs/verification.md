@@ -1,4 +1,4 @@
-# 1.1.0-preview.1 功能对照与验证
+# 1.1.0-preview.2 功能对照与验证
 
 本页区分已接入、受环境影响和仍有差异的项目。功能对照来自仓库原有的 [Arke 功能说明](https://github.com/ximu5004-source/MAC-Desktop-Community/blob/f423374/Arke/README.zh-CN.md)与 [Argus 功能说明](https://github.com/ximu5004-source/MAC-Desktop-Community/blob/f423374/Argus/README.md)。本分支的工作区、配置、参数和数据文件由三个应用共同维护。旧工具的插件、脚本和私有配置不能直接视为兼容。
 
@@ -52,6 +52,6 @@ Windows 11 x64 的已登录图形会话中，按[构建说明](../README.md)准�
 & '.\tools\Test-Desktop.ps1' -Scenario Package -PackageDirectory 'D:\测试\MAC Desktop'
 ```
 
-默认顺序为 Island、Launcher、Workload、Files、Activity、Radios 和 Render。Files 还检查压缩包内预览在连续取消和重开时是否显示正确正文。Radios 在顶栏与设置中使用模拟网络，检查输入焦点、密码清理和无效输入，不更改连接。Render 切换两种窗口尺寸，检查翻页、搜索清除和空闲重绘。Package 须指向已经解压并且信任的三个可执行文件所在目录。测试核对窗口、选择、还原与场景专属记录。安装器替换、硬件读数、真实聊天通知和服务控制不在这个脚本的范围内。
+默认顺序为 Island、Launcher、Workload、Files、Activity、Settings、Radios 和 Render。Files、Activity、Settings 会检查 GPU 最终画面的四角，包含最大化和恢复原尺寸两种状态。Settings 还检查打开设置时 Dock 的三个内置图标。Files 还检查压缩包内预览在连续取消和重开时是否显示正确正文。Radios 在顶栏与设置中使用模拟网络，检查输入焦点、密码清理和无效输入，不更改连接。Render 切换两种窗口尺寸，检查翻页、搜索清除和空闲重绘。Package 须指向已经解压并且信任的三个可执行文件所在目录。测试核对窗口、选择、还原与场景专属记录。安装器替换、硬件读数、真实聊天通知和服务控制不在这个脚本的范围内。
 
 测试配置、日志和截图留在 `Desktop\target\ui-tests`，画面与日志可能含有本机信息。公开提交前请检查并移除个人内容。普通单元测试不会自动执行这组交互场景。涉及设备、网络、回收站等单独前提的其他测试应按需选择。

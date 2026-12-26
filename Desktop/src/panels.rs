@@ -551,6 +551,19 @@ impl Desktop {
         )
     }
 
+    #[cfg(all(test, feature = "visual-tests"))]
+    pub(crate) fn check_system_tiles(&self) {
+        for icon in [Icon::Folder, Icon::ViewGrid, Icon::Settings] {
+            assert!(
+                self.motion.row.slots.iter().any(|s| s.item.icon == icon
+                    && s.item.path.is_none()
+                    && s.index.is_some()
+                    && s.fraction >= 0.99),
+                "missing built-in Dock tile {icon:?}"
+            );
+        }
+    }
+
     fn dock_items(&self, cx: &App) -> (Vec<DockItem>, usize) {
         let mut items = vec![
             DockItem::new(

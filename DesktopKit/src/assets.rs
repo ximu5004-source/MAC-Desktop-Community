@@ -173,7 +173,7 @@ mod artwork_checks {
             let tree = resvg::usvg::Tree::from_data(data, &Default::default()).unwrap();
             for (edge, top) in [(128_u32, 10_i64), (40, 154), (56, 216)] {
                 let mut output = resvg::tiny_skia::Pixmap::new(edge, edge).unwrap();
-                let factor = edge as f32 / 256.;
+                let factor = edge as f32 / tree.size().width().max(tree.size().height());
                 resvg::render(
                     &tree,
                     resvg::tiny_skia::Transform::from_scale(factor, factor),

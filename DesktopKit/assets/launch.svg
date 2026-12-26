@@ -1,29 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-<defs>
-<clipPath id="tile"><path d="M68 0h120q68 0 68 68v120q0 68-68 68H68Q0 256 0 188V68Q0 0 68 0Z"/></clipPath>
-<linearGradient id="paper" x2="0%" y2="100%"><stop offset="0%" stop-color="#ffffff"/><stop offset="50%" stop-color="#f6faff"/><stop offset="100%" stop-color="#e5e9ef"/></linearGradient>
-<linearGradient id="sq0" x2="100%" y2="100%"><stop offset="0%" stop-color="#ff7852"/><stop offset="100%" stop-color="#ff453f"/></linearGradient>
-<linearGradient id="sq1" x2="100%" y2="100%"><stop offset="0%" stop-color="#7ee759"/><stop offset="100%" stop-color="#17b942"/></linearGradient>
-<linearGradient id="sq2" x2="100%" y2="100%"><stop offset="0%" stop-color="#5cb5ff"/><stop offset="100%" stop-color="#057af9"/></linearGradient>
-<linearGradient id="sq3" x2="100%" y2="100%"><stop offset="0%" stop-color="#ffcc50"/><stop offset="100%" stop-color="#ff8c17"/></linearGradient>
-<linearGradient id="sq4" x2="100%" y2="100%"><stop offset="0%" stop-color="#bf8aff"/><stop offset="100%" stop-color="#7850dc"/></linearGradient>
-<linearGradient id="sq5" x2="100%" y2="100%"><stop offset="0%" stop-color="#ff719f"/><stop offset="100%" stop-color="#ff285f"/></linearGradient>
-<linearGradient id="sq6" x2="100%" y2="100%"><stop offset="0%" stop-color="#70e2ef"/><stop offset="100%" stop-color="#23a0d6"/></linearGradient>
-<linearGradient id="sq7" x2="100%" y2="100%"><stop offset="0%" stop-color="#f6e359"/><stop offset="100%" stop-color="#ffbb28"/></linearGradient>
-<linearGradient id="sq8" x2="100%" y2="100%"><stop offset="0%" stop-color="#98a0b2"/><stop offset="100%" stop-color="#596277"/></linearGradient>
-
-</defs>
-<g clip-path="url(#tile)">
-<rect width="256" height="256" fill="url(#paper)"/>
-<rect x="29" y="29" width="60" height="60" rx="17" fill="url(#sq0)" stroke="white" stroke-opacity=".35"/>
-<rect x="98" y="29" width="60" height="60" rx="17" fill="url(#sq1)" stroke="white" stroke-opacity=".35"/>
-<rect x="167" y="29" width="60" height="60" rx="17" fill="url(#sq2)" stroke="white" stroke-opacity=".35"/>
-<rect x="29" y="98" width="60" height="60" rx="17" fill="url(#sq3)" stroke="white" stroke-opacity=".35"/>
-<rect x="98" y="98" width="60" height="60" rx="17" fill="url(#sq4)" stroke="white" stroke-opacity=".35"/>
-<rect x="167" y="98" width="60" height="60" rx="17" fill="url(#sq5)" stroke="white" stroke-opacity=".35"/>
-<rect x="29" y="167" width="60" height="60" rx="17" fill="url(#sq6)" stroke="white" stroke-opacity=".35"/>
-<rect x="98" y="167" width="60" height="60" rx="17" fill="url(#sq7)" stroke="white" stroke-opacity=".35"/>
-<rect x="167" y="167" width="60" height="60" rx="17" fill="url(#sq8)" stroke="white" stroke-opacity=".35"/>
-<path d="M68 0h120q68 0 68 68v120q0 68-68 68H68Q0 256 0 188V68Q0 0 68 0Z" fill="none" stroke="#fff" stroke-opacity=".52" stroke-width="5"/>
-</g>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- Original MAC UI Launchpad artwork, JONA. -->
+  <defs>
+    <linearGradient id="panel" x2="0" y2="1"><stop stop-color="#f8fbff"/><stop offset="1" stop-color="#dce6f0"/></linearGradient>
+    <linearGradient id="blue" x2="0" y2="1"><stop stop-color="#67c9ff"/><stop offset="1" stop-color="#277eea"/></linearGradient>
+  </defs>
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="url(#panel)"/>
+  <g stroke="#fff" stroke-opacity=".3" stroke-width="1">
+    <rect x="23" y="23" width="22" height="22" rx="6" fill="url(#blue)"/>
+    <rect x="53" y="23" width="22" height="22" rx="6" fill="#ba7ce8"/>
+    <rect x="83" y="23" width="22" height="22" rx="6" fill="#f87891"/>
+    <rect x="23" y="53" width="22" height="22" rx="6" fill="#ffb859"/>
+    <rect x="53" y="53" width="22" height="22" rx="6" fill="#70cba3"/>
+    <rect x="83" y="53" width="22" height="22" rx="6" fill="url(#blue)"/>
+    <rect x="23" y="83" width="22" height="22" rx="6" fill="#849cf0"/>
+    <rect x="53" y="83" width="22" height="22" rx="6" fill="#f38874"/>
+    <rect x="83" y="83" width="22" height="22" rx="6" fill="#8fb7c8"/>
+  </g>
 </svg>

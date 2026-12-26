@@ -75,3 +75,67 @@ pub fn isolated(test: impl FnOnce() + Send + 'static) {
     let _desktop = unsafe { windows::core::Owned::new(desktop) };
     worker::run(&name, test_name);
 }
+
+/// Inspect the composed surface, not just the parent view's corner radius.
+pub fn check_frame(w: &gpui::Window, image: &image::RgbaImage, label: &str) {
+    let (width, height) = image.dimensions();
+    let flat = w.is_maximized() || w.is_fullscreen();
+    let d = (2. * w.scale_factor()).round() as u32;
+    let far = |span| span - d - 1;
+    for (x, y) in [
+        (d, d),
+        (far(width), d),
+        (d, far(height)),
+        (far(width), far(height)),
+    ] {
+        let a = image[(x, y)][3];
+        assert!(
+            if flat { a > 40 } else { a < 8 },
+            "{label} corner ({x},{y}) alpha={a}, flat={flat}"
+        );
+    }
+    for (x, y) in [
+        (width / 2, d),
+        (width / 2, far(height)),
+        (d, height / 2),
+        (far(width), height / 2),
+    ] {
+        assert!(image[(x, y)][3] > 40, "{label} missing edge ({x},{y})");
+    }
+}
+
+/// Exercise the same Win32 maximize/restore requests as the green traffic light.
+/// Wait for the OS state change and a fresh frame before reading back the surface.
+pub async fn zoom_cycle(
+    h: gpui::AnyWindowHandle,
+    cx: &mut gpui::AsyncApp,
+    label: &str,
+    readback: impl Fn(&gpui::Window) -> image::RgbaImage,
+) {
+    use std::time::{Duration, Instant};
+    let clock = cx.background_executor().clone();
+    let initial = h.update(cx, |_, w, _| w.is_maximized()).unwrap();
+    for target in [!initial, initial] {
+        h.update(cx, |_, w, _| crate::ui::zoom(w)).unwrap();
+        let started = Instant::now();
+        while h.update(cx, |_, w, _| w.is_maximized()).unwrap() != target {
+            assert!(
+                started.elapsed() < Duration::from_secs(4),
+                "{label} zoom={target}"
+            );
+            clock.timer(Duration::from_millis(20)).await;
+        }
+        clock.timer(Duration::from_millis(260)).await;
+        h.update(cx, |_, w, _| {
+            assert_eq!(w.is_maximized(), target, "{label}");
+            let image = readback(w);
+            check_frame(w, &image, label);
+            eprintln!(
+                "window-corners {label} maximized={target} size={:?} dpi={} ok",
+                image.dimensions(),
+                w.scale_factor()
+            );
+        })
+        .unwrap();
+    }
+}

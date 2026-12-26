@@ -6,6 +6,7 @@ MITNC-1.0 对许可对象和再分发设有限制。使用、修改或分发前�
 
 ## 哪些内容保留各自许可
 
+- 可单独替换的 MacTahoe 图标主题随附原始 SVG、NOTICE.md 与 COPYING，按 GPL-3.0 分发，位于源码 Desktop/assets/MacTahoe 和程序旁的 MacTahoe 目录。
 - Runtime 下的 GPUI、Windows 平台和 AccessKit 代码及其补丁使用所在目录标明的许可。
 - 通过 Cargo 获取的依赖和安装工具保留各自作者的版权与许可。构建产物中的 THIRD-PARTY-NOTICES.txt 列出 Windows 目标依赖、许可文本和安装器说明。源码中的 tools/notices 保存必要的补充文本。
 - Windows、系统字体、设备驱动、已安装应用的名称和运行时读取的图标仍归各自权利人所有。
