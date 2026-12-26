@@ -758,15 +758,104 @@ impl Desktop {
     /// The banner shares the capsule's background, hit bounds and width measurement.
     /// The date, active timer and playback state remain mounted throughout the transition.
     pub(crate) fn readout_with_message(&self, message: Option<native::MessageFrame>) -> Div {
+        self.chat_readout(message, None)
+    }
+
+    fn open_chat_cue(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+        use dock_apps::Messenger::{self, Feishu, WeChat, WeCom};
+        let Some(&client) = [WeChat, WeCom, Feishu].get(index) else {
+            return;
+        };
+        self.island_press();
+        self.island.suppress_hover = true;
+        // Use running applications only. A display name or a message body
+        // never provides an executable or a command.
+        let candidates = self
+            .tasks
+            .iter()
+            .filter(|t| Messenger::from_path(&t.path) == Some(client) && dock_apps::main_window(t))
+            .take(2)
+            .cloned()
+            .collect::<Vec<_>>();
+        if let [task] = candidates.as_slice() {
+            self.attention.open(&task.path, "");
+            self.bring_to_front(task.clone(), cx);
+        } else if candidates.is_empty() {
+            let mut running = self
+                .background
+                .iter()
+                .filter(|item| Messenger::from_path(&item.path) == Some(client));
+            if let Some(target) = running.next().map(|item| item.path.clone())
+                && running.next().is_none()
+                && let Some(icon) = self.unique_tray_icon(&target)
+            {
+                self.attention.open(&target, "");
+                self.native_restore(icon, target.clone(), target, cx);
+            } else {
+                self.toggle_popup(Panel::Notices, w, cx);
+            }
+        } else {
+            self.toggle_popup(Panel::Notices, w, cx);
+        }
+        self.prune_island_messages(Instant::now(), cx);
+    }
+
+    fn chat_readout(
+        &self,
+        message: Option<native::MessageFrame>,
+        interactive: Option<&Context<Self>>,
+    ) -> Div {
         let cap = self.readout();
-        let Some(native::MessageFrame { label, progress }) = message else {
+        let Some(native::MessageFrame { amounts, progress }) = message else {
             return cap;
         };
-        let text_width: f32 = label
-            .chars()
-            .map(|ch| if ch.is_ascii() { 4. } else { 12. })
-            .sum();
-        let width = (text_width + 37.) * progress;
+        let mut labels = div().flex().items_center().flex_none().h(px(19.));
+        let mut width = 75. * progress;
+        for (i, (name, k)) in ["微信", "企业微信", "飞书"]
+            .into_iter()
+            .zip(amounts)
+            .enumerate()
+        {
+            if k <= 0. {
+                continue;
+            }
+            let size = (name.chars().count() as f32 * 12. + 10.) * k;
+            width += size;
+            let field = div()
+                .flex()
+                .flex_none()
+                .justify_center()
+                .items_center()
+                .h(px(21.))
+                .w(px(size))
+                .rounded(px(6.))
+                .overflow_hidden()
+                .opacity(k)
+                .child(div().flex_none().child(name));
+            labels = if let Some(cx) = interactive {
+                labels.child(
+                    field
+                        .id(("message-app", i))
+                        .cursor_pointer()
+                        .hover(|d| d.bg(rgba(0xffffff30)))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|d, _, _, cx| {
+                                d.island_press();
+                                cx.stop_propagation()
+                            }),
+                        )
+                        .on_click(cx.listener(move |d, ev: &ClickEvent, w, cx| {
+                            if !ev.modifiers().alt {
+                                cx.stop_propagation();
+                                d.open_chat_cue(i, w, cx);
+                            }
+                        })),
+                )
+            } else {
+                labels.child(field)
+            };
+        }
         div()
             .flex_none()
             .flex()
@@ -779,32 +868,42 @@ impl Desktop {
             .child(
                 div()
                     .flex_none()
+                    .flex()
+                    .items_center()
                     .w(px(width))
+                    .h(px(24.))
                     .overflow_hidden()
-                    .opacity(progress)
+                    .whitespace_nowrap()
+                    .font_family("Microsoft YaHei UI")
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(12.))
+                    .text_color(rgb(0xffffff))
                     .child(
                         div()
                             .flex_none()
+                            .w(px(18.))
+                            .h(px(15.))
                             .flex()
                             .items_center()
-                            .gap(px(6.))
-                            .h(px(15.))
-                            .pl(px(9.))
+                            .justify_end()
                             .border_l_1()
                             .border_color(rgb(0x39393e))
-                            .whitespace_nowrap()
-                            .font_family("Microsoft YaHei UI")
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_size(px(12.))
-                            .text_color(rgb(0xffffff))
+                            .opacity(progress)
                             .child(
                                 div()
                                     .flex_none()
                                     .size(px(7.))
                                     .rounded_full()
                                     .bg(rgb(0xff453a)),
-                            )
-                            .child(div().flex_none().child(label)),
+                            ),
+                    )
+                    .child(labels)
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(rgb(0xd6d6da))
+                            .opacity(progress)
+                            .child("· 新消息"),
                     ),
             )
     }
@@ -815,7 +914,7 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let width = self.island_cap_width();
-        self.readout_with_message(message)
+        self.chat_readout(message, Some(cx))
             .id("clock")
             .occlude()
             .cursor_pointer()
@@ -835,7 +934,13 @@ impl Desktop {
                     cx.stop_propagation()
                 }),
             )
-            .on_hover(cx.listener(|d, yes: &bool, _, cx| d.island_hover(*yes, cx)))
+            .on_hover(cx.listener(move |d, yes: &bool, _, cx| {
+                if message.is_some() && *yes {
+                    d.island_press();
+                } else {
+                    d.island_hover(*yes, cx);
+                }
+            }))
             .on_click(cx.listener(|d, event: &ClickEvent, w, cx| {
                 if event.modifiers().alt {
                     d.island.suppress_hover = true;

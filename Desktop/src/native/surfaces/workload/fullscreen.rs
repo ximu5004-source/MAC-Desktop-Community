@@ -354,6 +354,16 @@ pub(super) async fn run(handle: WindowHandle<Desktop>, frame: isize, cx: &mut As
         println!(
             "maximized display={i} switch_clicks=2 persisted=true base={base} wechat={wechat} feishu_wecom={both} duration_checked=true"
         );
+        // Stagger an independent third client. The older pair must expire
+        // while the new arrival is still at full width on this display.
+        wait(1510).await;
+        send(cx, 3, &["微信"]);
+        wait(620).await;
+        assert!(capsule(cx, id, "triple") > both);
+        wait(3410).await;
+        assert_eq!(capsule(cx, id, "staggered"), wechat);
+        assert_eq!(visible_cues(), 0);
+        println!("independent 5s read times; late WeChat arrival did not prolong Feishu or WeCom");
         // Go directly from a maximized editor with a live cue to an edge-to-edge
         // WS_POPUP. The old cue has not yet reached its natural expiration.
         set(id, false);

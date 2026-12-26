@@ -215,7 +215,7 @@ impl Desktop {
             .child(section("最大化时在灵动岛提醒"))
             .child(self.choices(&[Wechat, Wecom, Feishu], cx))
             .child(sub(
-                "提示停留 5 秒，仅显示应用名称。全屏或运行无边框游戏时隐藏。",
+                "每个应用的提示停留 5 秒。点按名称可打开应用。全屏或无边框游戏时隐藏。",
             ))
             .child(section("通知中心"))
             .child(
