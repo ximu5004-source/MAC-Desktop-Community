@@ -479,8 +479,71 @@ fn at_bottom(screen: Screen, bottom: i32, cursor: POINT) -> bool {
     screen.contains(cursor.x, cursor.y) && cursor.y < bottom && cursor.y >= bottom - 3
 }
 
+fn corner_keys() -> (bool, u8) {
+    let held = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(key.0 as i32) < 0 };
+    let busy = [
+        VK_LBUTTON,
+        VK_RBUTTON,
+        VK_MBUTTON,
+        VK_XBUTTON1,
+        VK_XBUTTON2,
+        VK_LWIN,
+        VK_RWIN,
+    ]
+    .into_iter()
+    .any(held);
+    let keys = u8::from(held(VK_CONTROL))
+        | (u8::from(held(VK_MENU)) << 1)
+        | (u8::from(held(VK_SHIFT)) << 2);
+    (busy, keys)
+}
+fn watch_corners(
+    gate: &mut crate::corners::Dwell,
+    screen: Screen,
+    cursor: POINT,
+    weak: &WeakEntity<Surface>,
+    cx: &mut AsyncApp,
+) {
+    let Some(index) = crate::corners::which(screen, cursor.x, cursor.y, 2) else {
+        gate.moved(crate::corners::which(screen, cursor.x, cursor.y, 12));
+        return;
+    };
+    let Ok((binding, busy)) = weak.read_with(cx, |view, cx| {
+        let d = view.state.read(cx);
+        (
+            d.layout.corners[index],
+            d.panel != Panel::Home || d.menu.is_some() || d.previews.is_some() || d.trial.is_some(),
+        )
+    }) else {
+        return;
+    };
+    if binding.target == crate::corners::Target::Off {
+        gate.moved(None);
+        return;
+    }
+    let (pressed, keys) = corner_keys();
+    let blocked = pressed || busy || !super::fullscreen::hot_corner_allowed(screen.handle);
+    let Some(panel) = gate
+        .tick(index, binding, blocked, keys, Instant::now())
+        .and_then(|v| v.panel())
+    else {
+        return;
+    };
+    let _ = weak.update(cx, |view, cx| {
+        view.state.update(cx, |d, cx| {
+            super::sync_fullscreen(d, cx);
+            if super::fullscreen::hot_corner_allowed(screen.handle)
+                && cursor_screen(&d.monitors) == Some(screen)
+            {
+                super::forward(Action::Panel(panel), cx);
+            }
+        });
+    });
+}
+
 fn observe_edge(raw: isize, screen: Screen, cx: &mut Context<Surface>) {
     cx.spawn(async move |weak, cx| {
+        let mut corners = crate::corners::Dwell::default();
         let mut was_at_edge = false;
         let mut near = false;
         loop {
@@ -490,11 +553,12 @@ fn observe_edge(raw: isize, screen: Screen, cx: &mut Context<Surface>) {
             let h = HWND(raw as _);
             let mut cursor = POINT::default();
             let mut bounds = RECT::default();
+            let located = unsafe { GetCursorPos(&mut cursor) }.is_ok();
             let edge = unsafe {
                 if !IsWindow(Some(h)).as_bool() {
                     break;
                 }
-                GetCursorPos(&mut cursor).is_ok()
+                located
                     && screen.contains(cursor.x, cursor.y)
                     && GetWindowRect(h, &mut bounds).is_ok()
                     && at_bottom(screen, bounds.bottom, cursor)
@@ -502,8 +566,16 @@ fn observe_edge(raw: isize, screen: Screen, cx: &mut Context<Surface>) {
             if weak.upgrade().is_none() {
                 break;
             }
-            near = screen.contains(cursor.x, cursor.y) && cursor.y >= bounds.bottom - 96;
-            if screen.contains(cursor.x, cursor.y) && super::track_board_selection(cursor) {
+            if located {
+                watch_corners(&mut corners, screen, cursor, &weak, cx);
+            } else {
+                corners.moved(None);
+            }
+            near = located && screen.contains(cursor.x, cursor.y) && cursor.y >= bounds.bottom - 96;
+            if located
+                && screen.contains(cursor.x, cursor.y)
+                && super::track_board_selection(cursor)
+            {
                 // Clicking back into the same app after a non-activating
                 // desktop click doesn't generate a foreground-change event.
                 let _ = weak.update(cx, |view, cx| {

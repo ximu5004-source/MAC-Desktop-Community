@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 #[serde(default)]
 pub struct Layout {
     pub experience: crate::experience::Experience,
+    #[serde(skip_serializing_if = "crate::corners::disabled")]
+    pub corners: [crate::corners::Binding; 4],
     pub stacks: BTreeMap<String, crate::stacks::Options>,
     pub launch_folders: BTreeMap<String, crate::favorites::Folder>,
     pub organizer: crate::organizer::Data,

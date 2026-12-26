@@ -6,6 +6,7 @@ mod bin_state;
 mod catalog;
 mod connections;
 mod controls;
+mod corners;
 mod desktop;
 mod diagnostics;
 mod display;

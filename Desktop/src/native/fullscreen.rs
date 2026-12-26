@@ -81,6 +81,10 @@ fn covers_work(frame: RECT, work: RECT, scale: f32) -> bool {
 fn is_fullscreen(mode: Option<&Mode>) -> bool {
     matches!(mode, Some(Mode::Fullscreen | Mode::Game))
 }
+pub(super) fn hot_corner_allowed(monitor: isize) -> bool {
+    // Keep game corners inert even when a user elects to leave both bars visible.
+    SCREENS.with_borrow(|s| !is_fullscreen(s.detected.get(&monitor)))
+}
 pub(super) fn edge_allowed(monitor: isize) -> bool {
     SCREENS.with_borrow(|screens| !is_fullscreen(screens.mode(monitor)))
 }

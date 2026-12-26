@@ -25,6 +25,9 @@ impl ScrollRegion {
 }
 mod backgrounds_ui;
 mod concentrate;
+mod hot_corners;
+#[cfg(all(test, feature = "visual-tests"))]
+pub(crate) use hot_corners::PICK_NOTICE;
 pub mod detail;
 pub mod index;
 mod monitors;
@@ -103,7 +106,7 @@ pub const PAGES: [(Page, Icon, u32, &str, &str); 18] = [
         Icon::KfDesktop,
         0x126cfa,
         "桌面与 Dock",
-        "Windows 任务栏 开始菜单 搜索 Arke 资源管理器 启动台 固定 自动隐藏 图标 大小 放大 顶栏 灵动岛 悬停 弹跳 打开应用时弹跳 指示灯 运行指示 标记 macOS 桌面模式 堆叠 整理盒 文件夹 背景 显示窗口数量角标 蓝色角标 窗口数 全屏时隐藏顶栏和 Dock F11 全屏隐藏 底栏 窗口最大化时隐藏 Dock 窗口最大化时隐藏顶栏 最大化隐藏顶栏 窗口最大化时保留灵动岛 全屏隐藏灵动岛 最大化保留灵动岛 中央胶囊",
+        "触发角 屏幕角 热角 hot corners Windows 任务栏 开始菜单 搜索 Arke 资源管理器 启动台 固定 自动隐藏 图标 大小 放大 顶栏 灵动岛 悬停 弹跳 打开应用时弹跳 指示灯 运行指示 标记 macOS 桌面模式 堆叠 整理盒 文件夹 背景 显示窗口数量角标 蓝色角标 窗口数 全屏时隐藏顶栏和 Dock F11 全屏隐藏 底栏 窗口最大化时隐藏 Dock 窗口最大化时隐藏顶栏 最大化隐藏顶栏 窗口最大化时保留灵动岛 全屏隐藏灵动岛 最大化保留灵动岛 中央胶囊",
     ),
     (
         Page::MenuBar,
@@ -237,6 +240,7 @@ impl Page {
             .find(|p| p.3.eq_ignore_ascii_case(term))
             .map(|p| p.0)
             .or(match term {
+                "触发角" | "热角" | "屏幕角" => Some(Page::Desktop),
                 "灵动岛通知" | "通知预览" | "消息提醒" | "显示预览" => {
                     Some(Page::Notifications)
                 }
@@ -441,6 +445,7 @@ pub(crate) use sliders::dispatch_test::exercise_sliders;
 
 #[derive(Default)]
 pub struct Hardware {
+    corner: usize,
     login: Option<Result<settings_data::login::State, String>>,
     login_error: Option<String>,
     drives: Option<Vec<native::DriveSpace>>,
@@ -1219,6 +1224,15 @@ impl Desktop {
             Page::Backdrop => return self.backdrop_page(body, cx),
             Page::Accessibility => return self.accessibility_page(body, cx),
             DeskPage => {
+                let corners_first = matches!(
+                    self.settings_input
+                        .read(cx)
+                        .text()
+                        .trim()
+                        .to_ascii_lowercase()
+                        .as_str(),
+                    "触发角" | "热角" | "屏幕角" | "hot corners"
+                );
                 let sizes = self.segments(
                     "dock-size",
                     [("小", 36), ("标准", 45), ("大", 56), ("特大", 64)],
@@ -1226,6 +1240,7 @@ impl Desktop {
                     cx,
                 );
                 body = body
+                    .when(corners_first,|body|body.child(self.hot_corners(cx)))
                     .child(section("桌面模式"))
                     .child(self.layout_samples(cx))
                     .child(
@@ -1304,6 +1319,7 @@ impl Desktop {
                             .child(row("时钟和灵动岛",cmd("菜单栏…",Action::Page(Page::MenuBar),cx)))
                             .child(row("最大化时的消息提醒",cmd("通知…",Action::Page(Page::Notifications),cx))),
                     )
+                    .when(!corners_first,|body|body.child(self.hot_corners(cx)))
                     .child(section("全局快捷键"))
                     .child(self.shortcuts_group(cx))
                     .child(section("Windows 桌面"))

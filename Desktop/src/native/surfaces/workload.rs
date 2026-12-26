@@ -1700,6 +1700,46 @@ async fn presentation(handle: WindowHandle<Desktop>, cx: &mut AsyncApp) {
             .unwrap();
         handle
             .update(cx, |d, _, cx| {
+                d.restore_search(Page::Desktop, "触发角".into(), cx);
+            })
+            .unwrap();
+        wait(435).await;
+        let where_to = crate::controls::PICK_NOTICE
+            .get()
+            .expect("notification action");
+        settings
+            .update(cx, |_, w, cx| {
+                crate::test_input::press_using(
+                    w,
+                    cx,
+                    where_to,
+                    MouseButton::Left,
+                    true,
+                    gpui::Modifiers {
+                        control: true,
+                        shift: true,
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap();
+        wait(440).await;
+        let stored: Layout = serde_json::from_slice(&fs::read(config()).unwrap()).unwrap();
+        assert_eq!(stored.corners[0].keys, 5);
+        assert_eq!(
+            stored.corners[0].target,
+            crate::corners::Target::Notifications
+        );
+        settings
+            .update(cx, |_, w, _| {
+                w.render_to_image()
+                    .unwrap()
+                    .save(config().parent().unwrap().join("settings-corners.png"))
+                    .unwrap()
+            })
+            .unwrap();
+        handle
+            .update(cx, |d, _, cx| {
                 d.select_page(Page::Notifications, cx);
                 d.layout.dark = Some(false);
                 crate::controls::sync_appearance(Some(false));
