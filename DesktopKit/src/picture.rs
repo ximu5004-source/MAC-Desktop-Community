@@ -90,7 +90,15 @@ mod tests {
         let init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         let path = std::env::current_exe().unwrap();
         let image = load(&path, 48, Kind::Icon).expect("shell icon");
-        assert!(image.as_bytes(0).unwrap().chunks_exact(4).any(|p| p[3] > 0));
+        assert!(
+            image
+                .as_bytes(0)
+                .unwrap()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[3] > 0)
+        );
         if init.is_ok() {
             unsafe { CoUninitialize() }
         }

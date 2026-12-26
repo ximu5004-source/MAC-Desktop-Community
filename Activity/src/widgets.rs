@@ -220,7 +220,7 @@ impl Monitor {
         self.focus.focus(w, cx);
         self.unfreeze(cx)
     }
-    fn hide(&mut self, w: &mut Window, cx: &mut Cx) {
+    pub(super) fn hide(&mut self, w: &mut Window, cx: &mut Cx) {
         self.hidden = true;
         self.grid.pressed = false;
         self.menu = None;
@@ -332,6 +332,9 @@ impl Monitor {
                 self.prefs.resident = false;
                 self.prefs.tray = false;
                 self.prefs.hotkey = false;
+                if self.hidden {
+                    self.show(w, cx)
+                }
                 self.error(e, cx)
             }
             _ => (),

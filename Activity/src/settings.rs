@@ -45,26 +45,19 @@ impl Flag {
             ),
         }
     }
-    fn slot(self, p: &mut Preferences) -> &mut bool {
-        match self {
-            Self::Compact => &mut p.compact,
-            Self::Top => &mut p.top_nav,
-            Self::Sticky => &mut p.sticky,
-            Self::Motion => &mut p.reduce_motion,
-            Self::Glass => &mut p.look.opaque,
-            Self::Pause => &mut p.pause_ctrl,
-            Self::Slow => &mut p.background_slow,
-            Self::History => &mut p.persist,
-            Self::Names => &mut p.processes_in_history,
-            Self::Sensors => &mut p.sensors,
-            Self::Tray => &mut p.tray,
-            Self::Resident => &mut p.resident,
-            Self::Hotkey => &mut p.hotkey,
-            Self::Floating => &mut p.floating,
-            Self::Hud => &mut p.hud,
-            Self::Stdio => &mut p.stdio,
+}
+macro_rules! switches {
+    ($($name:ident => $($path:ident).+),+ $(,)?)=>{
+        impl Flag {
+            fn get(self,p:&Preferences)->bool{match self{$(Self::$name=>p.$($path).+,)+}}
+            fn set(self,p:&mut Preferences,value:bool){match self{$(Self::$name=>p.$($path).+ =value,)+}}
         }
     }
+}
+switches! {
+    Compact=>compact,Top=>top_nav,Sticky=>sticky,Motion=>reduce_motion,Glass=>look.opaque,
+    Pause=>pause_ctrl,Slow=>background_slow,History=>persist,Names=>processes_in_history,
+    Sensors=>sensors,Tray=>tray,Resident=>resident,Hotkey=>hotkey,Floating=>floating,Hud=>hud,Stdio=>stdio,
 }
 fn pref(
     label_text: impl Into<SharedString>,
@@ -109,7 +102,7 @@ impl Monitor {
     }
     fn setting(&self, flag: Flag, cx: &mut Cx) -> Div {
         let (name, note) = flag.label();
-        let value = *flag.slot(&mut self.prefs.clone());
+        let value = flag.get(&self.prefs);
         pref(
             name,
             note,
@@ -120,7 +113,7 @@ impl Monitor {
                         s.ask(Confirm::Stdio, w, cx);
                         return;
                     }
-                    *flag.slot(&mut s.prefs) = value;
+                    flag.set(&mut s.prefs, value);
                     if matches!(flag, Flag::Tray) && !value {
                         s.prefs.resident = false
                     }
@@ -406,6 +399,66 @@ impl Monitor {
 }
 
 impl Monitor {
+    fn startup_settings(&self, cx: &mut Cx) -> Div {
+        let (info, expected) = match self.sys.login.as_ref() {
+            Some(Ok(state)) => (
+                match state {
+                    login::State::Disabled => "Windows 已停用此登录项，打开后将恢复",
+                    _ if self.prefs.tray => "登录当前账户时在托盘中启动，可从托盘唤回窗口",
+                    _ => "登录当前账户时打开主窗口。启用托盘后在后台启动。",
+                },
+                Some(*state),
+            ),
+            Some(Err(error)) => (error.as_str(), None),
+            None => ("正在读取登录项…", None),
+        };
+        let login = Switch::new("activity-login", expected == Some(login::State::Active))
+            .label("登录时启动活动监视器")
+            .disabled(expected.is_none() || self.working)
+            .on_toggle(toggled(cx, move |s, on, _, cx| {
+                if let Some(old) = expected {
+                    s.background(
+                        move || {
+                            login::set(old, on)?;
+                            Ok(if on {
+                                "已开启登录启动"
+                            } else {
+                                "已关闭登录启动"
+                            }
+                            .into())
+                        },
+                        cx,
+                    )
+                }
+            }));
+        let mut pages = caps();
+        for (i, page) in Page::ALL.into_iter().take(6).enumerate() {
+            let title = if page == Page::Connections {
+                "连接"
+            } else {
+                page.label()
+            };
+            pages = pages.child(
+                chip(("first-view", i), title, self.prefs.first_page == i).on_click(cx.listener(
+                    move |s, _, _, cx| {
+                        s.prefs.first_page = i;
+                        s.changed(cx)
+                    },
+                )),
+            )
+        }
+        group()
+            .child(pref("登录时启动活动监视器", info.to_owned(), login))
+            .child(rule())
+            .child(pref("默认页面", "下次启动时生效", pages))
+            .child(rule())
+            .child(pref(
+                "托盘与悬浮窗",
+                "关闭窗口后继续监测资源",
+                Button::new("open-widgets", "组件…")
+                    .on_click(cx.listener(|s, _, w, cx| s.go(Page::Widgets, w, cx))),
+            ))
+    }
     fn settings(&self, cx: &mut Cx) -> Div {
         let mut page = page_scroll("preferences")
             .child(subheading("外观", Icon::Sun, chart::tone(Metric::Cpu)))
@@ -420,6 +473,12 @@ impl Monitor {
                 ],
                 cx,
             ))
+            .child(subheading(
+                "启动与后台",
+                Icon::Bolt,
+                chart::tone(Metric::Network),
+            ))
+            .child(self.startup_settings(cx))
             .child(subheading(
                 "采样与历史",
                 Icon::Clock,
@@ -547,7 +606,6 @@ impl Monitor {
                 })),
             ))
         }
-        let p = self.prefs.clone();
         page = page.child(privacy).child(
             group()
                 .child(pref(
@@ -561,7 +619,7 @@ impl Monitor {
                         )
                         .child(Button::new("export", "导出…").on_click(cx.listener(
                             move |s, _, _, cx| {
-                                let copy = p.clone();
+                                let copy = s.prefs.clone();
                                 s.save_file(
                                     "活动监视器设置.json",
                                     move |path| copy.export(&path),

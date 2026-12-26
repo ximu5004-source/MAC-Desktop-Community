@@ -15,6 +15,7 @@ pub struct Preferences {
     pub look: Look,
     pub reduce_motion: bool,
     pub top_nav: bool,
+    pub first_page: usize,
     pub compact: bool,
     pub sticky: bool,
     pub interval_ms: u64,
@@ -47,6 +48,7 @@ impl Default for Preferences {
             look: Look::default(),
             reduce_motion: false,
             top_nav: false,
+            first_page: 0,
             compact: false,
             sticky: false,
             interval_ms: 1000,
@@ -88,6 +90,9 @@ pub fn location() -> PathBuf {
 impl Preferences {
     pub fn normalized(mut self) -> Result<Self> {
         ensure!(self.version == 1, "此文件来自其他版本");
+        if self.first_page >= 6 {
+            self.first_page = 0;
+        }
         if !INTERVALS.contains(&self.interval_ms) {
             self.interval_ms = 1000
         }

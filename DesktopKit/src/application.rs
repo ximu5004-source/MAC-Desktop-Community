@@ -78,9 +78,9 @@ pub fn compose(source: &RgbaImage, edge: u32) -> RgbaImage {
     let mut artwork = imageops::resize(&crop, w, h, imageops::FilterType::Lanczos3);
     for p in artwork.pixels_mut() {
         let a = p[3] as u32;
-        if a > 0 {
+        if let Some(alpha) = std::num::NonZeroU32::new(a) {
             for c in &mut p.0[..3] {
-                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+                *c = ((*c as u32 * 255 + a / 2) / alpha).min(255) as u8;
             }
         }
     }

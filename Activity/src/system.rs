@@ -4,6 +4,7 @@ enum Data {
     Logins(startup::Catalog),
     Endpoints(connections::Table),
     Devices(Devices),
+    OwnLogin(Result<login::State, String>),
 }
 impl Monitor {
     pub(super) fn refresh_page(&mut self, force: bool, cx: &mut Cx) {
@@ -14,6 +15,7 @@ impl Monitor {
             Page::Services => 5,
             Page::Connections => 2,
             Page::Performance => 60,
+            Page::Settings => 10,
             _ => return,
         };
         if !force
@@ -36,6 +38,9 @@ impl Monitor {
                         Page::Startup => Ok(Data::Logins(startup::load())),
                         Page::Connections => Ok(Data::Endpoints(connections::Table::load())),
                         Page::Performance => Ok(Data::Devices(Devices::read())),
+                        Page::Settings => {
+                            Ok(Data::OwnLogin(login::read().map_err(|e| e.to_string())))
+                        }
                         _ => unreachable!(),
                     }
                 })
@@ -52,6 +57,7 @@ impl Monitor {
                     Ok(Data::Logins(items)) => s.sys.startup = items,
                     Ok(Data::Endpoints(conns)) => s.sys.connections = conns,
                     Ok(Data::Devices(dev)) => s.data.devices = Some(dev),
+                    Ok(Data::OwnLogin(state)) => s.sys.login = Some(state),
                     Err(e) => s.sys.failure[i] = format!("{e:#}"),
                 }
                 if s.page == page {

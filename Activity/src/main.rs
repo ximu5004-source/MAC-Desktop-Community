@@ -41,6 +41,7 @@ mod bridge;
 mod input;
 #[cfg(all(test, feature = "visual-tests"))]
 mod live;
+mod login;
 mod manage;
 mod menus;
 mod panel;
@@ -65,11 +66,19 @@ fn main() {
         }
         return;
     }
+    if args.first().is_some_and(|s| s == "--remove-login") {
+        if let Err(e) = login::uninstall() {
+            eprintln!("{e}");
+            std::process::exit(1)
+        }
+        return;
+    }
+    let at_login = args.first().is_some_and(|s| s == "--login");
     let start = bridge::Open::args(&args);
     let inbox = match instance::listen(ID) {
         Ok(ch) => Some(ch),
         Err(_) => {
-            if bridge::forward(&start) {
+            if at_login || bridge::forward(&start) {
                 return;
             }
             None
@@ -79,13 +88,16 @@ fn main() {
         .with_assets(Assets)
         .run(move |cx| {
             ui::setup(cx);
-            match open(cx) {
+            let background = at_login && Preferences::read().is_ok_and(|p| p.tray);
+            match open(cx, background) {
                 Ok(handle) => {
                     let _ = handle.update(cx, |s, w, cx| s.route(start, w, cx));
                     if let Some(rx) = inbox {
                         bridge::serve(rx, handle, cx)
                     }
-                    cx.activate(true)
+                    if !background {
+                        cx.activate(true)
+                    }
                 }
                 Err(e) => {
                     eprintln!("{e}");
@@ -94,9 +106,31 @@ fn main() {
             }
         })
 }
-fn open(cx: &mut App) -> anyhow::Result<WindowHandle<Monitor>> {
-    let opts = ui::options(NAME, (1140., 748.), (720., 485.), cx);
-    cx.open_window(opts, |w, cx| cx.new(|cx| Monitor::new(w, cx)))
+fn open(cx: &mut App, background: bool) -> anyhow::Result<WindowHandle<Monitor>> {
+    let mut opts = ui::options(NAME, (1140., 748.), (720., 485.), cx);
+    if background {
+        opts.show = false;
+        opts.focus = false
+    }
+    let h = cx.open_window(opts, |w, cx| cx.new(|cx| Monitor::new(w, cx)))?;
+    h.update(cx, |s, w, cx| {
+        let p = Page::ALL
+            .get(s.prefs.first_page)
+            .copied()
+            .unwrap_or_default();
+        if p != Page::Tasks {
+            s.go(p, w, cx);
+        }
+        if background {
+            if s.prefs.tray && !s.no_save && s.worker.is_some() {
+                s.hide(w, cx);
+                s.overlays(w, cx);
+            } else {
+                s.show(w, cx)
+            }
+        }
+    })?;
+    Ok(h)
 }
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
@@ -221,6 +255,7 @@ struct SystemPages {
     services: Vec<Service>,
     service_rows: Vec<usize>,
     startup: startup::Catalog,
+    login: Option<Result<login::State, String>>,
     start_rows: Vec<usize>,
     connections: connections::Table,
     endpoints: Vec<Endpoint>,

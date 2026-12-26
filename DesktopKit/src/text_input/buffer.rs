@@ -198,7 +198,7 @@ mod tests {
         b.set("A🙂一");
         assert_eq!(b.line.bytes(1..2), 1..1);
         assert_eq!(b.line.bytes(3..4), 5..8);
-        assert_eq!(b.line.bytes(12..1), 8..8);
+        assert_eq!(b.line.bytes(std::ops::Range { start: 12, end: 1 }), 8..8);
         for (i, _) in b.line.value.char_indices() {
             assert_eq!(from_units(&b.line.value, to_units(&b.line.value, i)), i)
         }

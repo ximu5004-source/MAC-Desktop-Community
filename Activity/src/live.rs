@@ -17,7 +17,7 @@ fn live_activity() {
             .with_assets(Assets)
             .run(move |cx| {
                 ui::setup(cx);
-                let h = open(cx).unwrap();
+                let h = open(cx, false).unwrap();
                 bridge::serve(instance::listen(ID).unwrap(), h, cx);
                 cx.spawn(async move |cx| {
                     exercise(h, &root, cx).await;
@@ -307,17 +307,29 @@ async fn exercise(h: Handle, path: &Path, cx: &mut AsyncApp) {
                     .unwrap();
                 shot(h, path, "history-point", cx)
             }
+            Page::Settings => {
+                h.update(cx, |s, _, _| assert!(s.sys.login.is_some()))
+                    .unwrap();
+                click(h, 1080., 687., MouseButton::Left, cx);
+                wait(200).await;
+                h.update(cx, |s, _, _| {
+                    assert_eq!(s.prefs.first_page, Page::History.index())
+                })
+                .unwrap();
+            }
             _ => (),
         }
     }
     h.update(cx, |s, w, cx| {
-        s.prefs.floating = true;
-        s.prefs.hud = true;
         s.prefs.look.dark = Some(true);
         s.settings_refresh(w, cx);
         s.go(Page::Widgets, w, cx)
     })
     .unwrap();
+    until!(|s: &Monitor| s.palette.dark);
+    click(h, 1086., 357., MouseButton::Left, cx);
+    wait(220).await;
+    click(h, 1086., 414., MouseButton::Left, cx);
     until!(|s: &Monitor| s.palette.dark && s.meter.is_some() && s.hud.is_some());
     wait(600).await;
     let widgets = h
@@ -377,6 +389,18 @@ async fn exercise(h: Handle, path: &Path, cx: &mut AsyncApp) {
     .unwrap();
     assert_eq!(Preferences::read().unwrap().look.dark, Some(true));
     exercise_local_client(h, cx).await;
+    let page = Page::History.index();
+    let reopened = cx.update(|app| open(app, false)).unwrap();
+    wait(650).await;
+    reopened
+        .update(cx, |s, w, cx| {
+            assert_eq!(s.page.index(), page);
+            assert!(s.palette.dark);
+            assert!(!s.prefs.stdio && !s.prefs.hud && !s.prefs.floating);
+            s.close(true, w, cx)
+        })
+        .unwrap();
+    eprintln!("persisted first-page, theme and local permission verified after reopening");
     eprintln!(
         "9 pages / 5 metrics / history click / input / pause / identity / panels / widgets / IPC / dark mode / persisted"
     );
