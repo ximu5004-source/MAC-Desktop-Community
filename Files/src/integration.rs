@@ -73,12 +73,36 @@ fn read(exe: &str) -> Result<[Mode; 2]> {
     Ok(v)
 }
 fn patch(root: &RegKey, base: &str, t: &Transaction, exe: &str, mode: Mode) -> Result<()> {
+    configure(root, base, t, exe, mode, false)
+}
+
+fn configure(
+    root: &RegKey,
+    base: &str,
+    t: &Transaction,
+    exe: &str,
+    mode: Mode,
+    uninstall: bool,
+) -> Result<()> {
     for kind in KINDS {
         let path = format!(r"{base}\{kind}\shell");
         if mode == Mode::Off && absent(root.open_subkey_transacted(&path, t))?.is_none() {
             continue;
         }
         let (parent, _) = root.create_subkey_transacted(&path, t)?;
+        // The menu may be owned by a portable copy, even when the
+        // other class still points to this installation.
+        if uninstall {
+            let Some(entry) = absent(parent.open_subkey_transacted(VERB, t))? else {
+                continue;
+            };
+            let Some(owner) = absent(entry.get_value::<String, _>(OWNER))? else {
+                continue;
+            };
+            if !owner.eq_ignore_ascii_case(exe) {
+                continue;
+            }
+        }
         let current = binding(&parent, exe)?;
         if current == mode {
             continue;
@@ -146,10 +170,19 @@ fn update(mode: Option<Mode>) -> Result<[Mode; 2]> {
     read(exe)
 }
 pub(super) fn uninstall() -> Result<()> {
-    let state = update(None)?;
-    if state != [Mode::Off; 2] {
-        update(Some(Mode::Off))?;
-    }
+    let path = std::env::current_exe()?;
+    let exe = path.to_str().context("无法辨认菜单位置")?;
+    let t = Transaction::new()?;
+    configure(
+        &RegKey::predef(HKEY_CURRENT_USER),
+        BASE,
+        &t,
+        exe,
+        Mode::Off,
+        true,
+    )?;
+    t.commit()?;
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
     Ok(())
 }
 impl Browser {
@@ -289,6 +322,22 @@ mod tests {
             assert_eq!(binding(&dirs, exe)?, Mode::Off);
             assert_eq!(dirs.get_value::<String, _>("")?, "user-choice");
             assert!(absent(drives.get_raw_value(""))?.is_none());
+            patch(&user, &base, &t, exe, Mode::Default)?;
+            let other = r"D:\便携版\desktop-files.exe";
+            let entry = drives.open_subkey_transacted_with_flags(
+                VERB,
+                &t,
+                winreg::enums::KEY_ALL_ACCESS,
+            )?;
+            entry.set_value(OWNER, &other)?;
+            entry
+                .open_subkey_transacted_with_flags("command", &t, winreg::enums::KEY_ALL_ACCESS)?
+                .set_value("", &command(other))?;
+            drop(entry);
+            configure(&user, &base, &t, exe, Mode::Off, true)?;
+            assert_eq!(dirs.get_value::<String, _>("")?, "user-choice");
+            assert_eq!(binding(&dirs, exe)?, Mode::Off);
+            assert_eq!(binding(&drives, other)?, Mode::Default);
         }
         assert!(absent(user.open_subkey(&base))?.is_none());
         Ok(())
