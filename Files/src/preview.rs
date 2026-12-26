@@ -37,11 +37,12 @@ pub struct Preview {
     pub link: Option<Shortcut>,
 }
 pub fn local(item: &Item) -> bool {
-    !item.online_only()
-        && !item.link()
-        && item.path.as_os_str().as_encoded_bytes().get(1) == Some(&b':')
-        && item
-            .path
+    !item.online_only() && !item.link() && fixed_drive(&item.path)
+}
+pub fn fixed_drive(path: &Path) -> bool {
+    path.is_absolute()
+        && path.as_os_str().as_encoded_bytes().get(1) == Some(&b':')
+        && path
             .ancestors()
             .last()
             .is_some_and(|root| unsafe { GetDriveTypeW(&parsing_name(root)) } == 3)

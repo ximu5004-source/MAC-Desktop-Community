@@ -73,6 +73,7 @@ impl Browser {
             return;
         }
         self.popup = Some(Menu {
+            files: None,
             kind,
             at: position,
             selection: usize::MAX,
@@ -233,6 +234,20 @@ impl Browser {
                 list.check("显示隐藏项目", self.prefs.hidden, Act::ShowHidden);
                 list.sub("显示的列", Icon::Columns, MenuKind::Column(usize::MAX));
                 list.act("恢复默认视图", Icon::Undo, Act::ClearView)
+            }
+            MenuKind::Drop(a) => {
+                use gpui_windows::DropEffect::*;
+                if a.copy {
+                    list.act("复制到这里", Icon::Copy, Act::DropHere(Some(Copy)))
+                }
+                if a.move_files {
+                    list.act("移动到这里", Icon::Cut, Act::DropHere(Some(Move)))
+                }
+                if a.link {
+                    list.act("在此创建快捷方式", Icon::Link, Act::DropHere(Some(Link)))
+                }
+                list.rule();
+                list.act("取消", Icon::Close, Act::DropHere(None))
             }
             MenuKind::Section => {
                 list.act(

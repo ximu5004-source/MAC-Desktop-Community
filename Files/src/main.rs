@@ -37,6 +37,7 @@ mod browser;
 mod commands;
 mod config;
 mod customize;
+mod drops;
 mod facts;
 mod feedback;
 mod flow;
@@ -227,6 +228,7 @@ enum MenuKind {
     Sort,
     Group,
     Section,
+    Drop(drops::Allowed),
     View,
     More,
     Tab(usize),
@@ -239,6 +241,7 @@ enum MenuKind {
 }
 #[derive(Clone, Debug)]
 struct Menu {
+    files: Option<std::sync::Arc<drops::Offer>>,
     kind: MenuKind,
     at: Point<Pixels>,
     selection: usize,
@@ -253,6 +256,7 @@ enum Prompt {
     Archive(Vec<PathBuf>),
     ArchiveKey(PathBuf),
     Trash(Vec<PathBuf>),
+    OpenIn(native::Program, Vec<PathBuf>),
     Workspace,
     TabName(usize),
     Favorite(usize),

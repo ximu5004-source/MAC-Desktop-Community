@@ -110,6 +110,7 @@ pub enum Job {
     Create(PathBuf, bool),
     Group(Vec<PathBuf>, PathBuf),
     Paste(PathBuf, crate::paste::Paste),
+    Links(Vec<PathBuf>, PathBuf),
     Send(Vec<PathBuf>, PathBuf, Transfer),
     Rename(Vec<(PathBuf, PathBuf)>),
     Trash(Vec<PathBuf>),
@@ -131,6 +132,7 @@ impl Job {
             Self::Paste(..) => "粘贴为文件",
             Self::Create(_, true) => "新建文件夹",
             Self::Create(_, false) => "新建文件",
+            Self::Links(..) => "创建快捷方式",
             Self::Send(_, _, Transfer::Copy) => "复制",
             Self::Send(_, _, Transfer::Move) => "移动",
             Self::Rename(_) => "重命名",
@@ -163,6 +165,26 @@ impl Job {
             Self::Paste(path, paste) => {
                 paste.store(&path, control)?;
                 r.created(path)?;
+            }
+            Self::Links(files, dir) => {
+                crate::native::apartment(|| -> Result<()> {
+                    let mut used = HashSet::new();
+                    for file in top_level(files)? {
+                        control.check()?;
+                        control.plan(1, 0);
+                        control.current(&file);
+                        let mut name = file
+                            .file_name()
+                            .context("请选择文件或文件夹")?
+                            .to_os_string();
+                        name.push(" - 快捷方式.lnk");
+                        let target = names::vacant(&dir, &name, false, &mut used)?;
+                        crate::native::make_shortcut(&file, &target)?;
+                        r.created(target)?;
+                        control.finish_one();
+                    }
+                    Ok(())
+                })?;
             }
             Self::Group(files, dir) => gather(&top_level(files)?, &dir, control, r)?,
             Self::Create(path, folder) => {
@@ -376,7 +398,7 @@ impl Report {
 // A reused name can refer to a new file with matching timestamps. Prefer
 // the 128-bit filesystem key. Conservative metadata comparison also works
 // on providers which do not expose a file ID.
-fn filesystem_id(path: &Path) -> Option<(u64, [u8; 16])> {
+pub(crate) fn filesystem_id(path: &Path) -> Option<(u64, [u8; 16])> {
     use std::os::windows::fs::OpenOptionsExt;
     let file = File::options()
         .access_mode(0)

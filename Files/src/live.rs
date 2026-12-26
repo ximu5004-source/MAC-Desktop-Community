@@ -530,6 +530,97 @@ async fn exercise(h: Handle, root: PathBuf, profile: PathBuf, cx: &mut AsyncApp)
     delay(120).await;
     key(h, "escape", cx);
     ready(h, 164, cx).await;
+    let loose = profile.join("外部资料.txt");
+    fs::write(&loose, "隐私示例 · 拖放").unwrap();
+    let position = point(px(714.), px(386.));
+    for submit in [false, true] {
+        let paths = ExternalPaths([loose.clone()].into_iter().collect());
+        send(
+            h,
+            PlatformInput::FileDrop(FileDropEvent::Entered { position, paths }),
+            cx,
+        );
+        send(
+            h,
+            PlatformInput::FileDrop(FileDropEvent::Pending { position }),
+            cx,
+        );
+        delay(100).await;
+        if submit {
+            send(
+                h,
+                PlatformInput::FileDrop(FileDropEvent::Submit { position }),
+                cx,
+            );
+        } else {
+            send(h, PlatformInput::FileDrop(FileDropEvent::Exited), cx);
+        }
+        delay(230).await;
+        if submit {
+            ready(h, 165, cx).await;
+            assert_eq!(
+                fs::read_to_string(root.join("外部资料.txt")).unwrap(),
+                "隐私示例 · 拖放"
+            );
+            key(h, "ctrl-z", cx);
+            ready(h, 164, cx).await;
+        }
+        assert!(!root.join("外部资料.txt").exists() && loose.is_file());
+    }
+    for dest in [root.clone(), profile.join("资料预览.exe")] {
+        let app = dest != root;
+        let link = profile.join(if app { "应用.lnk" } else { "目录.lnk" });
+        if app {
+            fs::write(&dest, "temporary fixture for the confirmation UI").unwrap()
+        }
+        native::make_shortcut(&dest, &link).unwrap();
+        h.update(cx, |s, w, cx| {
+            s.drop_onto_item(
+                link,
+                &ExternalPaths([loose.clone()].into_iter().collect()),
+                w,
+                cx,
+            );
+        })
+        .unwrap();
+        delay(360).await;
+        if app {
+            capture(h, &profile, "open-in", cx);
+            h.update(cx, |s, _, _| {
+                assert!(matches!(s.prompt, Some(Prompt::OpenIn(..))))
+            })
+            .unwrap();
+            key(h, "escape", cx);
+        } else {
+            ready(h, 165, cx).await;
+            key(h, "ctrl-z", cx);
+            ready(h, 164, cx).await;
+            assert!(!root.join("外部资料.txt").exists() && loose.is_file());
+        }
+    }
+    for cancel in [true, false] {
+        h.update(cx, |s, w, cx| {
+            s.exercise_drop_request(loose.clone(), root.clone(), w, cx)
+        })
+        .unwrap();
+        delay(140).await;
+        if cancel {
+            capture(h, &profile, "drop", cx);
+            key(h, "escape", cx);
+            h.update(cx, |s, _, _| assert!(s.popup.is_none())).unwrap();
+            continue;
+        }
+        key(h, "down", cx);
+        key(h, "down", cx);
+        key(h, "enter", cx);
+        ready(h, 165, cx).await;
+        let link = root.join("外部资料.txt - 快捷方式.lnk");
+        let out = native::shortcut(&link).unwrap().target;
+        assert_eq!(out.canonicalize().unwrap(), loose.canonicalize().unwrap());
+        key(h, "ctrl-z", cx);
+        ready(h, 164, cx).await;
+        assert!(!link.exists() && loose.is_file());
+    }
     h.update(cx, |s, w, cx| {
         let item = ClipboardItem::new_string("文稿一 · 摘录".into());
         s.ask(

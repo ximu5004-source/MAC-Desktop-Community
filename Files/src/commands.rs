@@ -31,6 +31,7 @@ pub(super) enum Act {
     CopyPath,
     Duplicate,
     Shortcut,
+    DropHere(Option<gpui_windows::DropEffect>),
     Archive,
     Extract,
     ZipAdd,
@@ -374,7 +375,7 @@ impl Browser {
             || self.config.is_some()
     }
     pub(super) fn perform(&mut self, act: Act, w: &mut Window, cx: &mut Cx) {
-        self.popup = None;
+        let offer = self.popup.take().and_then(|menu| menu.files);
         self.drag = None;
         w.focus(&self.focus, cx);
         let pane = self.pane();
@@ -634,16 +635,16 @@ impl Browser {
                     )
                 }
             }
+            DropHere(mode) => {
+                if let Some(offer) = offer {
+                    self.accept_files(std::sync::Arc::unwrap_or_clone(offer), mode, cx)
+                }
+            }
             Shortcut => {
                 if let Some(p) = path
                     && let Some(dir) = p.parent()
                 {
-                    let stem = format!("{} - 快捷方式.lnk", name(&p));
-                    let x = names::vacant(dir, stem.as_ref(), false, &mut HashSet::new())
-                        .and_then(|dest| native::make_shortcut(&p, &dest));
-                    if self.report(x, cx).is_some() {
-                        self.refresh(cx)
-                    }
+                    self.submit(Job::Links(self.pane().table.paths(), dir.to_owned()), cx)
                 }
             }
             Archive => {
@@ -963,7 +964,9 @@ impl Browser {
         self.find.update(cx, |v, cx| v.set_text("", cx));
         self.replace.update(cx, |v, cx| v.set_text("", cx));
         let value = match &prompt {
-            Prompt::Palette | Prompt::Trash(_) | Prompt::ArchiveKey(_) => String::new(),
+            Prompt::Palette | Prompt::Trash(_) | Prompt::OpenIn(..) | Prompt::ArchiveKey(_) => {
+                String::new()
+            }
             Prompt::Paste(_, contents) => contents.default_name(),
             Prompt::Collect(..) => "未命名文件夹".into(),
             Prompt::New(dir) => {
@@ -1014,7 +1017,10 @@ impl Browser {
                 v.set_placeholder("输入压缩包密码", cx)
             });
         }
-        if !matches!(prompt, Prompt::Trash(_) | Prompt::Shortcut(_)) {
+        if !matches!(
+            prompt,
+            Prompt::Trash(_) | Prompt::OpenIn(..) | Prompt::Shortcut(_)
+        ) {
             self.text.update(cx, |v, cx| v.select_all_text(cx));
             w.focus(&self.text.focus_handle(cx), cx)
         } else {
@@ -1089,6 +1095,7 @@ impl Browser {
                 if !matches!(
                     prompt,
                     Prompt::Trash(_)
+                        | Prompt::OpenIn(..)
                         | Prompt::ArchiveKey(_)
                         | Prompt::Palette
                         | Prompt::Shortcut(_)
@@ -1156,6 +1163,7 @@ impl Browser {
                             self.refresh(cx)
                         }
                     }
+                    Prompt::OpenIn(program, items) => program.open(&items)?,
                     Prompt::Trash(paths) => self.submit(Job::Trash(paths), cx),
                     Prompt::TabName(i) => {
                         if let Some(t) = self.tabs.get_mut(i) {
@@ -1245,6 +1253,7 @@ impl Browser {
             Prompt::RenameFormat(_) => ("批量重命名", "应用"),
             Prompt::ArchiveKey(_) => ("输入压缩包密码", "应用"),
             Prompt::Archive(_) => ("压缩所选项目", "压缩"),
+            Prompt::OpenIn(..) => ("使用应用打开", "打开"),
             Prompt::Trash(_) => ("移到回收站", "移到回收站"),
             Prompt::TabName(_) => ("标签页名称", "完成"),
             Prompt::Workspace => ("存储当前工作区", "存储"),
@@ -1263,7 +1272,16 @@ impl Browser {
             },
             cx,
         );
-        if let Prompt::Trash(files) = prompt {
+        if let Prompt::OpenIn(app, files) = prompt {
+            let what = if files.len() == 1 {
+                format!("“{}”", name(&files[0]))
+            } else {
+                format!("这 {} 个项目", files.len())
+            };
+            panel = panel
+                .child(label(format!("使用“{}”打开{}？", name(&app.path), what)).truncate())
+                .child(quiet(app.path.display().to_string()).truncate());
+        } else if let Prompt::Trash(files) = prompt {
             let desc = if files.len() == 1 {
                 format!("将“{}”移到回收站？", name(&files[0]))
             } else {

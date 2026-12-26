@@ -108,6 +108,7 @@ pub fn show_menu(owner: HWND, paths: &[PathBuf]) -> Result<()> {
 }
 pub fn drag(owner: Option<HWND>, paths: &[PathBuf]) -> Result<DROPEFFECT> {
     let obj = file_selection(paths)?;
+    let _modal = gpui_windows::begin_modal_drag();
     Ok(unsafe {
         SHDoDragDrop(
             owner,
@@ -320,4 +321,263 @@ mod tests {
             );
         });
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "uses a Windows Shell drop target in a temporary directory"]
+fn shell_folder_accepts_multi_file_drag() {
+    use std::{
+        fs, thread,
+        time::{Duration, Instant},
+    };
+    use windows::Win32::{
+        Foundation::POINTL,
+        System::SystemServices::{MK_CONTROL, MK_LBUTTON},
+    };
+    struct Joined;
+    impl Drop for Joined {
+        fn drop(&mut self) {
+            unsafe { OleUninitialize() }
+        }
+    }
+    unsafe {
+        OleInitialize(None).unwrap();
+        let _apartment = Joined;
+        let directory = tempfile::tempdir().unwrap();
+        let src = directory.path().join("发送");
+        let dest = directory.path().join("接收");
+        fs::create_dir(&src).unwrap();
+        fs::create_dir(&dest).unwrap();
+        let list = (1..=16)
+            .map(|i| {
+                let file = src.join(format!("项目 {i:02} · 测试.txt"));
+                fs::write(&file, format!("文稿 {i}")).unwrap();
+                file
+            })
+            .collect::<Vec<_>>();
+        let object = file_selection(&list).unwrap();
+        let folder: IShellItem = SHCreateItemFromParsingName(&parsing_name(&dest), None).unwrap();
+        let target: IDropTarget = folder.BindToHandler(None, &BHID_SFUIObject).unwrap();
+        let position = POINTL { x: 97, y: 100 };
+        let mut effect = DROPEFFECT_COPY;
+        target
+            .DragEnter(&object, MK_LBUTTON | MK_CONTROL, position, &mut effect)
+            .unwrap();
+        target
+            .DragOver(MK_LBUTTON | MK_CONTROL, position, &mut effect)
+            .unwrap();
+        target.DragLeave().unwrap();
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
+        let mut effect = DROPEFFECT_COPY;
+        target
+            .DragEnter(&object, MK_LBUTTON | MK_CONTROL, position, &mut effect)
+            .unwrap();
+        assert_eq!(effect.0 & DROPEFFECT_COPY.0, DROPEFFECT_COPY.0);
+        for x in 98..=250 {
+            effect = DROPEFFECT_COPY;
+            target
+                .DragOver(
+                    MK_LBUTTON | MK_CONTROL,
+                    POINTL { x, ..position },
+                    &mut effect,
+                )
+                .unwrap();
+            assert_eq!(effect.0 & DROPEFFECT_COPY.0, DROPEFFECT_COPY.0);
+        }
+        effect = DROPEFFECT_COPY;
+        target
+            .Drop(&object, MK_CONTROL, position, &mut effect)
+            .unwrap();
+        let start = Instant::now();
+        while fs::read_dir(&dest).unwrap().count() < list.len()
+            && start.elapsed() < Duration::from_secs(8)
+        {
+            thread::sleep(Duration::from_millis(32))
+        }
+        for file in &list {
+            let out = dest.join(file.file_name().unwrap());
+            assert_eq!(fs::read(out).unwrap(), fs::read(file).unwrap());
+        }
+        eprintln!(
+            "Windows folder accepted 16 Unicode files; 1 cancel and 153 moves; source intact"
+        );
+    }
+}
+
+/// Resolve a shortcut without running its command. Only a regular, local
+/// executable without preconfigured switches can be offered for "Open with".
+#[derive(Debug, Clone)]
+pub struct Program {
+    pub path: PathBuf,
+    file: (u64, [u8; 16]),
+    modified: std::time::SystemTime,
+}
+pub enum Destination {
+    Folder(PathBuf),
+    Program(Program),
+}
+pub fn destination(path: &Path) -> Result<Destination> {
+    use crate::{Item, preview};
+    ensure!(preview::fixed_drive(path), "请选择本机的应用或快捷方式");
+    let mut f = Item::from_path(path)?;
+    ensure!(preview::local(&f), "无法将文件拖到此项目");
+    if f.extension == "lnk" {
+        let link = apartment(|| shortcut(path))?;
+        ensure!(
+            link.arguments.trim().is_empty() && preview::fixed_drive(&link.target),
+            "快捷方式含启动参数或指向非本地位置，请改用“打开方式”"
+        );
+        f = Item::from_path(link.target)?;
+        ensure!(preview::local(&f), "无法自动访问快捷方式的目标");
+        if f.is_folder() {
+            return Ok(Destination::Folder(f.path));
+        }
+    }
+    ensure!(
+        f.extension == "exe" && !f.is_folder(),
+        "请选择指向文件夹或应用的快捷方式"
+    );
+    let file = crate::jobs::filesystem_id(&f.path).context("无法核实应用所在位置")?;
+    Ok(Destination::Program(Program {
+        modified: f.path.metadata()?.modified()?,
+        path: f.path,
+        file,
+    }))
+}
+
+impl Program {
+    fn check(&self) -> Result<std::fs::File> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let handle = std::fs::File::options()
+            .read(true)
+            .share_mode(windows::Win32::Storage::FileSystem::FILE_SHARE_READ.0)
+            .open(&self.path)?;
+        ensure!(
+            Some(self.file) == crate::jobs::handle_id(&handle)
+                && handle.metadata()?.modified()? == self.modified,
+            "应用已被替换或修改，请重新选择"
+        );
+        Ok(handle)
+    }
+    pub fn open(&self, files: &[PathBuf]) -> Result<()> {
+        ensure!(
+            !files.is_empty()
+                && files
+                    .iter()
+                    .all(|f| f.is_absolute() && f.file_name().is_some() && f != &self.path),
+            "请选择要用此应用打开的文件"
+        );
+        let _guard = self.check()?;
+        // Hand an IDataObject to the Shell's application drop handler.
+        // No command text, shell expansion or extra shortcut arguments.
+        apartment(|| unsafe {
+            let data = file_selection(files)?;
+            let app: IShellItem = SHCreateItemFromParsingName(&parsing_name(&self.path), None)?;
+            let handler: IDropTarget = app
+                .BindToHandler(None, &BHID_SFUIObject)
+                .context("应用不支持拖放，请使用“打开方式”")?;
+            use windows::Win32::{
+                Foundation::POINTL,
+                System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS},
+            };
+            let pt = POINTL::default();
+            let allowed = DROPEFFECT_COPY | DROPEFFECT_LINK;
+            let mut effect = allowed;
+            handler.DragEnter(&data, MK_LBUTTON, pt, &mut effect)?;
+            if effect.0 & allowed.0 == 0 {
+                handler.DragLeave()?;
+                anyhow::bail!("应用不接受此类文件")
+            }
+            effect = allowed;
+            handler.Drop(&data, MODIFIERKEYS_FLAGS(0), pt, &mut effect)?;
+            Ok(())
+        })
+    }
+}
+#[cfg(test)]
+#[test]
+fn drop_to_shortcut_does_not_follow_arbitrary_files_or_changed_programs() {
+    use std::fs;
+    let t = tempfile::tempdir().unwrap();
+    let target = t.path().join("资料");
+    let program = t.path().join("示例.exe");
+    let book = t.path().join("画册.txt");
+    fs::create_dir(&target).unwrap();
+    fs::write(&program, "fixture").unwrap();
+    fs::write(&book, "preview").unwrap();
+    for (path, kind) in [(&target, 0), (&program, 1), (&book, 2)] {
+        let lnk = t.path().join(format!("测试{kind}.lnk"));
+        apartment(|| make_shortcut(path, &lnk)).unwrap();
+        match (kind, destination(&lnk)) {
+            (0, Ok(Destination::Folder(at))) => {
+                assert_eq!(at.canonicalize().unwrap(), target.canonicalize().unwrap())
+            }
+            (1, Ok(Destination::Program(p))) => {
+                assert!(p.check().is_ok());
+                fs::rename(&program, t.path().join("old")).unwrap();
+                fs::write(&program, "fixture").unwrap();
+                assert!(p.check().is_err())
+            }
+            (2, Err(_)) => {}
+            _ => panic!("wrong shell target: {kind}"),
+        }
+    }
+    assert!(destination(Path::new(r"\\remote\something\test.lnk")).is_err());
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "builds a dedicated, no-UI local drop receiver with rustc"]
+fn shell_app_receives_document() {
+    use std::{
+        fs,
+        process::Command,
+        thread,
+        time::{Duration, Instant},
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("receiver.rs");
+    fs::write(
+        &src,
+        r#"#![windows_subsystem="windows"]
+fn main(){
+    let e=std::env::current_exe().unwrap();
+    for (i,f) in std::env::args_os().skip(1).enumerate(){
+        let output=e.with_extension(i.to_string());
+        std::fs::write(output,f.to_string_lossy().as_bytes()).unwrap();
+    }
+}"#,
+    )
+    .unwrap();
+    let exe = tmp.path().join("测试接收器.exe");
+    let status = Command::new("rustc")
+        .args(["--edition", "2024"])
+        .arg(&src)
+        .arg("-o")
+        .arg(&exe)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let input = tmp.path().join("示例 & space (01).txt");
+    fs::write(&input, "fixture").unwrap();
+    let Destination::Program(app) = destination(&exe).unwrap() else {
+        panic!()
+    };
+    unsafe { OleInitialize(None).unwrap() }
+    let result = app.open(std::slice::from_ref(&input));
+    unsafe { OleUninitialize() }
+    result.unwrap();
+    let saved = exe.with_extension("0");
+    let start = Instant::now();
+    while !saved.exists() && start.elapsed() < Duration::from_secs(5) {
+        thread::sleep(Duration::from_millis(40))
+    }
+    let arg = fs::read_to_string(saved).unwrap();
+    assert_eq!(
+        Path::new(&arg).canonicalize().unwrap(),
+        input.canonicalize().unwrap()
+    );
+    assert!(!exe.with_extension("1").exists());
+    eprintln!("Dedicated local receiver saw one complete Unicode document path");
 }

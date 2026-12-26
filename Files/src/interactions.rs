@@ -185,19 +185,20 @@ impl Browser {
                 if files.is_empty() {
                     return;
                 }
-                // Release the GPUI borrow before entering the shell drag loop.
-                // A drop on another pane of this same window can re-enter us.
-                let weak = cx.weak_entity();
-                w.defer(cx, move |w, cx| {
-                    let r = native::drag(ui::hwnd(w), &files);
+                // Return out of both the view update and the platform input callback
+                // before entering OLE. An in-window drop needs that callback itself.
+                let owner = ui::hwnd(w);
+                cx.spawn(async move |weak, cx| {
+                    let result = native::drag(owner, &files);
                     let _ = weak.update(cx, |s, cx| {
                         s.drag = None;
-                        if let Err(e) = r {
-                            s.message(format!("无法拖出 · {e}"), cx)
+                        if let Err(error) = result {
+                            s.message(format!("无法拖出 · {error}"), cx)
                         }
                         cx.notify()
                     });
                 })
+                .detach()
             }
             Drag::Selection {
                 start,
@@ -275,47 +276,6 @@ impl Browser {
         }
         self.ensure_preview(cx);
         cx.notify()
-    }
-    pub(super) fn dropped(
-        &mut self,
-        files: &ExternalPaths,
-        dir: PathBuf,
-        w: &mut Window,
-        cx: &mut Cx,
-    ) {
-        cx.stop_propagation();
-        self.drag = None;
-        let paths = files.paths().to_vec();
-        if paths.is_empty() {
-            return;
-        }
-        if w.modifiers().alt {
-            for file in paths {
-                let Some(filename) = file.file_name() else {
-                    continue;
-                };
-                if let Some(out) = self.report(
-                    names::vacant(
-                        &dir,
-                        format!("{}.lnk", filename.to_string_lossy()).as_ref(),
-                        false,
-                        &mut HashSet::new(),
-                    ),
-                    cx,
-                ) {
-                    self.report(native::make_shortcut(&file, &out), cx);
-                }
-            }
-        } else {
-            // An opaque external drop never authorizes deleting a source file.
-            // Require an explicit Shift gesture to request a move.
-            let effect = if w.modifiers().shift && !w.modifiers().control {
-                Transfer::Move
-            } else {
-                Transfer::Copy
-            };
-            self.submit(Job::Send(paths, dir, effect), cx)
-        }
     }
     pub(super) fn zoom_items(&mut self, id: PaneId, steps: i16, cx: &mut Cx) {
         self.change_layout(

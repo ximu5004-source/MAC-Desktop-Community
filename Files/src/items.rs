@@ -609,6 +609,7 @@ impl Browser {
             let path = f.path.clone();
             content = content
                 .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(t::signal_wash()))
+                .on_drag_move::<ExternalPaths>(drops::feedback)
                 .on_drop(cx.listener(move |s, files: &ExternalPaths, w, cx| {
                     s.dropped(files, path.clone(), w, cx)
                 }))
@@ -620,6 +621,14 @@ impl Browser {
                         cx.stop_propagation()
                     }),
                 )
+        } else if !p.place().virtual_files() && matches!(f.extension.as_str(), "lnk" | "exe") {
+            let path = f.path.clone();
+            content = content
+                .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(t::signal_wash()))
+                .on_drag_move::<ExternalPaths>(drops::feedback)
+                .on_drop(cx.listener(move |s, files: &ExternalPaths, w, cx| {
+                    s.drop_onto_item(path.clone(), files, w, cx)
+                }));
         }
         content
             .on_mouse_down(
@@ -764,9 +773,11 @@ impl Browser {
             }));
         if let Some(dir) = p.place().writable() {
             let to = dir.to_path_buf();
-            view = view.on_drop(cx.listener(move |s, files: &ExternalPaths, w, cx| {
-                s.dropped(files, to.clone(), w, cx)
-            }))
+            view = view
+                .on_drag_move::<ExternalPaths>(drops::feedback)
+                .on_drop(cx.listener(move |s, files: &ExternalPaths, w, cx| {
+                    s.dropped(files, to.clone(), w, cx)
+                }))
         }
         if !p.fail
             && let Place::Archive { file, sub } = p.place()
@@ -778,7 +789,10 @@ impl Browser {
                 .on_drop(cx.listener(move |s, files: &ExternalPaths, _, cx| {
                     cx.stop_propagation();
                     s.drag = None;
-                    if !files.paths().is_empty() {
+                    if !files.paths().is_empty()
+                        && gpui_windows::drop_allows(gpui_windows::DropEffect::Copy)
+                        && files.paths().iter().all(|p| p.is_absolute())
+                    {
                         s.submit(
                             Job::AddToZip {
                                 file: file.clone(),

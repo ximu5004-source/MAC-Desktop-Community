@@ -51,6 +51,7 @@ impl Browser {
             let dest = path.clone();
             btn = btn
                 .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(t::signal_wash()))
+                .on_drag_move::<ExternalPaths>(drops::feedback)
                 .on_drop(cx.listener(move |s, files: &ExternalPaths, w, cx| {
                     s.dropped(files, dest.clone(), w, cx)
                 }))
@@ -121,6 +122,7 @@ impl Browser {
             let path = folder.to_owned();
             button =
                 button
+                    .on_drag_move::<ExternalPaths>(drops::feedback)
                     .on_drop(cx.listener(move |s, v: &ExternalPaths, w, cx| {
                         s.dropped(v, path.clone(), w, cx)
                     }))
@@ -542,6 +544,7 @@ impl Browser {
                                     s.navigate(Place::Folder(target.clone()), w, cx)
                                 }
                             }))
+                            .on_drag_move::<ExternalPaths>(drops::feedback)
                             .on_drop(cx.listener(move |s, files: &ExternalPaths, w, cx| {
                                 s.dropped(files, to.clone(), w, cx)
                             })),
@@ -744,6 +747,7 @@ impl Browser {
                                         s.focus_pane(id, w, cx);
                                         s.navigate(Place::Folder(path.clone()), w, cx)
                                     }))
+                                    .on_drag_move::<ExternalPaths>(drops::feedback)
                                     .on_drop(cx.listener(
                                         move |s, files: &ExternalPaths, w, cx| {
                                             s.dropped(files, target.clone(), w, cx)
