@@ -71,6 +71,7 @@ impl Browser {
                 _ => vec![],
             };
             let control = work.control.clone();
+            control.verify_copy(self.prefs.verify_copy);
             work.started = Instant::now();
             let title = work.title.clone();
             let previous = if let Job::Reverse(step) = &job {
@@ -352,7 +353,7 @@ impl Browser {
             )
         }
     }
-    pub(super) fn paste_to(&mut self, path: Option<PathBuf>, cx: &mut Cx) {
+    pub(super) fn paste_to(&mut self, path: Option<PathBuf>, w: &mut Window, cx: &mut Cx) {
         if path.is_none()
             && let Place::Archive { file, sub } = self.pane().place().clone()
         {
@@ -369,8 +370,17 @@ impl Browser {
             self.message("请先进入目标文件夹", cx);
             return;
         };
-        if let Some((files, how)) = self.report(native::paste(), cx) {
-            self.submit(Job::Send(files, path, how), cx)
+        match native::paste() {
+            Ok((files, how)) => self.submit(Job::Send(files, path, how), cx),
+            Err(e) => {
+                let Some(clip) = cx.read_from_clipboard() else {
+                    self.message(e.to_string(), cx);
+                    return;
+                };
+                if let Some(contents) = self.report(desktop_files::paste::Paste::read(&clip), cx) {
+                    self.ask(Prompt::Paste(path, contents), w, cx);
+                }
+            }
         }
     }
     pub(super) fn collect_shelf(&mut self, files: Vec<PathBuf>, cx: &mut Cx) {

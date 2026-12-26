@@ -281,6 +281,7 @@ impl Browser {
                             setting!("单击打开项目", single_click),
                             setting!("在文件窗口中浏览压缩包", open_archives),
                             setting!("移到回收站前确认", confirm_trash),
+                            setting!("复制后逐字节校验文件内容", verify_copy),
                         ],
                     ))
                     .child(

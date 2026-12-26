@@ -171,6 +171,7 @@ impl Browser {
                     Act::Rename,
                 );
                 if place.writable().is_some() {
+                    list.act("移入新文件夹…", Icon::FolderPlus, Act::Collect);
                     list.act("制作副本", Icon::Stack, Act::Duplicate)
                 }
                 if n == 1 && chosen.is_some_and(|p| archives::supported(&p.path)) {

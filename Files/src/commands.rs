@@ -20,6 +20,7 @@ pub(super) enum Act {
     SelectAll,
     Invert,
     NewFolder,
+    Collect,
     NewFile,
     Rename,
     Trash,
@@ -117,6 +118,7 @@ pub(super) fn keys() -> Vec<(&'static str, &'static str, Act)> {
         ("切换窗格", "tab", FocusOther),
         ("侧边栏", "ctrl+b", Sidebar),
         ("新建文件夹", "ctrl+shift+n", NewFolder),
+        ("移入新文件夹", "ctrl+shift+g", Collect),
         ("新建文本文件", "ctrl+alt+n", NewFile),
         ("重命名", "f2", Rename),
         ("剪切", "ctrl+x", Cut),
@@ -385,6 +387,7 @@ impl Browser {
                 | Act::Copy
                 | Act::CopyPath
                 | Act::Duplicate
+                | Act::Collect
                 | Act::Shortcut
                 | Act::Archive
                 | Act::Tag
@@ -540,6 +543,16 @@ impl Browser {
                 self.pane_mut().table.select_all(act == Invert);
                 self.ensure_preview(cx)
             }
+            Collect => {
+                let paths = pane.table.paths();
+                if let Some(parent) = parent
+                    && !paths.is_empty()
+                {
+                    self.ask(Prompt::Collect(parent, paths), w, cx)
+                } else {
+                    self.message("请在同一文件夹中选择要移动的项目", cx)
+                }
+            }
             NewFolder | NewFile => {
                 if parent.is_some() || act == NewFolder && matches!(place, Place::Remote { .. }) {
                     self.ask(Prompt::New(act == NewFolder), w, cx)
@@ -592,7 +605,7 @@ impl Browser {
                 },
                 cx,
             ),
-            Paste => self.paste_to(None, cx),
+            Paste => self.paste_to(None, w, cx),
             CopyPath => {
                 let mut files = self.pane().table.paths();
                 if files.is_empty() {
@@ -917,6 +930,8 @@ impl Browser {
         self.replace.update(cx, |v, cx| v.set_text("", cx));
         let value = match &prompt {
             Prompt::Palette | Prompt::Trash(_) | Prompt::ArchiveKey(_) => String::new(),
+            Prompt::Paste(_, contents) => contents.default_name(),
+            Prompt::Collect(..) => "未命名文件夹".into(),
             Prompt::New(dir) => {
                 if *dir {
                     "未命名文件夹".into()
@@ -1054,6 +1069,14 @@ impl Browser {
                         self.run_command(self.command_index, w, cx);
                         return Ok(());
                     }
+                    Prompt::Paste(dir, contents) => {
+                        let path = contents.destination(&dir, &raw)?;
+                        self.submit(Job::Paste(path, contents), cx);
+                    }
+                    Prompt::Collect(folder, files) => {
+                        names::validate(&raw)?;
+                        self.submit(Job::Group(files, folder.join(raw)), cx);
+                    }
                     Prompt::New(folder) => {
                         names::validate(&raw)?;
                         if let Place::Remote { key, sub } = self.pane().place().clone() {
@@ -1180,6 +1203,8 @@ impl Browser {
     pub(super) fn edit_panel(&self, prompt: &Prompt, w: &Window, cx: &mut Cx) -> Div {
         let (title, ok) = match prompt {
             Prompt::Palette => return self.command_sheet(w, cx),
+            Prompt::Paste(..) => ("将剪贴板内容存为文件", "存储"),
+            Prompt::Collect(..) => ("移入新文件夹", "新建并移动"),
             Prompt::New(true) => ("新建文件夹", "创建"),
             Prompt::New(false) => ("新建文件", "创建"),
             Prompt::Rename(_) => ("重命名", "完成"),
@@ -1306,8 +1331,31 @@ impl Browser {
                     Err(e) => panel = panel.child(quiet(e.to_string()).text_color(t::danger())),
                 }
             }
+            Prompt::Paste(dir, contents) => {
+                panel = panel.child(
+                    quiet(format!(
+                        "{} · {}  ·  {}",
+                        contents.kind(),
+                        bytes(contents.size()),
+                        dir.display()
+                    ))
+                    .truncate()
+                    .id("paste-dir")
+                    .tooltip(show_tip(dir.display().to_string())),
+                )
+            }
             Prompt::ArchiveKey(_) => {
                 panel = panel.child(quiet("密码仅用于本次会话。留空后点“应用”可清除。"))
+            }
+            Prompt::Collect(parent, files) => {
+                panel = panel.child(
+                    quiet(format!(
+                        "移动 {} 个项目 · {}",
+                        files.len(),
+                        parent.display()
+                    ))
+                    .truncate(),
+                )
             }
             Prompt::Archive(_) => panel = panel.child(quiet("支持 .zip、.7z、.tar 和 .tar.gz")),
             Prompt::Shortcut(label) => {

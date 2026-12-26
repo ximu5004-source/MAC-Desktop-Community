@@ -380,6 +380,7 @@ pub struct Settings {
     pub search_scope: Scope,
     pub show_kb: bool,
     pub confirm_trash: bool,
+    pub verify_copy: bool,
     pub shortcuts: HashMap<String, String>,
     pub parts: [Option<Vec<String>>; 3],
 }
@@ -426,6 +427,7 @@ impl Default for Settings {
             search_scope: Scope::Subfolders,
             show_kb: false,
             confirm_trash: true,
+            verify_copy: false,
             shortcuts: HashMap::new(),
             parts: Default::default(),
         }

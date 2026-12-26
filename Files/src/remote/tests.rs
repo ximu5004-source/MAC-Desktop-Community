@@ -98,6 +98,10 @@ fn download_twice(root: &str, name: &str) {
     Job::Remote(t.clone()).run(&p);
     let saved = temp.path().join(name);
     assert_eq!(fs::read(&saved).unwrap(), DATA);
+    assert_eq!(
+        crate::origin::read(&saved).unwrap(),
+        crate::origin::INTERNET
+    );
     let p = Progress::default();
     fs::write(&saved, b"local").unwrap();
     assert!(t.run(&p, |_| Ok(())).is_err());

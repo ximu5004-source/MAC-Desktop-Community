@@ -22,6 +22,7 @@ struct Counters {
     pause: Mutex<bool>,
     resume: Condvar,
     stop: AtomicBool,
+    verify: AtomicBool,
     bytes: AtomicU64,
     total: AtomicU64,
     file: Mutex<String>,
@@ -56,6 +57,9 @@ impl Progress {
                 .unwrap_or_else(|e| e.into_inner())
                 .clone(),
         }
+    }
+    pub fn verify_copy(&self, enabled: bool) {
+        self.0.verify.store(enabled, Ordering::Relaxed);
     }
     pub fn pause(&self, on: bool) {
         *self.0.pause.lock().unwrap_or_else(|e| e.into_inner()) = on;
@@ -104,6 +108,8 @@ pub enum Transfer {
 #[derive(Debug, Clone)]
 pub enum Job {
     Create(PathBuf, bool),
+    Group(Vec<PathBuf>, PathBuf),
+    Paste(PathBuf, crate::paste::Paste),
     Send(Vec<PathBuf>, PathBuf, Transfer),
     Rename(Vec<(PathBuf, PathBuf)>),
     Trash(Vec<PathBuf>),
@@ -121,6 +127,8 @@ pub enum Job {
 impl Job {
     pub fn title(&self) -> &'static str {
         match self {
+            Self::Group(..) => "移入新文件夹",
+            Self::Paste(..) => "粘贴为文件",
             Self::Create(_, true) => "新建文件夹",
             Self::Create(_, false) => "新建文件",
             Self::Send(_, _, Transfer::Copy) => "复制",
@@ -152,6 +160,11 @@ impl Job {
         control.check()?;
         match self {
             Self::Remote(transfer) => transfer.run(control, |p| r.created(p))?,
+            Self::Paste(path, paste) => {
+                paste.store(&path, control)?;
+                r.created(path)?;
+            }
+            Self::Group(files, dir) => gather(&top_level(files)?, &dir, control, r)?,
             Self::Create(path, folder) => {
                 names::validate(
                     path.file_name()
@@ -179,7 +192,11 @@ impl Job {
                     std::mem::swap(old, new)
                 }
                 if !pairs.is_empty() {
-                    r.reverse.push(Inverse::Rename(pairs))
+                    let versions = pairs
+                        .iter()
+                        .map(|(from, _)| RevisionStamp::read(from))
+                        .collect::<Result<Vec<_>>>()?;
+                    r.reverse.push(Inverse::Rename(pairs, versions))
                 }
             }
             Self::Send(paths, target, how) => {
@@ -266,6 +283,14 @@ impl Job {
                             }
                             recycle(stamps.iter().map(|s| s.path.clone()).collect(), control, r)?;
                         }
+                        Inverse::Disperse(folder, files) => disperse(folder, files, control, r)?,
+                        Inverse::Regroup(dir, files) => {
+                            for file in files {
+                                file.verify()?
+                            }
+                            let paths = files.iter().map(|s| s.path.clone()).collect::<Vec<_>>();
+                            gather(&paths, dir, control, r)?
+                        }
                         Inverse::Move(stamp, to) => {
                             stamp.verify()?;
                             control.current(&stamp.path);
@@ -280,7 +305,14 @@ impl Job {
                             let previous = crate::archives::restore_zip(&file.path, old)?;
                             r.revised(&file.path, previous)?;
                         }
-                        Inverse::Rename(pairs) => {
+                        Inverse::Rename(pairs, versions) => {
+                            for ((src, _), version) in pairs.iter().zip(versions) {
+                                ensure!(
+                                    RevisionStamp::read(src)? == *version,
+                                    "{} 已被替换或更改，未撤销重命名",
+                                    src.display()
+                                );
+                            }
                             Self::Rename(pairs.clone()).perform(control, r)?
                         }
                         Inverse::Restore(records) => {
@@ -307,7 +339,9 @@ enum Inverse {
     Zip(Stamp, Stamp, crate::archives::Revision),
     Trash(Vec<Stamp>),
     Move(Stamp, PathBuf),
-    Rename(Vec<(PathBuf, PathBuf)>),
+    Disperse(Stamp, Vec<PathBuf>),
+    Regroup(PathBuf, Vec<Stamp>),
+    Rename(Vec<(PathBuf, PathBuf)>, Vec<RevisionStamp>),
     Restore(Vec<trash::TrashItem>),
 }
 impl Report {
@@ -339,11 +373,55 @@ impl Report {
         Ok(())
     }
 }
+// A reused name can refer to a new file with matching timestamps. Prefer
+// the 128-bit filesystem key. Conservative metadata comparison also works
+// on providers which do not expose a file ID.
+fn filesystem_id(path: &Path) -> Option<(u64, [u8; 16])> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    let file = File::options()
+        .access_mode(0)
+        .custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0)
+        .open(path)
+        .ok()?;
+    let mut info = FILE_ID_INFO::default();
+    unsafe {
+        GetFileInformationByHandleEx(
+            HANDLE(file.as_raw_handle()),
+            FileIdInfo,
+            (&raw mut info).cast(),
+            size_of::<FILE_ID_INFO>() as u32,
+        )
+        .ok()?
+    }
+    Some((info.VolumeSerialNumber, info.FileId.Identifier))
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RevisionStamp {
+    identity: Option<(u64, [u8; 16])>,
+    length: u64,
+    created: SystemTime,
+    modified: SystemTime,
+    attributes: u32,
+}
+impl RevisionStamp {
+    fn read(path: &Path) -> Result<Self> {
+        use std::os::windows::fs::MetadataExt;
+        let meta = fs::symlink_metadata(path)?;
+        Ok(Self {
+            identity: filesystem_id(path),
+            length: meta.len(),
+            created: meta.created()?,
+            modified: meta.modified()?,
+            attributes: meta.file_attributes(),
+        })
+    }
+}
 /// Refuse undo if another application has since modified the destination.
 /// Recording children catches edits that don't change a directory timestamp.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Stamp {
     path: PathBuf,
+    identity: Option<(u64, [u8; 16])>,
     entries: BTreeMap<PathBuf, (u64, SystemTime, SystemTime, u32)>,
 }
 impl Stamp {
@@ -366,12 +444,13 @@ impl Stamp {
         }
         Ok(Self {
             path: root.to_owned(),
+            identity: filesystem_id(root),
             entries,
         })
     }
     fn verify(&self) -> Result<()> {
         ensure!(
-            Self::read(&self.path)?.entries == self.entries,
+            &Self::read(&self.path)? == self,
             "{} 已被其他操作更改，无法安全撤销",
             self.path.display()
         );
@@ -527,7 +606,36 @@ pub(crate) fn staging(dst: &Path) -> Result<tempfile::TempDir> {
     ensure!(!names::exists(dst)?, "目标已存在");
     Ok(tempfile::Builder::new().prefix(".md-").tempdir_in(parent)?)
 }
+// Read the unnamed content stream back from the staged object. Nothing
+// becomes visible under the final name until validation completes.
+fn verify_content(src: &Path, dst: &Path, control: &Progress) -> Result<()> {
+    use std::io::Read;
+    let mut a = File::open(src)?;
+    let mut b = File::open(dst)?;
+    let mut pending = a.metadata()?.len();
+    ensure!(
+        pending == b.metadata()?.len(),
+        "复制校验失败，文件大小不一致"
+    );
+    let mut left = vec![0u8; 512 << 10];
+    let mut right = vec![0u8; left.len()];
+    while pending > 0 {
+        control.check()?;
+        let n = pending.min(left.len() as u64) as usize;
+        a.read_exact(&mut left[..n])?;
+        b.read_exact(&mut right[..n])?;
+        ensure!(left[..n] == right[..n], "复制校验失败，内容不一致");
+        control.advance(n as u64);
+        pending -= n as u64;
+    }
+    ensure!(
+        a.read(&mut left[..1])? == 0 && b.read(&mut right[..1])? == 0,
+        "校验期间文件发生变化"
+    );
+    Ok(())
+}
 fn copy(src: &Path, dst: &Path, control: &Progress) -> Result<()> {
+    let verify = control.0.verify.load(Ordering::Relaxed);
     use rayon::prelude::*;
     let tmp = staging(dst)?;
     let staged = tmp.path().join("content");
@@ -551,7 +659,14 @@ fn copy(src: &Path, dst: &Path, control: &Progress) -> Result<()> {
             control.finish_one()
         } else {
             batch.push((from, to));
-            control.plan(1, item.size)
+            control.plan(
+                1,
+                if verify {
+                    item.size.saturating_mul(2)
+                } else {
+                    item.size
+                },
+            )
         }
     }
     let one = |(from, to): &(PathBuf, PathBuf)| -> Result<()> {
@@ -572,6 +687,10 @@ fn copy(src: &Path, dst: &Path, control: &Progress) -> Result<()> {
             )
         }
         .with_context(|| format!("无法复制 {}", from.display()))?;
+        if verify {
+            verify_content(from, to, control)
+                .with_context(|| format!("无法验证 {}", from.display()))?;
+        }
         control.finish_one();
         Ok(())
     };
@@ -588,6 +707,94 @@ fn copy(src: &Path, dst: &Path, control: &Progress) -> Result<()> {
     rename_only(&staged, dst)
 }
 
+/// Move siblings as one operation. Undo removes only the empty directory
+/// created here. No rollback ever deletes the moved data.
+fn gather(files: &[PathBuf], dir: &Path, ctrl: &Progress, report: &mut Report) -> Result<()> {
+    let parent = dir.parent().context("请选择文件夹位置")?;
+    names::validate(
+        dir.file_name()
+            .and_then(|s| s.to_str())
+            .context("名称无效")?,
+    )?;
+    ensure!(!files.is_empty() && dir.is_absolute(), "请选择项目");
+    let mut pairs = Vec::with_capacity(files.len());
+    for src in files {
+        ensure!(
+            src.parent() == Some(parent) && names::exists(src)?,
+            "只能将当前目录下的项目移入新文件夹"
+        );
+        pairs.push((src.clone(), dir.join(src.file_name().context("名称无效")?)));
+    }
+    ctrl.check()?;
+    fs::create_dir(dir)?;
+    if let Err(e) = relocate(&pairs, ctrl, || Ok(())) {
+        let _ = fs::remove_dir(dir);
+        return Err(e);
+    }
+    report.outputs.push(dir.to_owned());
+    report
+        .reverse
+        .push(Inverse::Disperse(Stamp::read(dir)?, files.to_vec()));
+    Ok(())
+}
+fn disperse(folder: &Stamp, files: &[PathBuf], ctrl: &Progress, report: &mut Report) -> Result<()> {
+    folder.verify()?;
+    let mut pairs = Vec::with_capacity(files.len());
+    for original in files {
+        ensure!(
+            !names::exists(original)?,
+            "原位置已有同名项目 {}",
+            original.display()
+        );
+        pairs.push((
+            folder
+                .path
+                .join(original.file_name().context("项目名称无效")?),
+            original.clone(),
+        ));
+    }
+    relocate(&pairs, ctrl, || Ok(fs::remove_dir(&folder.path)?))?;
+    report.outputs.extend_from_slice(files);
+    let stamps = files
+        .iter()
+        .map(|p| Stamp::read(p))
+        .collect::<Result<Vec<_>>>()?;
+    report
+        .reverse
+        .push(Inverse::Regroup(folder.path.clone(), stamps));
+    Ok(())
+}
+fn relocate(
+    pairs: &[(PathBuf, PathBuf)],
+    ctrl: &Progress,
+    finish: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    ctrl.plan(pairs.len() as u64, 0);
+    let mut changed = 0;
+    let result = (|| {
+        for (from, to) in pairs {
+            ctrl.check()?;
+            ctrl.current(from);
+            rename_only(from, to)?;
+            changed += 1;
+            ctrl.finish_one();
+        }
+        finish()
+    })();
+    if let Err(error) = result {
+        let mut left = vec![];
+        for (from, to) in pairs[..changed].iter().rev() {
+            if rename_only(to, from).is_err() {
+                left.push(to.display().to_string())
+            }
+        }
+        if !left.is_empty() {
+            bail!("{error:#}。以下项目仍在新位置 {}", left.join("、"))
+        }
+        return Err(error);
+    }
+    Ok(())
+}
 fn batch_rename(pairs: &[(PathBuf, PathBuf)], control: &Progress) -> Result<()> {
     if pairs.is_empty() {
         return Ok(());
@@ -718,6 +925,92 @@ mod tests {
                 .contains("更改")
         );
         assert_eq!(fs::read_to_string(root.join("12.txt")).unwrap(), "edited!");
+    }
+    #[test]
+    fn group_siblings_undo_and_redo_stops_at_external_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let p = |v: &str| root.path().join(v);
+        fs::create_dir(p("pictures")).unwrap();
+        fs::write(p("pictures/a"), "A").unwrap();
+        fs::write(p("book"), "B").unwrap();
+        let group = Job::Group(vec![p("book"), p("pictures")], p("项目"));
+        let undo = run(group).action().unwrap();
+        assert_eq!(fs::read(p("项目/pictures/a")).unwrap(), b"A");
+        fs::write(p("book"), "external").unwrap();
+        let denied = Job::Reverse(undo.clone()).run(&Progress::default());
+        assert!(denied.error.is_some());
+        assert!(p("项目/pictures").exists());
+        fs::rename(p("book"), p("external")).unwrap();
+        let redo = run(Job::Reverse(undo)).action().unwrap();
+        assert!(p("pictures/a").is_file() && !p("项目").exists());
+        let undo = run(Job::Reverse(redo)).action().unwrap();
+        fs::write(p("项目/now"), "new").unwrap();
+        assert!(Job::Reverse(undo).run(&Progress::default()).error.is_some());
+        assert_eq!(fs::read(p("项目/book")).unwrap(), b"B");
+        assert_eq!(fs::read(p("项目/now")).unwrap(), b"new");
+        assert_eq!(fs::read(p("external")).unwrap(), b"external");
+    }
+    #[test]
+    fn verify_after_copy_is_cancelable_and_rejects_single_byte_change() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("data");
+        let to = d.path().join("copy");
+        let mut payload = vec![0x50; 1024 * 1024 + 7];
+        fs::write(&src, &payload).unwrap();
+        let progress = Progress::default();
+        progress.verify_copy(true);
+        copy(&src, &to, &progress).unwrap();
+        let r = progress.snapshot();
+        assert_eq!(r.done, 2 * payload.len() as u64);
+        let pos = payload.len() - 1;
+        payload[pos] = 0x51;
+        fs::write(&to, &payload).unwrap();
+        assert!(verify_content(&src, &to, &progress).is_err());
+        progress.cancel();
+        assert!(verify_content(&src, &src, &progress).is_err());
+    }
+    #[test]
+    fn relocate_restores_completed_steps_on_conflict() {
+        let root = tempfile::tempdir().unwrap();
+        let p = |v: &str| root.path().join(v);
+        for k in ["1", "2", "B"] {
+            fs::write(p(k), k).unwrap();
+        }
+        assert!(
+            relocate(
+                &[(p("1"), p("A")), (p("2"), p("B"))],
+                &Progress::default(),
+                || Ok(())
+            )
+            .is_err()
+        );
+        for k in ["1", "2", "B"] {
+            assert_eq!(fs::read_to_string(p(k)).unwrap(), k);
+        }
+        assert!(!p("A").exists());
+    }
+    #[test]
+    fn rename_undo_refuses_reused_name_before_changing_anything() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = |leaf: &str| dir.path().join(leaf);
+        fs::write(p("one"), "111").unwrap();
+        fs::write(p("two"), "222").unwrap();
+        let action = run(Job::Rename(vec![(p("one"), p("甲")), (p("two"), p("乙"))]))
+            .action()
+            .unwrap();
+        let expected = RevisionStamp::read(&p("乙")).unwrap();
+        fs::rename(p("乙"), p("elsewhere")).unwrap();
+        fs::write(p("乙"), "333").unwrap();
+        let actual = RevisionStamp::read(&p("乙")).unwrap();
+        if expected.identity.is_some() {
+            assert_ne!(expected.identity, actual.identity);
+        }
+        let reply = Job::Reverse(action).run(&Progress::default());
+        assert!(reply.error.is_some());
+        assert!(!p("one").exists() && !p("two").exists());
+        assert_eq!(fs::read_to_string(p("甲")).unwrap(), "111");
+        assert_eq!(fs::read_to_string(p("乙")).unwrap(), "333");
+        assert_eq!(fs::read_to_string(p("elsewhere")).unwrap(), "222");
     }
     #[test]
     fn swap_names_case_change_undo_redo() {

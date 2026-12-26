@@ -64,6 +64,41 @@ enum Codec {
     System,
 }
 impl Codec {
+    // Limit probing to a single block on a worker. Directory rendering and
+    // output format selection must never open an offline file or hydrate it.
+    fn from_file(file: &mut File, path: &Path) -> Result<Self> {
+        use std::io::Seek;
+        let mut first = [0u8; 512];
+        let n = file.read(&mut first)?;
+        file.rewind()?;
+        let h = &first[..n];
+        if h.starts_with(b"PK\x03\x04")
+            || h.starts_with(b"PK\x05\x06")
+            || h.starts_with(b"PK\x07\x08")
+        {
+            Ok(Self::Zip)
+        } else if h.starts_with(b"7z\xbc\xaf\x27\x1c") {
+            Ok(Self::Seven)
+        } else if h.starts_with(b"\x1f\x8b\x08") {
+            Ok(Self::Tgz)
+        } else if h.get(257..262) == Some(b"ustar") {
+            Ok(Self::Tar)
+        } else if [
+            b"Rar!\x1a\x07".as_slice(),
+            b"\xfd7zXZ\0",
+            b"BZh",
+            b"\x28\xb5\x2f\xfd",
+            b"MSCF",
+            b"MSWIM\0",
+        ]
+        .iter()
+        .any(|magic| h.starts_with(magic))
+        {
+            Ok(Self::System)
+        } else {
+            Self::detect(path)
+        }
+    }
     fn detect(path: &Path) -> Result<Self> {
         let s = path
             .file_name()
@@ -139,6 +174,7 @@ struct Sink<'a> {
     entries: Vec<Member>,
     total: u64,
     single: Option<&'a str>,
+    zone: Vec<u8>,
 }
 impl Sink<'_> {
     fn wanted(&self, path: &str) -> bool {
@@ -192,6 +228,8 @@ impl Sink<'_> {
             ensure!(read == bytes, "{path} 长度不匹配");
             // A final read is needed for decoders that check CRC at EOF.
             ensure!(stream.read(&mut [0; 1])? == 0, "{path} 长度超过目录声明");
+            drop(file);
+            crate::origin::attach(&target, &self.zone)?;
         }
         self.control.finish_one();
         Ok(())
@@ -242,9 +280,12 @@ impl Sink<'_> {
         Ok(())
     }
     fn run(&mut self, path: &Path) -> Result<()> {
-        let file = File::open(path)?;
+        let mut file = File::open(path)?;
+        if self.path.is_some() {
+            self.zone = crate::origin::read(path)?;
+        }
         let pass = password(path);
-        match Codec::detect(path)? {
+        match Codec::from_file(&mut file, path)? {
             Codec::Zip => {
                 let mut zip = zip::ZipArchive::new(BufReader::new(file))?;
                 ensure!(zip.len() <= MAX_ENTRIES, "压缩包文件数量过多");
@@ -311,6 +352,7 @@ pub fn inspect(input: &Path, control: &Progress) -> Result<Vec<Member>> {
         entries: vec![],
         total: 0,
         single: None,
+        zone: Vec::new(),
     };
     sink.run(input)?;
     Ok(sink.entries)
@@ -331,6 +373,7 @@ pub(crate) fn for_preview(
         entries: vec![],
         total: 0,
         single: Some(&name),
+        zone: Vec::new(),
     };
     sink.run(input)?;
     ensure!(sink.seen.len() == 1, "未找到压缩包成员");
@@ -355,6 +398,7 @@ pub fn unpack(
         entries: vec![],
         total: 0,
         single: None,
+        zone: Vec::new(),
     };
     sink.run(input)?;
     ensure!(
@@ -524,6 +568,9 @@ mod tests {
         for ext in ["zip", "7z", "tar", "tar.gz"] {
             let f = root.join(format!("导出.{ext}"));
             pack(std::slice::from_ref(&original), &f, &p).unwrap();
+            let marker = crate::origin::INTERNET;
+            assert!(crate::origin::read(&f).unwrap().is_empty());
+            crate::origin::attach(&f, marker).unwrap();
             let list = inspect(&f, &p).unwrap();
             assert_eq!(list.len(), 4, "{ext} {list:?}");
             let out = root.join(format!("还原 {ext}"));
@@ -537,6 +584,24 @@ mod tests {
                 "中文 bytes"
             );
             assert!(!single.join("设计 项目/data").exists());
+            assert_eq!(
+                crate::origin::read(&out.join("设计 项目/data")).unwrap(),
+                marker
+            );
+            assert_eq!(
+                crate::origin::read(&single.join("设计 项目/file.txt")).unwrap(),
+                marker
+            );
+            let mislabeled = root.join(format!(
+                "伪扩展名 {ext}.{}",
+                if ext == "tar" { "zip" } else { "tar" }
+            ));
+            fs::rename(f, &mislabeled).unwrap();
+            assert_eq!(inspect(&mislabeled, &p).unwrap().len(), 4);
+            let preview = tempfile::tempdir().unwrap();
+            let text = for_preview(&mislabeled, "设计 项目/file.txt", preview.path(), &p).unwrap();
+            assert_eq!(crate::origin::read(&text).unwrap(), marker);
+            assert_eq!(fs::read_to_string(text).unwrap(), "中文 bytes");
         }
     }
     #[test]

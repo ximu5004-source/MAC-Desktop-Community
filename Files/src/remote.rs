@@ -381,6 +381,9 @@ fn download(
             "传输长度不符，未保存文件"
         );
         temp.as_file().sync_all()?;
+        if site.base.scheme() != "portable" {
+            crate::origin::attach(temp.path(), crate::origin::INTERNET)?;
+        }
         temp.persist_noclobber(target)?;
         p.finish_one();
     }

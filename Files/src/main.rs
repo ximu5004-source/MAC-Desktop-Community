@@ -244,6 +244,8 @@ struct Menu {
 enum Prompt {
     Palette,
     New(bool),
+    Collect(PathBuf, Vec<PathBuf>),
+    Paste(PathBuf, desktop_files::paste::Paste),
     Rename(Vec<PathBuf>),
     Archive(Vec<PathBuf>),
     ArchiveKey(PathBuf),

@@ -11,6 +11,8 @@ pub use scan::{ScanControl, Scope, Search, Summary};
 pub mod archives;
 pub mod jobs;
 pub mod names;
+mod origin;
+pub mod paste;
 
 pub mod model;
 
