@@ -60,7 +60,7 @@ pub fn compose(source: &RgbaImage, edge: u32) -> RgbaImage {
     if x0 >= x1 || y0 >= y1 {
         return out;
     }
-    // MAC UI 1.0 uses the opaque footprint to distinguish an existing tile
+    // Use the opaque footprint to distinguish an existing tile
     // from a free-standing mark with a translucent shadow.
     let (w, h) = (
         right.saturating_sub(left) as u64,

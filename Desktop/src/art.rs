@@ -89,7 +89,7 @@ pub fn load_icon(
     Some(from_rgba(desktop_kit::application::compose(&source, 160)))
 }
 /// Some Store entries supply only the white, transparent glyph intended for a
-/// dark tile. Give those marks contrast against the light MAC UI backing.
+/// dark tile. Give those marks contrast against the light tile backing.
 /// Keep full tiles, multicolour artwork and the original alpha mask intact.
 fn contrast_on_plate(image: &mut image::RgbaImage) {
     let mut count = 0_u64;
@@ -126,9 +126,7 @@ fn contrast_on_plate(image: &mut image::RgbaImage) {
 
 /// Use the same source and rasterizer as the 1.0.0 Dock in all previews.
 pub fn launchpad_icon() -> Picture {
-    vector(include_bytes!(
-        "../../MAC-UI/src/static/icons/launchpad.svg"
-    ))
+    vector(include_bytes!("../assets/Icons/launchpad.svg"))
 }
 
 pub fn vector(bytes: &[u8]) -> Picture {

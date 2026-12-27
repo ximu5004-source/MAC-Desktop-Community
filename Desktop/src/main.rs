@@ -285,7 +285,9 @@ impl Desktop {
         }
         if layout.island_hover.is_none() {
             layout.island_hover = Some(original.island_hover);
-            layout.countdown = original.countdown.clone();
+            if layout.countdown.is_none() {
+                layout.countdown = original.countdown.clone();
+            }
         }
         let icon_paths = std::mem::take(&mut original.icons);
         theme::set_dark(layout.dark.unwrap_or_else(system::dark));
@@ -424,24 +426,15 @@ impl Desktop {
             preview_wallpaper,
             panel: Panel::Home,
             page: Page::General,
-            logo: png(include_bytes!(
-                "../../MAC-UI/src/static/icons/mac-ui/128x128.png"
-            ))
-            .unwrap(),
+            logo: png(include_bytes!("../assets/Icons/128x128.png")).unwrap(),
             mac: Timing::startup("avatar", art::portrait::current),
             original,
             motion: motion::Motion::default(),
             keyboard: input::Indicator::default(),
             grid: art::launchpad_icon(),
             trash: [
-                png(include_bytes!(
-                    "../../MAC-UI/src/static/icons/trash_bin_empty.png"
-                ))
-                .unwrap(),
-                png(include_bytes!(
-                    "../../MAC-UI/src/static/icons/trash_bin_full.png"
-                ))
-                .unwrap(),
+                png(include_bytes!("../assets/Icons/trash_bin_empty.png")).unwrap(),
+                png(include_bytes!("../assets/Icons/trash_bin_full.png")).unwrap(),
             ],
             bin: Default::default(),
             manager_icon: art::vector(include_bytes!(

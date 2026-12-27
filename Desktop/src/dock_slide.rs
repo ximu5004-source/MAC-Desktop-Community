@@ -172,7 +172,7 @@ mod tests {
         assert_eq!(slide.offset, 0.);
     }
     #[test]
-    fn mac_ui_waits_then_slides_the_whole_plate() {
+    fn dock_waits_then_slides_the_whole_plate() {
         let mut s = Slide::default();
         let t = Instant::now();
         let at = |ms| t + Duration::from_millis(ms);

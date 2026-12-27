@@ -1,7 +1,5 @@
 use std::collections::BTreeMap;
-use std::env;
 use std::fs;
-use std::path::PathBuf;
 
 #[derive(Clone, Default, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Folder {
@@ -12,23 +10,10 @@ pub struct Folder {
 const FAVORITES_FILE: &str = "launchpad-favorites-v2.json";
 
 pub fn read() -> (Vec<String>, BTreeMap<String, Folder>) {
-    let Some(data_dir) = data_directory() else {
-        return (Vec::new(), BTreeMap::new());
-    };
-
-    fs::read_to_string(data_dir.join(FAVORITES_FILE))
+    fs::read_to_string(crate::legacy::import_dir().join(FAVORITES_FILE))
         .ok()
         .and_then(|contents| parse_favorites(&contents))
         .unwrap_or_default()
-}
-
-fn data_directory() -> Option<PathBuf> {
-    env::var_os("APPDATA").map(|app_data| {
-        PathBuf::from(app_data)
-            .join("com.jona.mac-ui")
-            .join("data")
-            .join("macui-apps-menu")
-    })
 }
 
 fn parse_favorites(contents: &str) -> Option<(Vec<String>, BTreeMap<String, Folder>)> {

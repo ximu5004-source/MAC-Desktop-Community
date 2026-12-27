@@ -1,7 +1,6 @@
 use crate::catalog::Entry;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -31,17 +30,10 @@ const DEFAULT_ICON_SIZE: u32 = 64;
 const DEFAULT_ALPHA: u32 = 88;
 const DEFAULT_RECT: [f32; 4] = [32.0, 32.0, 320.0, 240.0];
 
-/// Reads the original MAC-UI desktop organizer configuration, if present.
+/// Load a layout explicitly placed in this profile's import folder.
 pub fn read(files: &[Entry]) -> Data {
     let mut data = defaults();
-    let Some(app_data) = std::env::var_os("APPDATA").map(PathBuf::from) else {
-        return data;
-    };
-    let path = app_data
-        .join("com.jona.mac-ui")
-        .join("data")
-        .join("macui-desktop-shell")
-        .join("desktop-shell.json");
+    let path = crate::legacy::import_dir().join("desktop-shell.json");
     let Ok(contents) = std::fs::read_to_string(path) else {
         return data;
     };

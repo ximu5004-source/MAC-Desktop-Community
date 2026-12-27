@@ -13,12 +13,8 @@ fn path() -> PathBuf {
 }
 
 fn fallback() -> Picture {
-    windows_avatar().unwrap_or_else(|| {
-        png(include_bytes!(
-            "../../../MAC-UI/src/static/icons/mac-ui/128x128.png"
-        ))
-        .unwrap()
-    })
+    windows_avatar()
+        .unwrap_or_else(|| png(include_bytes!("../../assets/Icons/128x128.png")).unwrap())
 }
 
 pub(crate) fn current() -> Picture {

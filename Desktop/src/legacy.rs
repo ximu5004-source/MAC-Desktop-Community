@@ -52,41 +52,51 @@ impl Default for Original {
     }
 }
 
+/// Optional layout and icon imports belong to the active desktop profile.
+/// Never probe another application's roaming settings or cache.
+pub(crate) fn import_dir() -> PathBuf {
+    crate::config().with_file_name("import")
+}
+
 pub fn read() -> Original {
+    read_from(&import_dir())
+}
+
+fn read_from(root: &Path) -> Original {
     let mut original = Original::default();
-
-    if let Some(app_data) = env::var_os("APPDATA").map(PathBuf::from) {
-        let app_root = app_data.join("com.jona.mac-ui");
-
-        if let Ok(contents) = fs::read_to_string(app_root.join("settings.json"))
-            && let Ok(settings) = serde_json::from_str::<serde_json::Value>(&contents)
-        {
-            parse_settings(&settings, &mut original);
-        }
-
-        let state_path = app_root.join("data").join("macui-weg").join("state.yml");
-        if let Ok(contents) = fs::read_to_string(state_path)
-            && let Ok(state) = serde_yaml::from_str::<serde_yaml::Value>(&contents)
-        {
-            parse_state(&state, &mut original);
-        }
+    if let Ok(contents) = fs::read_to_string(root.join("settings.json"))
+        && let Ok(settings) = serde_json::from_str::<serde_json::Value>(&contents)
+    {
+        parse_settings(&settings, &mut original);
     }
-
-    if let Some(local_app_data) = env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-        let icon_pack = local_app_data.join("com.jona.mac-ui").join("gen-icon-pack");
-        if let Ok(contents) = fs::read_to_string(icon_pack.join("metadata.yml"))
-            && let Ok(metadata) = serde_yaml::from_str::<serde_yaml::Value>(&contents)
-        {
-            original.icons = parse_icons(&metadata, &icon_pack);
-        }
+    if let Ok(contents) = fs::read_to_string(root.join("state.yml"))
+        && let Ok(state) = serde_yaml::from_str::<serde_yaml::Value>(&contents)
+    {
+        parse_state(&state, &mut original);
     }
-
+    let icon_pack = root.join("icons");
+    if let Ok(contents) = fs::read_to_string(icon_pack.join("metadata.yml"))
+        && let Ok(metadata) = serde_yaml::from_str::<serde_yaml::Value>(&contents)
+    {
+        original.icons = parse_icons(&metadata, &icon_pack);
+    }
     original
 }
 
+pub(crate) fn widget<'a>(
+    settings: &'a serde_json::Value,
+    name: &str,
+) -> Option<&'a serde_json::Value> {
+    let map = settings.get("byWidget")?.as_object()?;
+    map.get(name).or_else(|| {
+        map.iter()
+            .find(|(id, _)| id.rsplit('/').next() == Some(name))
+            .map(|(_, v)| v)
+    })
+}
+
 fn parse_settings(settings: &serde_json::Value, original: &mut Original) {
-    let widgets = settings.get("byWidget");
-    if let Some(config) = widgets.and_then(|v| v.get("@macui/dynamic-island")) {
+    if let Some(config) = widget(settings, "dynamic-island") {
         original.island_hover = config["openOnHover"].as_bool().unwrap_or(false);
         set_u32(config, "hoverDelayMs", &mut original.hover_delay);
         original.hover_delay = original.hover_delay.clamp(100, 1000);
@@ -101,7 +111,7 @@ fn parse_settings(settings: &serde_json::Value, original: &mut Original) {
             .and_then(|v| chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d").ok())
             .map(|d| d.to_string());
     }
-    let dock = widgets.and_then(|widgets| widgets.get("@macui/weg"));
+    let dock = widget(settings, "dock").or_else(|| widget(settings, "weg"));
 
     if let Some(dock) = dock {
         set_u32(dock, "size", &mut original.size);
@@ -117,9 +127,7 @@ fn parse_settings(settings: &serde_json::Value, original: &mut Original) {
         set_u32(dock, "launchBounceHeight", &mut original.bounce);
     }
 
-    let favorites = widgets
-        .and_then(|widgets| widgets.get("@macui/apps-menu"))
-        .and_then(|apps_menu| apps_menu.get("favorites"));
+    let favorites = widget(settings, "apps-menu").and_then(|apps_menu| apps_menu.get("favorites"));
     if let Some(favorites) = favorites {
         collect_favorites(favorites, &mut original.favorites);
     }
@@ -289,6 +297,24 @@ mod tests {
     use super::{Original, parse_icons, parse_settings, parse_state};
 
     #[test]
+    fn imports_stay_in_the_selected_profile() {
+        let profile = tempfile::tempdir().unwrap();
+        let file = profile.path().join("settings.json");
+        std::fs::write(
+            &file,
+            r#"{"byWidget":{"dock":{"size":69},"example/dynamic-island":{"openOnHover":true}}}"#,
+        )
+        .unwrap();
+        let root = profile.path().join("import");
+        assert_eq!(super::read_from(&root), Original::default());
+        std::fs::create_dir(&root).unwrap();
+        std::fs::copy(&file, root.join("settings.json")).unwrap();
+        let imported = super::read_from(&root);
+        assert_eq!(imported.size, 69);
+        assert!(imported.island_hover);
+    }
+
+    #[test]
     fn state_import_preserves_side_order_folders_and_explorer() {
         let state = serde_yaml::from_str::<serde_yaml::Value>(
             r#"
@@ -336,7 +362,7 @@ right:
         let mut original = Original::default();
         let settings = serde_json::json!({
             "byWidget": {
-                "@macui/weg": {
+                "dock": {
                     "size": 52,
                     "spaceBetweenItems": 10,
                     "hoverMagnification": 155,
@@ -347,7 +373,7 @@ right:
                     "hideMode": "OnOverlap",
                     "launchBounceHeight": 70
                 },
-                "@macui/apps-menu": {
+                "apps-menu": {
                     "favorites": [
                         {"type": "app", "itemId": "C:/Apps/Editor.exe"},
                         {
@@ -420,9 +446,7 @@ entries:
 "#,
         )
         .unwrap();
-        let root = std::env::temp_dir()
-            .join("com.jona.mac-ui")
-            .join("gen-icon-pack");
+        let root = std::env::temp_dir().join("desktop-test-icons");
 
         let icons = parse_icons(&metadata, &root);
 

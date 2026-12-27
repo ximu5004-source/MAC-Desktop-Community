@@ -60,17 +60,15 @@ impl Item {
 }
 
 pub fn pins() -> Vec<String> {
-    let Some(dir) = std::env::var_os("APPDATA") else {
-        return vec![];
-    };
-    let Some(value) = fs::read(PathBuf::from(dir).join(r"com.jona.mac-ui\settings.json"))
+    let Some(value) = fs::read(crate::legacy::import_dir().join("settings.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
     else {
         return vec![];
     };
-    value["byWidget"]["@macui/system-tray"]["toolbarPins"]
-        .as_object()
+    crate::legacy::widget(&value, "system-tray")
+        .and_then(|widget| widget.get("toolbarPins"))
+        .and_then(serde_json::Value::as_object)
         .into_iter()
         .flatten()
         .filter_map(|(id, on)| {

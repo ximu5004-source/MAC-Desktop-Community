@@ -1,4 +1,4 @@
-//! MAC UI application artwork geometry for the desktop and Arke.
+//! Application artwork geometry shared by MAC Desktop and the file manager.
 use image::{Rgba, RgbaImage, imageops};
 use std::path::Path;
 

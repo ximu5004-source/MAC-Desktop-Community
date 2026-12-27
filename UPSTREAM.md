@@ -14,11 +14,11 @@ JONA 于 2026-12-27 适配了 Arke 的窗口、标签、工具栏、视图菜单
 
 ## 桌面资源和运行库
 
-- [启动台图标](MAC-UI/src/static/icons/launchpad.svg)由 JONA 为 MAC UI 原创绘制。桌面和预览共用 1.0.0 正式版原件，安装包内另附 `licenses/MAC-UI/launchpad.svg`。
-- Finder 与设置使用 1.0.0 随附的 [MacTahoe 图标原件](Desktop/assets/MacTahoe/NOTICE.md)。三枚图标随程序编译，打包前按 1.0.0 的校验值逐一核对。普通文件夹的样式独立更新。
-- 回收站和部分应用图标来自 MAC-UI/src/static/icons。文件管理器的图标由下述蓝色文件夹图形生成。
+- [启动台图标](Desktop/assets/Icons/launchpad.svg)由 JONA 原创绘制。桌面和预览共用 1.0.0 的图形，安装包内另附 `licenses/Desktop/launchpad.svg`。
+- Finder 与设置使用 1.0.0 随附的 [MacTahoe 图标原件](Desktop/assets/MacTahoe/NOTICE.md)。三枚图标随程序编译，打包前逐一校验。普通文件夹的样式独立更新。
+- 桌面标志和回收站图标位于 [Desktop/assets/Icons](Desktop/assets/Icons)。文件管理器的图标由下述蓝色文件夹图形生成。
 - 桌面、Dock、快速查看和 Arke 的文件夹共用原创矢量图 Arke-Tahoe-Glass/Arke/crates/app/assets/folder.svg。图形直接在本地栅格化，颜色偏好不修改 Windows 文件夹属性。Arke 将文件夹分为背板和前袋，中间可嵌入实际缩略图。相关改动位于 crates/app 的 file_icons、media 和 explorer/view/cells，以及 crates/core 的 folder_pictures。文件夹预览缓存使用单独的版本标识。
 - Arke 的 crates/ui/src/chrome.rs 和 crates/app/src/platform/windows/frame.rs 负责绘制窗口内轮廓，third_party/gpui-pre 和 third_party/gpui-pre-windows 负责透明窗口合成、圆角和缩放命中检测。
 - [Runtime/UPSTREAM-PATCHES.md](Runtime/UPSTREAM-PATCHES.md) 记录 GPUI 和 AccessKit 的上游来源、Windows 窗口合成、输入、重绘与可访问性适配。运行库补丁沿用各自项目的许可。
-- [1.0.0 来源记录](https://github.com/ximu5004-source/MAC-Desktop-Community/blob/f423374/UPSTREAM.md) 保留当时桌面依赖及 MAC UI 模块的逐项对照。当前桌面的夜间模式和默认播放设备由 Desktop/src 内的独立实现处理。
+- 桌面的夜间模式、GPU 监测和默认播放设备分别由 Desktop/src/night.rs、DesktopKit/src/gpu.rs 和 Desktop/src/audio_policy.rs 实现。
 - 桌面依赖和打包工具的声明由 tools/Write-Notices.ps1 根据 Windows 目标依赖和 NSIS 的 COPYING 创建。完整出处以各源文件、目录及随附条款为准。

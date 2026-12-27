@@ -293,7 +293,7 @@ fn keyboard_symbol() -> gpui::AnyElement {
         .into_any_element()
 }
 
-// A single independent observer, as in MAC UI's Input Profile Monitor.
+// One independent observer tracks input profile changes.
 // Keep only the newest change. Never hold the mailbox while calling COM or
 // sending messages to another process.
 #[derive(Default)]

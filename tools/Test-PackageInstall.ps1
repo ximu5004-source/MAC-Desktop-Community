@@ -19,7 +19,7 @@ $build = Split-Path -Parent $Payload
 $include = Join-Path $build 'remove-files.nsh'
 if (!(Test-Path -LiteralPath $include -PathType Leaf)) { throw '需要打包步骤生成的卸载清单' }
 $files = @(Get-ChildItem -LiteralPath $Payload -File -Recurse)
-foreach ($name in 'arke.exe','argus.exe','portable.txt','MacTahoe/COPYING','MacTahoe/file-manager.svg','MacTahoe/preferences-system.svg','licenses/MAC-UI/launchpad.svg','licenses/Arke/NOTICE','licenses/Argus/SOURCE.md') {
+foreach ($name in 'arke.exe','argus.exe','portable.txt','MacTahoe/COPYING','MacTahoe/file-manager.svg','MacTahoe/preferences-system.svg','licenses/Desktop/launchpad.svg','licenses/Arke/NOTICE','licenses/Argus/SOURCE.md') {
     if (!(Test-Path -LiteralPath (Join-Path $Payload $name) -PathType Leaf)) { throw "构建缺少 $name" }
 }
 
@@ -41,12 +41,21 @@ foreach ($p in $work,$root,$build) {
 }
 
 $template = [IO.File]::ReadAllText((Join-Path $root 'Desktop\installer\mac-desktop.nsi'))
-$icon = 'MAC-UI\src\static\icons\mac-ui\icon.ico'
+$icon = 'Desktop\assets\Icons\icon.ico'
 $template = $template.Replace("..\..\$icon", "$root\$icon").Replace('$SMPROGRAMS', $work).Replace('$DESKTOP', "$work\desk").Replace('$LOCALAPPDATA', $work)
 $template = $template.Replace('Software\Microsoft\Windows\CurrentVersion\Uninstall\MACDesktop', $unkey).Replace('Software\Microsoft\Windows\CurrentVersion\Run', $runkey).Replace('Local\MACDesktop.UserSetup', "Local\$token")
 if ($template -match 'Software\\Microsoft|\$(SMPROGRAMS|DESKTOP|LOCALAPPDATA)' -or !$template.Contains($unkey) -or !$template.Contains($runkey)) {
     throw '未能隔离注册表和快捷方式'
 }
+# The isolated install deliberately has no real Windows association to remove.
+# Model both exit codes here. The file manager tests check the actual handler.
+$cleanup = 'ExecWait ''"$INSTDIR\arke.exe" --desktop-remove-integrations'' $0'
+if (!$template.Contains($cleanup)) { throw '未找到文件夹关联还原步骤' }
+$template = $template.Replace($cleanup, @'
+        StrCpy $0 0
+        IfFileExists "$INSTDIR\refuse-cleanup.test" 0 +2
+        StrCpy $0 1
+'@)
 $source = Join-Path $work 'test.nsi'
 $setup = Join-Path $work 'install.exe'
 [IO.File]::WriteAllText($source,$template)
@@ -84,6 +93,13 @@ foreach ($name in 'mac-desktop.exe','arke.exe','argus.exe') {
 }
 Write-Host '三个程序任一被占用时均会拒绝升级和卸载'
 Invoke-InstallerCase $setup "/S /D=$target" 0
+$failure = Join-Path $target 'refuse-cleanup.test'
+[IO.File]::WriteAllText($failure, '')
+Invoke-InstallerCase $uninstall "/S _?=$target" 2
+if (!(Test-Path -LiteralPath "$target\arke.exe") -or !(Test-Path -LiteralPath $reg)) {
+    throw '还原文件夹关联失败时未能保留安装目录'
+}
+Remove-Item -LiteralPath $failure
 Invoke-InstallerCase $uninstall '/S' 0
 $timer = [Diagnostics.Stopwatch]::StartNew()
 while (((Test-Path -LiteralPath $reg) -or (Test-Path -LiteralPath $uninstall)) -and $timer.Elapsed.TotalSeconds -lt 30) {

@@ -19,7 +19,7 @@ ShowUninstDetails nevershow
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\MACDesktop"
 !define EXE "mac-desktop.exe"
 !define UNEXE "Uninstall MAC Desktop.exe"
-!define ICON_PATH "..\..\MAC-UI\src\static\icons\mac-ui\icon.ico"
+!define ICON_PATH "..\..\Desktop\assets\Icons\icon.ico"
 !define MUI_ICON "${ICON_PATH}"
 !define MUI_UNICON "${ICON_PATH}"
 !define MUI_ABORTWARNING
@@ -37,13 +37,13 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "MAC Desktop contributors"
 VIAddVersionKey /LANG=2052 "OriginalFilename" "MAC-Desktop-${VERSION}-Windows-x64-Setup.exe"
 
 !define MUI_WELCOMEPAGE_TITLE "安装 MAC Desktop"
-!define MUI_WELCOMEPAGE_TEXT "版本 ${VERSION}  ·  Windows 11 x64$\r$\n$\r$\n安装桌面、顶栏、Dock、文件管理器和 Argus，仅供当前用户使用。$\r$\n$\r$\n安装不会修改开机启动项。启动新版前，请先退出原版 MAC UI 或正在运行的便携版。$\r$\n$\r$\n使用 Ctrl + Alt + Q 可退出 MAC Desktop，恢复 Windows 桌面。"
+!define MUI_WELCOMEPAGE_TEXT "版本 ${VERSION}  ·  Windows 11 x64$\r$\n$\r$\n安装桌面、顶栏、Dock、文件管理器和 Argus，仅供当前用户使用。$\r$\n$\r$\n安装不会修改开机启动项。安装前，请先退出正在运行的 MAC Desktop、文件管理器和 Argus。$\r$\n$\r$\n使用 Ctrl + Alt + Q 可退出 MAC Desktop，恢复 Windows 桌面。"
 !insertmacro MUI_PAGE_WELCOME
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckDirectory
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "MAC Desktop 已安装"
-!define MUI_FINISHPAGE_TEXT "从开始菜单打开 MAC Desktop。请先退出原版 MAC UI 或旧版桌面，避免顶栏重叠。$\r$\n$\r$\nCtrl + Alt + S   打开设置$\r$\nCtrl + Alt + Q   退出并恢复 Windows 桌面"
+!define MUI_FINISHPAGE_TEXT "从开始菜单打开 MAC Desktop。请勿同时运行多个版本，避免顶栏重叠。$\r$\n$\r$\nCtrl + Alt + S   打开设置$\r$\nCtrl + Alt + Q   退出并恢复 Windows 桌面"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
 !define MUI_FINISHPAGE_RUN_NOTCHECKED
 !define MUI_FINISHPAGE_RUN_TEXT "立即启动 MAC Desktop"

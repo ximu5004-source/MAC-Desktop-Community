@@ -13,10 +13,10 @@ Set-StrictMode -Version Latest
 $desktop = Split-Path -Parent $PSScriptRoot
 $root = Split-Path -Parent $desktop
 # The 1.0.0 Dock artwork is also the reference for the preview sheet.
-# Verify the originals here so an unrelated folder/theme change cannot replace them.
+# Pin the approved sources, including the author-only comment on the Launchpad SVG.
 $dockArtwork = [ordered]@{
     'Desktop/assets/MacTahoe/file-manager.svg' = '1dd88e9ee27a257855d8712de3870cf7ca7c87f3e591f45de7444c2456bfa007'
-    'MAC-UI/src/static/icons/launchpad.svg' = '925662371797f87210630581717a5c05e8da446495ff5dfb9530eeb2d1f454d9'
+    'Desktop/assets/Icons/launchpad.svg' = 'de53dc2590862aaeca55e14b2deaae20953f2647c95ccff757481b837fcb0ca7'
     'Desktop/assets/MacTahoe/preferences-system.svg' = '8ff99c6c70c0a33282aa351e3de4f0fc29bb4437d3cfe6c6ae6cfda4a7b97632'
 }
 foreach ($file in $dockArtwork.Keys) {
@@ -153,8 +153,7 @@ $resources = @(
     @('MacTahoe', (Join-Path $desktop 'assets\MacTahoe'), @('COPYING','NOTICE.md','file-manager.svg','preferences-system.svg')),
     @('licenses\Arke', $arke, @('LICENSE','NOTICE','TRADEMARK.md','THIRD_PARTY_LICENSES.md','THIRD_PARTY_NOTICES.md')),
     @('licenses\Argus', $argus, @('LICENSE','THIRD-PARTY-NOTICES.txt','SOURCE.md')),
-    @('licenses\MAC-UI', (Join-Path $root 'MAC-UI'), @('LICENSE','NOTICE.md')),
-    @('licenses\MAC-UI', (Join-Path $root 'MAC-UI\src\static\icons'), @('launchpad.svg')),
+    @('licenses\Desktop', (Join-Path $desktop 'assets\Icons'), @('launchpad.svg')),
     @('licenses\Desktop', $desktop, @('LICENSE'))
 )
 foreach ($set in $resources) {

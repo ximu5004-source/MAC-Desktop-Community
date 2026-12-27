@@ -29,7 +29,7 @@ fn resolve(items: &[Item], saved: &str) -> Option<usize> {
         };
         return find(&|t| matches(t) && t.ordinal == ordinal).or_else(|| find(&matches));
     }
-    // Existing pins from MAC UI may use different case or separators.
+    // Existing pins may use different case or separators.
     let key = saved.trim().replace('/', "\\");
     if key.is_empty() {
         return None;

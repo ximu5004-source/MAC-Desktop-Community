@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <!-- Original MAC UI Launchpad artwork, JONA. -->
+  <!-- Original Launchpad artwork, JONA. -->
   <defs>
     <linearGradient id="panel" x2="0" y2="1"><stop stop-color="#f8fbff"/><stop offset="1" stop-color="#dce6f0"/></linearGradient>
     <linearGradient id="blue" x2="0" y2="1"><stop stop-color="#67c9ff"/><stop offset="1" stop-color="#277eea"/></linearGradient>

@@ -176,7 +176,7 @@ impl Desktop {
                                 div()
                                     .text_size(px(12.))
                                     .opacity(0.76)
-                                    .child("MAC UI · JONA"),
+                                    .child("MAC Desktop · JONA"),
                             ),
                     )
                     .child(
