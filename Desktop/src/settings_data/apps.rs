@@ -1,7 +1,7 @@
 use super::*;
 use crate::app_inventory;
 use std::path::Path;
-use windows::Win32::UI::Shell::*;
+mod associations;
 pub(crate) mod login;
 
 use desktop_kit::startup::{APPROVED, RUN, decode as startup_state, set as set_startup};
@@ -83,31 +83,6 @@ fn installed(s: &mut Sheet, programs: bool) {
     }
     s.rows.sort_by_cached_key(|r| r.name.to_lowercase());
     s.empty = "没有找到已安装的应用";
-}
-pub fn choose(ext: &str, protocol: bool) -> R<String> {
-    if ext.is_empty()
-        || ext.contains(['\\', '/', '\0', ':'])
-        || (!protocol && !ext.starts_with('.'))
-    {
-        return Err("无效的文件类型或协议".into());
-    }
-    let value = HSTRING::from(ext);
-    let mut flags = OAIF_ALLOW_REGISTRATION | OAIF_REGISTER_EXT | OAIF_FORCE_REGISTRATION;
-    if protocol {
-        flags |= OAIF_URL_PROTOCOL
-    }
-    let info = OPENASINFO {
-        pcszFile: PCWSTR(value.as_ptr()),
-        oaifInFlags: flags,
-        ..Default::default()
-    };
-    match unsafe { SHOpenWithDialog(None, &info) } {
-        Ok(()) => Ok("已关闭应用选择器，正在刷新关联".into()),
-        Err(e) if e.code().0 as u32 == 0x800704c7 => Ok("已取消".into()),
-        Err(e) => Err(format!(
-            "系统选择器不可用，可使用页面底部的默认应用设置 · {e}"
-        )),
-    }
 }
 fn startup_rows(s: &mut Sheet) {
     if !shell::windows_tasks() {
@@ -216,23 +191,7 @@ fn notifications(s: &mut Sheet) {
 pub fn read(p: Pane, s: &mut Sheet) -> R<()> {
     match p {
         Pane::Installed | Pane::Programs => installed(s, p == Pane::Programs),
-        Pane::Defaults => {
-            s.system(p, "查找更多文件类型和按应用设置默认值");
-            for (key, value) in app_inventory::associations() {
-                let Some((kind, ext)) = key.split_once(':') else {
-                    continue;
-                };
-                let protocol = kind == "protocol";
-                s.add(
-                    line(
-                        ext,
-                        format!("{}  ·  {value}", if protocol { "协议" } else { "文件类型" }),
-                    )
-                    .button("选择应用 ↗", Op::Default(ext.into(), protocol)),
-                );
-            }
-            s.empty = "当前账户尚未指定文件或协议的默认应用";
-        }
+        Pane::Defaults => associations::read(s),
         Pane::Startup => startup_rows(s),
         Pane::Notifications => notifications(s),
         _ => return Err("未知的应用设置".into()),

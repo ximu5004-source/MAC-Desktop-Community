@@ -1267,7 +1267,7 @@ impl WindowsWindowInner {
     /// is the thing the pixel is there to get rid of. DWM draws either the
     /// whole top frame or none of it.
     pub(crate) fn top_border_height(&self) -> u32 {
-        if !self.needs_win10_top_border() {
+        if self.client_radius.get().is_some() || !self.needs_win10_top_border() {
             return 0;
         }
         // A maximized or fullscreen window has no visible border: its resize
@@ -1591,6 +1591,20 @@ impl WindowsWindowInner {
         let mut client = RECT::default();
         let client_known = unsafe { GetClientRect(handle, &mut client) }.is_ok();
         let in_client = !client_known || in_client_area(cursor_point, &client);
+
+        if self.hide_title_bar
+            && self.is_resizable
+            && !self.state.is_maximized()
+            && let Some(radius) = self.client_radius.get()
+            && radius > 0
+        {
+            if client_known
+                && let Some(hit) =
+                    glass_grip(cursor_point, &client, radius, self.state.scale_factor.get())
+            {
+                return Some(hit as isize);
+            }
+        }
 
         // Arke (#1868): a window without the system title bar is resized by the borders worked
         // out in `resize_border_at`, the one place for all eight. The system answers the frame
@@ -3156,6 +3170,44 @@ fn notify_frame_changed(handle: HWND) {
     }
 }
 
+/// An opt-in glass client paints its own curve. Keep the native outer
+/// resize band, but make the visible lip a grip too. All coordinates are
+/// local physical pixels, so displays left of the primary work identically.
+fn glass_grip(at: POINT, client: &RECT, radius: i32, scale: f32) -> Option<u32> {
+    if !in_client_area(at, client) {
+        return None;
+    }
+    let right = client.right - 1 - at.x;
+    let bottom = client.bottom - 1 - at.y;
+    let x = at.x.min(right);
+    let y = at.y.min(bottom);
+    let r = radius
+        .min(client.right / 2)
+        .min(client.bottom / 2)
+        .clamp(0, 2048);
+    if r == 0 || x.min(y) >= r {
+        return None;
+    }
+    let grip = ((3.0 * scale).round() as i32).clamp(1, r);
+    let left = at.x < right;
+    let top = at.y < bottom;
+    if x < r && y < r && (r - x).pow(2) + (r - y).pow(2) >= (r - grip).pow(2) {
+        return Some(match (left, top) {
+            (true, true) => HTTOPLEFT,
+            (false, true) => HTTOPRIGHT,
+            (true, false) => HTBOTTOMLEFT,
+            (false, false) => HTBOTTOMRIGHT,
+        });
+    }
+    if x < grip {
+        return Some(if left { HTLEFT } else { HTRIGHT });
+    }
+    if y < grip {
+        return Some(if top { HTTOP } else { HTBOTTOM });
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -3168,6 +3220,39 @@ mod tests {
     use windows::Win32::Foundation::{POINT, RECT};
     use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
     use windows::Win32::UI::WindowsAndMessaging::*;
+
+    #[test]
+    fn glass_grips_follow_the_curve_and_leave_toolbar_buttons_alone() {
+        for (scale, r) in [(1., 24), (1.25, 30), (1.5, 36), (2., 48)] {
+            let rect = RECT {
+                left: 0,
+                top: 0,
+                right: 400,
+                bottom: 300,
+            };
+            let at = |x, y| super::glass_grip(POINT { x, y }, &rect, r, scale);
+            for (x, y, hit) in [
+                (1, 1, HTTOPLEFT),
+                (200, 1, HTTOP),
+                (398, 1, HTTOPRIGHT),
+                (1, 150, HTLEFT),
+                (398, 150, HTRIGHT),
+                (1, 298, HTBOTTOMLEFT),
+                (200, 298, HTBOTTOM),
+                (398, 298, HTBOTTOMRIGHT),
+                (r / 4, r / 4, HTTOPLEFT),
+            ] {
+                assert_eq!(at(x, y), Some(hit));
+            }
+            assert_eq!(at(-1, 150), None);
+            assert_eq!(at(r, r), None);
+            assert_eq!(at(200, 105), None);
+            assert_eq!(
+                super::glass_grip(POINT { x: 0, y: 0 }, &rect, 0, scale),
+                None
+            );
+        }
+    }
 
     /// #1754: a press on the title bar whose release the system's move loop kept ends with a
     /// release the app can tell from a real one (no click, outside the window), so the second

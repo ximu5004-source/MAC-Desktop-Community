@@ -194,6 +194,7 @@ impl Desktop {
                     .find(|m| m.screen.device == mode.device)
             })
             .map(|m| m.key.clone());
+        self.hardware.screen_plan = None;
         self.monitors = monitors;
         if self.trial.is_none()
             && let Some(key) = selected_key
@@ -304,7 +305,9 @@ impl Role {
         match (self, request) {
             (Self::Board, Redraw::Board(target)) => target == monitor,
             (Self::Menu, Redraw::Menu) | (Self::Island, Redraw::Island) => true,
-            (Self::Menu | Self::Island, Redraw::Chrome(id)) => id == monitor,
+            (Self::Menu | Self::Island, Redraw::Chrome(id)) | (Self::Menu, Redraw::Strip(id)) => {
+                id == monitor
+            }
             (Self::Dock, Redraw::Dock(target)) => target.is_none_or(|id| id == monitor),
             _ => false,
         }

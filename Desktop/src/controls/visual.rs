@@ -766,7 +766,7 @@ impl Desktop {
         } else {
             about = about.child(row("物理内存", sub("不可用")));
         }
-        body.child(about)
+        body.child(about.child(detail::navigation(detail::Pane::Hardware, cx)))
             .child(section("默认工具"))
             .child(self.tool_options(cx))
             .child(section("登录选项"))
@@ -777,7 +777,9 @@ impl Desktop {
                     .child(self.system_row("arrange", "拖至屏幕边缘时自动贴靠窗口", cx))
                     .child(self.system_row("dragwindow", "拖动时显示窗口内容", cx))
                     .child(self.system_row("clip", "剪贴板历史记录", cx))
-                    .child(self.system_row("docs", "在 Windows 中显示最近打开的项目", cx)),
+                    .child(detail::navigation(detail::Pane::Pasteboard, cx))
+                    .child(self.system_row("docs", "在 Windows 中显示最近打开的项目", cx))
+                    .child(detail::navigation(detail::Pane::Effects, cx)),
             )
             .child(section("诊断与反馈"))
             .child(

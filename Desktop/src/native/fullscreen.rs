@@ -107,6 +107,11 @@ pub(crate) fn island_allowed(monitor: isize, hide_with_menu: bool) -> bool {
         MenuMode::Fullscreen => false,
     }
 }
+// A covered board needn't submit a 4K frame for the seconds hand. Explicit
+// refreshes and updates to a visible gallery still go through.
+pub(crate) fn board_covered(monitor: isize) -> bool {
+    SCREENS.with_borrow(|s| s.detected.contains_key(&monitor))
+}
 pub(super) fn reserves_work_area() -> bool {
     SCREENS.with_borrow(|screens| !screens.overlay)
 }
@@ -179,10 +184,24 @@ impl Frame {
 struct Observed {
     screens: Screens,
     top: HashSet<isize>,
+    windowed: HashSet<isize>,
     maximized: BTreeSet<isize>,
 }
 
 impl Observed {
+    // A normal restored window resolves this monitor too. Otherwise a
+    // maximized editor far down the Z order would keep both bars hidden.
+    fn resolved(&self, id: isize) -> bool {
+        self.windowed.contains(&id) || self.screens.contains_key(&id)
+    }
+
+    fn restored(&mut self, id: isize, ordinary: bool) {
+        self.top.insert(id);
+        if ordinary {
+            self.windowed.insert(id);
+        }
+    }
+
     fn record(&mut self, id: isize, mode: Option<Mode>) {
         let first = self.top.insert(id);
         // Only the top fullscreen app suppresses the edge gesture. Keep
@@ -339,6 +358,20 @@ fn matches_screen(frame: RECT, screen: RECT) -> bool {
     covers(frame, screen) && covers(screen, frame)
 }
 
+fn regular_window(style: u32, extended: u32, class: &str, owned: bool) -> bool {
+    // A tool window, floating palette or owned dialog should not suddenly
+    // expose the bars over the main window it belongs to.
+    !owned
+        && class != "#32770"
+        && style & (WS_POPUP.0 | WS_CHILD.0 | WS_MAXIMIZE.0 | WS_MINIMIZE.0) == 0
+        && extended
+            & (WS_EX_TOPMOST.0 | WS_EX_DLGMODALFRAME.0 | WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0)
+            == 0
+        && (style & (WS_MAXIMIZEBOX.0 | WS_MINIMIZEBOX.0) != 0
+            || (style & WS_THICKFRAME.0 != 0
+                && (style & WS_CAPTION.0 != 0 || extended & WS_EX_APPWINDOW.0 != 0)))
+}
+
 fn inspect(
     h: HWND,
     tracked: Option<&shell::Task>,
@@ -352,7 +385,9 @@ fn inspect(
         if h.is_invalid()
             || GetWindowThreadProcessId(h, Some(&mut pid)) == 0
             || tracked.is_some_and(|task| task.pid != pid)
-            || (pid == std::process::id() && !IsZoomed(h).as_bool())
+            || (pid == std::process::id()
+                && !crate::settings_window::is_settings_window(h.0 as isize)
+                && !IsZoomed(h).as_bool())
             || !IsWindowVisible(h).as_bool()
             || IsIconic(h).as_bool()
             || h == GetShellWindow()
@@ -361,22 +396,13 @@ fn inspect(
         }
         let monitor = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
         let id = monitor.0 as isize;
-        if observed.screens.contains_key(&id) {
+        if observed.resolved(id) {
             return;
         }
         let Some(display) = monitors.iter().find(|m| m.screen.handle == id) else {
             return;
         };
         let scale = display.screen.scale();
-        let mut class = [0; 80];
-        let n = GetClassNameW(h, &mut class);
-        let class = String::from_utf16_lossy(&class[..n as usize]);
-        if matches!(
-            class.as_str(),
-            "WorkerW" | "Progman" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "#32768"
-        ) {
-            return;
-        }
         let mut window = WINDOWINFO {
             cbSize: size_of::<WINDOWINFO>() as u32,
             ..Default::default()
@@ -397,32 +423,45 @@ fn inspect(
         if !GetMonitorInfoW(monitor, &mut info).as_bool() {
             return;
         }
+        let zoomed = style & WS_MAXIMIZE.0 != 0;
+        let work = work_for_window(outer, &info, scale, zoomed && space_released(id));
+        let fills_work = covers_work(outer, work, scale);
+        if !fills_work && tracked.is_none() && !foreground {
+            return;
+        }
+        let mut class = [0; 80];
+        let n = GetClassNameW(h, &mut class);
+        let class = String::from_utf16_lossy(&class[..n as usize]);
+        if matches!(
+            class.as_str(),
+            "WorkerW" | "Progman" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "#32768"
+        ) {
+            return;
+        }
         let mut cloaked = 0u32;
         if DwmGetWindowAttribute(h, DWMWA_CLOAKED, (&raw mut cloaked).cast(), 4).is_ok()
             && cloaked != 0
         {
             return;
         }
-        let zoomed = style & WS_MAXIMIZE.0 != 0;
-        let work = work_for_window(outer, &info, scale, zoomed && space_released(id));
-        let fills_work = covers_work(outer, work, scale);
-        if !fills_work && tracked.is_none() {
-            return;
-        }
-        let path = if tracked.is_none() && pid != std::process::id() {
+        let cached = tracked.map(|t| t.path.as_str()).filter(|p| !p.is_empty());
+        let executable = if cached.is_none() && pid != std::process::id() {
             shell::window_executable(h)
         } else {
             None
         };
-        let path = tracked
-            .map(|t| t.path.as_str())
-            .or_else(|| path.as_deref().and_then(std::path::Path::to_str))
+        let path = cached
+            .or_else(|| executable.as_deref().and_then(std::path::Path::to_str))
             .unwrap_or_default();
         if capture_overlay(path, style, extended, zoomed) {
             return;
         }
         if !fills_work {
-            observed.record(id, None);
+            let ordinary = crate::settings_window::is_settings_window(h.0 as isize)
+                || regular_window(style, extended, &class, GetWindow(h, GW_OWNER).is_ok());
+            if ordinary || tracked.is_some() {
+                observed.restored(id, ordinary);
+            }
             return;
         }
         let mut frame = RECT::default();
@@ -545,7 +584,7 @@ pub fn sync_fullscreen(desktop: &mut Desktop, cx: &mut Context<Desktop>) {
         recheck_popup(monitor, active, tasks, settings, &mut observed);
     }
     for task in tasks {
-        if observed.screens.len() >= monitors.len() {
+        if observed.screens.len() + observed.windowed.len() >= monitors.len() {
             break;
         }
         if task.handle != active.0 as isize {
@@ -577,9 +616,22 @@ pub fn sync_fullscreen(desktop: &mut Desktop, cx: &mut Context<Desktop>) {
         if change_reservation {
             reservations.push(s);
         }
-        if menu_mode(s.handle) != menu {
+        let previous_menu = menu_mode(s.handle);
+        if previous_menu != menu {
             menu_changed = true;
-            affected.push(s.handle);
+            // Keep an independent, unchanged island on its previous frame.
+            // Entering/leaving exclusive content or withdrawing a live notice
+            // still has to update both windows.
+            let refresh_island = settings.hide_island_with_menu
+                || previous_menu == MenuMode::Fullscreen
+                || menu == MenuMode::Fullscreen
+                || desktop.island_messages.contains_key(&s.handle)
+                || desktop.panel == Panel::Island;
+            affected.push(if refresh_island {
+                Redraw::Chrome(s.handle)
+            } else {
+                Redraw::Strip(s.handle)
+            });
         } else if previous.as_ref() == mode {
             continue;
         }
@@ -626,8 +678,8 @@ pub fn sync_fullscreen(desktop: &mut Desktop, cx: &mut Context<Desktop>) {
             desktop.sync_layer();
             cx.notify();
         }
-        for id in affected {
-            cx.emit(Redraw::Chrome(id));
+        for change in affected {
+            cx.emit(change);
         }
     }
 }
@@ -1027,6 +1079,43 @@ mod tests {
             .classify(|| false),
             Some(Mode::Maximized)
         );
+    }
+
+    #[test]
+    fn a_restored_main_window_wins_over_older_maximized_apps_only_on_its_own_monitor() {
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        let normal = WS_OVERLAPPEDWINDOW.0;
+        assert!(super::regular_window(normal, 0, "Editor", false));
+        for (style, extended, cls, owned) in [
+            (normal, 0, "#32770", false),
+            (normal, 0, "Dialog", true),
+            (normal, WS_EX_TOPMOST.0, "Pinned", false),
+            ((WS_OVERLAPPEDWINDOW | WS_POPUP).0, 0, "Tool", false),
+            (normal, WS_EX_TOOLWINDOW.0, "Recorder", false),
+            (normal, WS_EX_NOACTIVATE.0, "Picker", false),
+        ] {
+            assert!(!super::regular_window(style, extended, cls, owned));
+        }
+        for foreground_dialog in [true, false] {
+            let mut seen = super::Observed::default();
+            if foreground_dialog {
+                seen.restored(1, false);
+                assert!(!seen.resolved(1));
+            }
+            seen.restored(1, true);
+            assert!(seen.resolved(1));
+            assert!(!seen.resolved(2));
+            seen.record(2, Some(Mode::Maximized));
+            seen.maximized.insert(2);
+            let view = seen.visibility(&crate::layout::Layout {
+                keep_menu_when_maximized: false,
+                ..Default::default()
+            });
+            assert!(!view.menu_hidden(1));
+            assert!(!super::obstructed(view.mode(1), true));
+            assert!(view.menu_hidden(2));
+            assert!(super::obstructed(view.mode(2), true));
+        }
     }
 
     #[test]

@@ -10,6 +10,18 @@ use windows::Win32::{
 };
 
 const CONTROLS: &[(Pane, &str)] = &[
+    (Pane::Hardware, "设备规格与显卡信息"),
+    (Pane::Pasteboard, "历史记录与清除选项"),
+    (Pane::Assist, "辅助工具与声音提醒"),
+    (Pane::Explorer, "文件和文件夹的显示选项"),
+    (Pane::Volumes, "磁盘格式与卷标"),
+    (Pane::AudioDevices, "扬声器和麦克风"),
+    (Pane::Mixer, "应用音量"),
+    (Pane::Plans, "电源按钮与笔记本合盖"),
+    (Pane::Pointer, "鼠标指针和数字小键盘"),
+    (Pane::Typing, "文本光标与键盘辅助功能"),
+    (Pane::Touchpad, "轻点、滚动和缩放"),
+    (Pane::Effects, "窗口贴靠、动画与通知时长"),
     (Pane::Devices, "硬件和驱动程序"),
     (Pane::Printers, "打印和扫描"),
     (Pane::Programs, "管理桌面应用"),
@@ -51,23 +63,8 @@ pub fn read(p: Pane, s: &mut Sheet) -> R<()> {
             s.empty = "没有检测到设备";
         }
         Printers => {
-            s.system(p, "添加设备、打印队列和扫描首选项");
-            let printers = inventory::printers()?;
-            for (name, default) in printers {
-                let mut status = if default {
-                    "默认打印机".to_string()
-                } else {
-                    "打印机".to_string()
-                };
-                if let Some(summary) = queue_status(&name) {
-                    status.push_str(&format!("   ·   {summary}"))
-                }
-                s.add(if default {
-                    line(name, status)
-                } else {
-                    line(&name, status).button("设为默认", Op::Printer(name))
-                });
-            }
+            s.system(p, "扫描设备和其他打印选项");
+            super::printing::add_printers(s)?;
             if let Ok(rows) = inventory::devices() {
                 for device in rows {
                     if device
@@ -87,6 +84,38 @@ pub fn read(p: Pane, s: &mut Sheet) -> R<()> {
         }
         Time => clock(s)?,
         Region => region(s),
+        Languages => {
+            s.head(options::toggle(
+                "每个应用窗口使用不同的输入法",
+                "per_window_input",
+            ));
+            s.head(options::toggle("在可用时使用桌面语言栏", "language_bar"));
+            s.head(line("区域格式", "日期、货币和度量单位").button("调整", Op::Pane(Region)));
+            for source in crate::input::installed() {
+                let mut state = source.language;
+                if source.selected {
+                    state.push_str(" · 正在使用");
+                }
+                if source.default == Some(source.key) {
+                    state.push_str(" · 语言默认");
+                }
+                let mut row = line(&source.name, state);
+                if !source.selected {
+                    row = row.button("切换", Op::InputSource(source.key));
+                }
+                if let Some(old) = source.default
+                    && old != source.key
+                {
+                    row = row.button(
+                        "设为默认…",
+                        Op::LanguageDefault(old, source.key, source.name),
+                    );
+                }
+                s.add(row);
+            }
+            s.empty = "没有可切换的输入法";
+            s.system(p, "安装语言包、键盘和第三方输入法");
+        }
         Fonts => {
             s.system(p, "安装、卸载字体和管理可选字体");
             for (name, path) in inventory::fonts() {
@@ -122,11 +151,10 @@ pub fn read(p: Pane, s: &mut Sheet) -> R<()> {
                 });
             }
             s.add(line("鼠标与键盘", "指针、双击与滚轮").button("调整", Op::Page(Page::Input)));
+            for target in [Pointer, Typing, Effects, Assist] {
+                s.add(line(target.title(), target.summary()).button("调整", Op::Pane(target)));
+            }
             s.add(line("显示缩放", "更改显示内容大小").button("调整", Op::Pane(Scale)));
-            s.add(
-                line("讲述人、放大镜和对比度主题", "")
-                    .button("在 Windows 中设置 ↗", Op::External(p.route().into())),
-            );
         }
         Environment => environment(s)?,
         Processes => {
@@ -216,38 +244,6 @@ pub fn read(p: Pane, s: &mut Sheet) -> R<()> {
     Ok(())
 }
 
-fn queue_status(name: &str) -> Option<String> {
-    struct Printer(PRINTER_HANDLE);
-    impl Drop for Printer {
-        fn drop(&mut self) {
-            let _ = unsafe { ClosePrinter(self.0) };
-        }
-    }
-    let mut raw = PRINTER_HANDLE::default();
-    unsafe { OpenPrinterW(&HSTRING::from(name), &mut raw, None) }.ok()?;
-    let printer = Printer(raw);
-    let mut size = 0;
-    let _ = unsafe { GetPrinterW(printer.0, 2, None, &mut size) };
-    let len = size as usize;
-    if !(size_of::<PRINTER_INFO_2W>()..=16 * 1024 * 1024).contains(&len) {
-        return None;
-    }
-    let mut data = vec![0usize; len.div_ceil(size_of::<usize>())];
-    let buf = unsafe { std::slice::from_raw_parts_mut(data.as_mut_ptr().cast::<u8>(), len) };
-    unsafe { GetPrinterW(printer.0, 2, Some(buf), &mut size) }.ok()?;
-    let info = unsafe { &*data.as_ptr().cast::<PRINTER_INFO_2W>() };
-    let state = match info.Status {
-        flags if flags & PRINTER_STATUS_OFFLINE != 0 => "离线",
-        flags if flags & PRINTER_STATUS_PAUSED != 0 => "暂停",
-        flags if flags & PRINTER_STATUS_PAPER_OUT != 0 => "缺纸",
-        flags if flags & PRINTER_STATUS_PAPER_JAM != 0 => "卡纸",
-        flags if flags & PRINTER_STATUS_ERROR != 0 => "需要处理",
-        flags if flags & PRINTER_STATUS_PRINTING != 0 => "正在打印",
-        0 => "就绪",
-        _ => "忙碌",
-    };
-    Some(format!("{state}   ·   {} 个任务", info.cJobs))
-}
 pub fn printer(name: &str) -> R<()> {
     if name.is_empty() || !inventory::printers()?.iter().any(|(n, _)| n == name) {
         return Err("未找到这台打印机".into());
@@ -325,6 +321,11 @@ pub fn time_zone(name: &str) -> R<()> {
 
 const FORMATS: &[(u32, &str, &[&str])] = &[
     (
+        LOCALE_IFIRSTDAYOFWEEK,
+        "一周的第一天",
+        &["0", "1", "2", "3", "4", "5", "6"],
+    ),
+    (
         LOCALE_SSHORTDATE,
         "短日期",
         &["yyyy-MM-dd", "yyyy/M/d", "M/d/yyyy", "dd/MM/yyyy"],
@@ -334,7 +335,93 @@ const FORMATS: &[(u32, &str, &[&str])] = &[
         "时间",
         &["HH:mm:ss", "H:mm:ss", "tt h:mm:ss", "h:mm:ss tt"],
     ),
+    (
+        LOCALE_SLONGDATE,
+        "长日期",
+        &[
+            "yyyy'年'M'月'd'日'",
+            "yyyy'年'M'月'd'日' dddd",
+            "dddd, MMMM d, yyyy",
+            "d MMMM yyyy",
+        ],
+    ),
+    (
+        LOCALE_SSHORTTIME,
+        "短时间",
+        &["HH:mm", "H:mm", "tt h:mm", "h:mm tt"],
+    ),
+    (LOCALE_IMEASURE, "度量单位", &["0", "1"]),
+    (
+        LOCALE_IDIGITS,
+        "数字小数位数",
+        &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+    ),
+    (
+        LOCALE_SCURRENCY,
+        "货币符号",
+        &["¥", "￥", "$", "€", "£", "₩", "HK$", "NT$", "₹"],
+    ),
+    (
+        LOCALE_ICURRDIGITS,
+        "货币小数位数",
+        &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+    ),
 ];
+pub(super) fn format_label(key: u32, value: &str) -> String {
+    let mut buf = [0u16; 128];
+    let pattern = HSTRING::from(value);
+    let result = match key {
+        LOCALE_IMEASURE => {
+            return match value {
+                "0" => "公制".into(),
+                "1" => "美制".into(),
+                _ => value.to_owned(),
+            };
+        }
+        LOCALE_IFIRSTDAYOFWEEK => {
+            return value
+                .parse::<usize>()
+                .ok()
+                .and_then(|i| {
+                    [
+                        "星期一",
+                        "星期二",
+                        "星期三",
+                        "星期四",
+                        "星期五",
+                        "星期六",
+                        "星期日",
+                    ]
+                    .get(i)
+                })
+                .copied()
+                .unwrap_or(value)
+                .to_owned();
+        }
+        LOCALE_IDIGITS | LOCALE_ICURRDIGITS => return format!("{value} 位"),
+        LOCALE_STIMEFORMAT | LOCALE_SSHORTTIME => unsafe {
+            GetTimeFormatEx(
+                PCWSTR::null(),
+                Default::default(),
+                None,
+                &pattern,
+                Some(&mut buf),
+            )
+        },
+        LOCALE_SLONGDATE | LOCALE_SSHORTDATE => unsafe {
+            GetDateFormatEx(
+                PCWSTR::null(),
+                Default::default(),
+                None,
+                &pattern,
+                Some(&mut buf),
+                PCWSTR::null(),
+            )
+        },
+        _ => 0,
+    };
+    if result > 0 { wide(&buf) } else { value.into() }
+}
 fn locale_value(id: u32) -> String {
     let mut buf = [0u16; 256];
     if unsafe { GetLocaleInfoEx(PCWSTR::null(), id, Some(&mut buf)) } != 0 {
@@ -348,10 +435,13 @@ fn region(s: &mut Sheet) {
     s.head(line("格式所属国家或地区", locale_value(LOCALE_SCOUNTRY)));
     for &(id, name, choices) in FORMATS {
         let current = locale_value(id);
-        let mut item = line(name, &current);
-        for &value in choices {
-            if value != current {
-                item = item.button(value, Op::Locale(id, value.into()));
+        let mut item = line(name, format_label(id, &current));
+        if current != "未提供" {
+            for &value in choices {
+                item = item.option(
+                    format_label(id, value),
+                    (value != current).then(|| Op::Locale(id, current.clone(), value.into())),
+                );
             }
         }
         s.add(item);
@@ -375,15 +465,24 @@ fn broadcast(topic: &str) {
         );
     }
 }
-pub fn locale(key: u32, value: &str) -> R<()> {
+pub fn locale(key: u32, expected: &str, value: &str) -> R<()> {
     if !FORMATS
         .iter()
         .any(|(flag, _, list)| key == *flag && list.contains(&value))
     {
         return Err("格式不可用".into());
     }
+    if locale_value(key) != expected {
+        return Err("当前区域格式已更改，请先刷新".into());
+    }
+    if cfg!(test) {
+        return Ok(());
+    }
     unsafe { SetLocaleInfoW(0x0400, key, &HSTRING::from(value)) }.map_err(err)?;
     broadcast("intl");
+    if locale_value(key) != value {
+        return Err("系统实际使用的格式不同，请刷新查看".into());
+    }
     Ok(())
 }
 const ACCESSIBILITY: &[(&str, &str)] = &[
@@ -397,10 +496,12 @@ const ACCESSIBILITY: &[(&str, &str)] = &[
     ("使用数字小键盘控制指针", "mousekeys"),
 ];
 pub fn access(id: &str, on: bool) -> R<()> {
-    if !ACCESSIBILITY.iter().any(|v| v.1 == id) {
-        return Err("未知的辅助功能".into());
+    // preferences::access accepts only its explicit set of identifiers.
+    if preferences::access(id, None).map_err(err)? == on {
+        return Err("设置已在其他窗口更改，请刷新后再试".into());
     }
-    if preferences::access(id, Some(on)).map_err(err)? != on {
+    preferences::access(id, Some(on)).map_err(err)?;
+    if preferences::access(id, None).map_err(err)? != on {
         return Err("Windows 未应用该选项".into());
     }
     Ok(())

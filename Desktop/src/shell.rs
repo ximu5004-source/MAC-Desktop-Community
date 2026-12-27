@@ -612,7 +612,7 @@ struct WindowScan {
     processes: std::collections::HashMap<u32, (String, Option<String>)>,
 }
 
-fn process_info(pid: u32) -> (String, Option<String>) {
+pub(crate) fn process_info(pid: u32) -> (String, Option<String>) {
     unsafe {
         let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
             return Default::default();

@@ -1730,17 +1730,12 @@ impl Window {
             SystemWindowTabController::add_tab(cx, handle.window_id(), tabs);
         }
 
-        let display_id = platform_window.display().map(|display| display.id());
         let sprite_atlas = platform_window.sprite_atlas();
-        let mouse_position = platform_window.mouse_position();
         let modifiers = platform_window.modifiers();
         let capslock = platform_window.capslock();
-        let content_size = platform_window.content_size();
-        let scale_factor = platform_window.scale_factor();
         let appearance = platform_window.appearance();
         let text_system = Rc::new(WindowTextSystem::new(cx.text_system().clone()));
         let invalidator = WindowInvalidator::new(handle.window_id());
-        let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
         let needs_present = Rc::new(Cell::new(false));
         let scene_animation_interval = Rc::new(Cell::new(None::<Duration>));
         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
@@ -1887,6 +1882,14 @@ impl Window {
             WindowBounds::Windowed(_) => {}
         }
 
+        // Showing a deferred Win32 frame can synchronously change the client
+        // size by both resize gutters. No on_resize callback is installed yet.
+        // Read display geometry after placement and zoom, before the first paint.
+        let display_id = platform_window.display().map(|display| display.id());
+        let content_size = platform_window.content_size();
+        let scale_factor = platform_window.scale_factor();
+        let mouse_position = platform_window.mouse_position();
+        let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
         let active = Rc::new(Cell::new(platform_window.is_active()));
         let visibility = platform_window.visibility();
         #[cfg(feature = "profiler")]

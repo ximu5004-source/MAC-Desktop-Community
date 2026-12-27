@@ -459,7 +459,7 @@ impl Desktop {
             .map(|s| s.handle)
             .filter(|id| native::island_allowed(*id, self.layout.hide_island_with_menu))
     }
-    pub fn island_hover(&mut self, yes: bool, cx: &mut Context<Self>) {
+    fn island_hover(&mut self, yes: bool, window: &Window, cx: &mut Context<Self>) {
         self.island.hover = None;
         if !yes {
             self.island.suppress_hover = false;
@@ -476,6 +476,7 @@ impl Desktop {
         let Some(origin) = self.island_screen() else {
             return;
         };
+        let source = shell::hwnd(window).map(|hwnd| hwnd.0 as isize);
         let start = Instant::now();
         self.island.hover = Some(start);
         let delay = self.original.hover_delay;
@@ -489,6 +490,9 @@ impl Desktop {
                 }
                 d.island.hover = None;
                 if !d.preview {
+                    if !source.is_some_and(native::hover_still_here) {
+                        return;
+                    }
                     native::sync_fullscreen(d, cx);
                 }
                 if d.island_screen() == Some(origin)
@@ -963,11 +967,11 @@ impl Desktop {
                     cx.stop_propagation()
                 }),
             )
-            .on_hover(cx.listener(move |d, yes: &bool, _, cx| {
+            .on_hover(cx.listener(move |d, yes: &bool, w, cx| {
                 if message.is_some() && *yes {
                     d.island_press();
                 } else {
-                    d.island_hover(*yes, cx);
+                    d.island_hover(*yes, w, cx);
                 }
             }))
             .on_click(cx.listener(|d, event: &ClickEvent, w, cx| {
@@ -999,6 +1003,10 @@ impl Desktop {
             self.sample_charts(cx)
         }
         cx.notify();
+    }
+    pub(crate) fn clear_island_history(&mut self) {
+        self.island.history.confirm = false;
+        self.island.history.items.retain(|(_, pinned)| *pinned);
     }
     fn read_clip(&mut self, cx: &App) {
         self.island.history.visible = true;

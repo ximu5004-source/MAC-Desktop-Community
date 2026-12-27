@@ -69,6 +69,7 @@ symbols! {
     ChevronRight => "M9 5l7 7-7 7",
     ChevronLeft => "M15 5l-7 7 7 7",
     ChevronDown => "M5 9l7 7 7-7",
+    ChevronUp => "M5 15l7-7 7 7",
     External => "M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4M11 13l9-9m-6 0h6v6",
     Info => "M21 12a9 9 0 1 0-18 0a9 9 0 1 0 18 0M11.9 7.5h.2M11 11h1v5h1",
     Calendar => "M4 5h16q1 0 1 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 1-2M7 3v4M17 3v4M3 10h18M7 14h1m3 0h1m3 0h1M7 17h1m3 0h1",
@@ -151,27 +152,65 @@ mod tests {
 mod artwork_checks {
     use image::{Rgba, RgbaImage, imageops::overlay};
     #[test]
+    fn glass_folder_has_a_clear_exterior_and_an_inset_stack_at_small_and_large_sizes() {
+        let tree = resvg::usvg::Tree::from_str(
+            include_str!("../../Arke-Tahoe-Glass/Arke/crates/app/assets/folder.svg"),
+            &Default::default(),
+        )
+        .unwrap();
+        let mut sheet = RgbaImage::from_fn(920, 320, |x, _| {
+            if x < 320 {
+                Rgba([251, 251, 253, 255])
+            } else {
+                Rgba([28, 37, 54, 255])
+            }
+        });
+        for (side, x, y) in [
+            (288, 16, 16),
+            (256, 332, 32),
+            (128, 624, 40),
+            (96, 779, 56),
+            (56, 620, 195),
+            (40, 712, 203),
+            (24, 783, 211),
+            (16, 842, 215),
+        ] {
+            let mut out = resvg::tiny_skia::Pixmap::new(side, side).unwrap();
+            let scale = side as f32 / tree.size().width();
+            resvg::render(
+                &tree,
+                resvg::tiny_skia::Transform::from_scale(scale, scale),
+                &mut out.as_mut(),
+            );
+            assert_eq!(out.pixel(0, 0).unwrap().alpha(), 0);
+            let lip = out.pixel(side / 2, side * 3 / 5).unwrap();
+            assert!(lip.alpha() > 245 && lip.blue() > lip.red());
+            if side >= 40 {
+                let paper = out.pixel(side / 2, side / 4).unwrap();
+                let back = out.pixel(side / 8, side / 4).unwrap();
+                assert!(paper.red() > 200 && back.red() < 130);
+            }
+            let tile = image::load_from_memory(&out.encode_png().unwrap())
+                .unwrap()
+                .into_rgba8();
+            overlay(&mut sheet, &tile, x, y);
+        }
+        if let Some(path) = std::env::var_os("MAC_DESKTOP_FOLDER_SHEET") {
+            sheet.save(path).unwrap();
+        }
+    }
+
+    #[test]
     fn artwork_renders_at_dock_scales() {
         let icons = [
-            include_bytes!("../assets/finder.svg").as_slice(),
-            include_bytes!("../assets/launch.svg"),
-            include_bytes!("../assets/folder.svg"),
-            include_bytes!("../assets/files.svg"),
-            include_bytes!("../assets/settings.svg"),
+            include_bytes!("../assets/files.svg").as_slice(),
             include_bytes!("../assets/activity.svg"),
             include_bytes!("../assets/bin-empty.svg"),
             include_bytes!("../assets/bin-full.svg"),
         ];
-        let mut sheet = RgbaImage::from_fn(1152, 286, |_, y| {
-            if y >= 207 {
-                Rgba([27, 39, 54, 255])
-            } else {
-                Rgba([220, 226, 235, 255])
-            }
-        });
         for (i, data) in icons.iter().enumerate() {
             let tree = resvg::usvg::Tree::from_data(data, &Default::default()).unwrap();
-            for (edge, top) in [(128_u32, 10_i64), (40, 154), (56, 216)] {
+            for edge in [128_u32, 40, 56] {
                 let mut output = resvg::tiny_skia::Pixmap::new(edge, edge).unwrap();
                 let factor = edge as f32 / tree.size().width().max(tree.size().height());
                 resvg::render(
@@ -187,16 +226,7 @@ mod artwork_checks {
                     coverage * 100 > edge * edge * 38,
                     "icon {i}, coverage {coverage}"
                 );
-                overlay(
-                    &mut sheet,
-                    &tile,
-                    144 * i as i64 + (144 - edge as i64) / 2,
-                    top,
-                );
             }
-        }
-        if let Some(path) = std::env::var_os("MAC_DESKTOP_ICON_SHEET") {
-            sheet.save(path).unwrap();
         }
     }
 }

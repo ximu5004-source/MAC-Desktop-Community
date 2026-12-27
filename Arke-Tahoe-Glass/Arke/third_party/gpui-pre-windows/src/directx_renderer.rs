@@ -53,6 +53,7 @@ pub(crate) struct DirectXRenderer {
     /// Arke: texture rings other processes share (`gpui::SharedTexture`), opened on this window's
     /// device while frames draw them.
     shared_textures: SharedTextures,
+    surface_radius: f32,
     /// Arke: whether the swap chain has room for the next frame, shared with the vsync thread
     /// (see `SwapChainMode`). The same for the renderer's life; its object follows the swap chain.
     frame_latency: Arc<FrameLatency>,
@@ -104,9 +105,15 @@ struct DirectXResources {
     viewport: D3D11_VIEWPORT,
 }
 
+struct CornerMask {
+    key: (u32, u32, f32),
+    pipeline: PipelineState<Quad>,
+}
+
 struct DirectXRenderPipelines {
     shadow_pipeline: PipelineState<Shadow>,
     quad_pipeline: PipelineState<Quad>,
+    corner_pipeline: Option<CornerMask>,
     opaque_quad_pipeline: OpaqueQuadPipeline,
     path_tile_pipeline: PipelineState<PathTile>,
     path_curves: StructuredBuffer<PathCurve>,
@@ -302,6 +309,7 @@ impl DirectXRenderer {
             direct_composition,
             font_info: Self::get_font_info(),
             shared_textures: SharedTextures::default(),
+            surface_radius: 0.0,
             frame_latency,
             path_buffers: PathBuffers::default(),
             width: 1,
@@ -338,6 +346,16 @@ impl DirectXRenderer {
         self.resources.take();
         self.direct_composition.take();
         self.shared_textures = SharedTextures::default();
+    }
+
+    /// A normal HWND swap chain ignores alpha. Keep the native frame on
+    /// that fallback path, and let the owner choose a conservative region.
+    pub(crate) fn set_surface_radius(&mut self, radius: f32) -> bool {
+        if !radius.is_finite() || self.direct_composition.is_none() {
+            return false;
+        }
+        self.surface_radius = radius.max(0.0);
+        true
     }
 
     pub(crate) fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
@@ -688,6 +706,9 @@ impl DirectXRenderer {
             })?;
         }
         self.shared_textures.end_frame();
+        if self.surface_radius > 0.0 && self.direct_composition.is_some() {
+            self.clip_surface_corners()?;
+        }
         self.discard_depth_buffer();
         Ok(())
     }
@@ -1017,6 +1038,98 @@ impl DirectXRenderer {
                 .context("batch params buffer missing")?,
             start as u32,
             len as u32,
+        )
+    }
+
+    // GPUI's content masks are rectangular. Multiply the final premultiplied
+    // RGBA by the rounded quad's coverage, including all child layers and
+    // overlays. Only shade the four clipped corner tiles, not the full surface.
+    fn clip_surface_corners(&mut self) -> Result<()> {
+        let width = self.width as f32;
+        let height = self.height as f32;
+        let radius = self.surface_radius.min(width.min(height) * 0.5);
+        if radius <= 0.0 {
+            return Ok(());
+        }
+        let devices = self.devices.as_ref().context("devices missing")?;
+        let device = &devices.device;
+        let context = &devices.device_context;
+        if self.pipelines.corner_pipeline.is_none() {
+            let quad = &self.pipelines.quad_pipeline;
+            let mut blend = D3D11_BLEND_DESC::default();
+            blend.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
+                BlendEnable: true.into(),
+                SrcBlend: D3D11_BLEND_ZERO,
+                DestBlend: D3D11_BLEND_SRC_ALPHA,
+                BlendOp: D3D11_BLEND_OP_ADD,
+                SrcBlendAlpha: D3D11_BLEND_ZERO,
+                DestBlendAlpha: D3D11_BLEND_SRC_ALPHA,
+                BlendOpAlpha: D3D11_BLEND_OP_ADD,
+                RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
+            };
+            let mut blend_state = None;
+            let mut depth_state = None;
+            let depth = D3D11_DEPTH_STENCIL_DESC {
+                DepthEnable: false.into(),
+                DepthWriteMask: D3D11_DEPTH_WRITE_MASK_ZERO,
+                DepthFunc: D3D11_COMPARISON_ALWAYS,
+                ..Default::default()
+            };
+            unsafe {
+                device.CreateBlendState(&blend, Some(&mut blend_state))?;
+                device.CreateDepthStencilState(&depth, Some(&mut depth_state))?;
+            }
+            self.pipelines.corner_pipeline = Some(CornerMask {
+                key: (0, 0, 0.0),
+                pipeline: PipelineState {
+                    vertex: quad.vertex.clone(),
+                    fragment: quad.fragment.clone(),
+                    instances: StructuredBuffer::new(device, "surface_corners", 4)?,
+                    blend_state: blend_state.context("surface blend")?,
+                    depth_stencil_state: depth_state.context("surface depth")?,
+                },
+            });
+        }
+        let mask = self
+            .pipelines
+            .corner_pipeline
+            .as_mut()
+            .context("surface pipeline")?;
+        let key = (self.width, self.height, radius);
+        if mask.key != key {
+            let bounds = |x, y, w, h| {
+                Bounds::new(
+                    point(ScaledPixels(x), ScaledPixels(y)),
+                    size(ScaledPixels(w), ScaledPixels(h)),
+                )
+            };
+            let edge = radius.ceil();
+            let masks = [
+                (0.0, 0.0),
+                (width - edge, 0.0),
+                (0.0, height - edge),
+                (width - edge, height - edge),
+            ]
+            .map(|(x, y)| Quad {
+                bounds: bounds(0.0, 0.0, width, height),
+                content_mask: ContentMask {
+                    bounds: bounds(x, y, edge, edge),
+                },
+                corner_radii: Corners::all(ScaledPixels(radius)),
+                background: solid_background(hsla(0.0, 0.0, 1.0, 1.0)),
+                ..Default::default()
+            });
+            mask.pipeline.update_buffer(device, context, &masks)?;
+            mask.key = key;
+        }
+        mask.pipeline.draw_range(
+            context,
+            self.globals
+                .batch_params_buffer
+                .as_ref()
+                .context("batch params buffer missing")?,
+            0,
+            4,
         )
     }
 
@@ -1520,6 +1633,7 @@ impl DirectXRenderPipelines {
         Ok(Self {
             shadow_pipeline,
             quad_pipeline,
+            corner_pipeline: None,
             opaque_quad_pipeline,
             path_tile_pipeline,
             path_curves,

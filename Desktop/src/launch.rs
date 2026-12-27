@@ -609,7 +609,7 @@ impl Desktop {
                 .map(|path| self.icons.request(path, &self.queue))
                 .collect();
             if children.is_empty() {
-                Artwork::Icon(Some(self.folder_icon.clone()))
+                Artwork::Icon(Some(crate::art::folder::image(0)))
             } else {
                 Artwork::Folder(children)
             }

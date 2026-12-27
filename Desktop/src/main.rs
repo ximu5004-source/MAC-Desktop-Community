@@ -120,7 +120,6 @@ struct Desktop {
     mac: Picture,
     manager_icon: Picture,
     grid: Picture,
-    folder_icon: Picture,
     trash: [Picture; 2],
     bin: bin_state::BinState,
     original: legacy::Original,
@@ -429,19 +428,11 @@ impl Desktop {
                 "../../MAC-UI/src/static/icons/mac-ui/128x128.png"
             ))
             .unwrap(),
-            mac: Timing::startup("avatar", art::avatar).unwrap_or_else(|| {
-                png(include_bytes!(
-                    "../../MAC-UI/src/static/icons/mac-ui/128x128.png"
-                ))
-                .unwrap()
-            }),
+            mac: Timing::startup("avatar", art::portrait::current),
             original,
             motion: motion::Motion::default(),
             keyboard: input::Indicator::default(),
-            grid: art::vector(include_bytes!(
-                "../../MAC-UI/src/static/icons/launchpad.svg"
-            )),
-            folder_icon: art::vector(include_bytes!("../../MAC-UI/src/static/icons/folder.svg")),
+            grid: art::launchpad_icon(),
             trash: [
                 png(include_bytes!(
                     "../../MAC-UI/src/static/icons/trash_bin_empty.png"
@@ -604,12 +595,7 @@ impl Desktop {
                             native::preview_focus(d.main_handle, now);
                         }
                         let mut changed = false;
-                        if d.tick_widget_clock() {
-                            d.refresh_board(cx);
-                            if matches!(d.panel, Panel::Widgets | Panel::Calendar) {
-                                cx.emit(Redraw::Overlay);
-                            }
-                        }
+                        d.tick_widget_clock(cx);
                         if ticks.is_multiple_of(32) {
                             let material_changed = glass::refresh_accessibility();
                             let theme_changed = controls::sync_appearance(d.layout.dark);
@@ -728,8 +714,8 @@ impl Desktop {
                             d.log_state();
                             let ime_reads = d.keyboard.take_probes();
                             let (window_events, frame_changes) = geometry.take_counts();
-                            let (task_reads, mode_checks, task_read_max_us) = d.inventory.take_counts();
-                            diagnostics::info("watch.activity", format_args!("task_reads={task_reads} task_read_max_us={task_read_max_us} mode_checks={mode_checks} fallback={fallback} window_events={window_events} frame_changes={frame_changes} ime_reads={ime_reads} max_tick_gap_ms={max_gap_ms}"));
+                            let (task_reads, mode_checks, task_read_max_us, mode_check_max_us) = d.inventory.take_counts();
+                            diagnostics::info("watch.activity", format_args!("task_reads={task_reads} task_read_max_us={task_read_max_us} mode_checks={mode_checks} mode_check_max_us={mode_check_max_us} fallback={fallback} window_events={window_events} frame_changes={frame_changes} ime_reads={ime_reads} max_tick_gap_ms={max_gap_ms}"));
                             max_gap_ms = 0;
                         }
                         if ticks.is_multiple_of(1667) {

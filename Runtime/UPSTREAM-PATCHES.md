@@ -21,5 +21,10 @@ files included here. All application views live outside this directory.
 
 The Windows renderer has an opt-in final alpha clip for transparent client
 windows. It uses the existing rounded quad shader on four small corner tiles,
-preserving rectangular hit testing for edge resizing. Switching to a maximized
-or fullscreen window removes the clip.
+including the first frame of a deferred window. Maximizing or entering
+fullscreen removes the clip. In the restored state, the client draws the edge.
+The native non-client border and its outer shadow are suppressed together to
+prevent a second rectangular frame from showing through the transparent corners.
+The window retains its resize style. Per-monitor hit testing handles all eight
+resize directions, including the curved edges, without installing a hard region
+on the normal composited path.

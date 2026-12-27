@@ -231,15 +231,34 @@ async fn capture_during_maximize(cx: &mut AsyncApp, id: isize, set: impl Fn(isiz
         )
         .unwrap()
     };
+    // Opening a status popup on another screen must not lift these
+    // strips through the picker's magnification surface.
+    let other = cx.update(|cx| {
+        cx.windows().into_iter().find_map(|w| {
+            let s = w.downcast::<Surface>()?.read(cx).ok()?;
+            (s.role == Role::Dock && s.screen.handle != id).then_some(s.raw)
+        })
+    });
     let mut samples = 0;
     for maximize in [false, true, false, true] {
         set(if maximize { id } else { 0 }, maximize);
+        if let Some(h) = other {
+            native::raise_companions(HWND(h as _));
+        }
         for _ in 0..25 {
             timer.timer(Duration::from_millis(20)).await;
             let now = rect();
             assert_eq!(now.0, expected.0);
             assert_eq!((now.1, now.2), (expected.1, expected.2));
             assert!((now.3 - expected.3).abs() <= 2, "island moved horizontally");
+            let center = POINT {
+                x: screen.left + screen.width / 2,
+                y: screen.top + 12,
+            };
+            assert!(
+                !native::owns_hover_at(HWND(raw as _), center),
+                "a stale hover broke through a picker"
+            );
             for x in [20, screen.width / 2, screen.width - 20] {
                 native::fullscreen::check_capture_tool(
                     overlay,

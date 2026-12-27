@@ -2,6 +2,9 @@
   "product": "MAC UI",
   "version": "4.3.9",
   "maintainer": "JONA",
+  "originalArtwork": {
+    "src/static/icons/launchpad.svg": { "author": "JONA", "project": "MAC UI" }
+  },
   "sourceCommit": "95d82d6f75f13dcdbf2d8760574be61e62df8225",
   "releaseTag": "v4.3.9",
   "upstream": "https://github.com/eythaann/Seelen-UI",

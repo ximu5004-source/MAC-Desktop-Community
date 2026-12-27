@@ -34,15 +34,52 @@ const KEPT: usize = 256;
 /// What an icon shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Picture {
+    Folder(FolderLayer),
     /// A type of file, in its small or its large form.
-    File { look: Look, small: bool },
+    File {
+        look: Look,
+        small: bool,
+    },
     /// A place, in the dark theme's colors or the light one's.
-    Place { icon: Icon, dark: bool },
+    Place {
+        icon: Icon,
+        dark: bool,
+    },
+}
+
+/// Use the same outline for a regular folder and one with a live preview.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum FolderLayer {
+    Whole,
+    Back,
+    Pocket,
+}
+
+impl FolderLayer {
+    fn svg(self) -> String {
+        let art = include_str!("../assets/folder.svg");
+        let keep = match self {
+            Self::Whole => return art.to_owned(),
+            Self::Back => "#back",
+            Self::Pocket => "#pocket",
+        };
+        // Only select the root layers. Nested uses (the rim and the
+        // clipping path) belong to the definitions, even for a single layer.
+        let (defs, _) = art
+            .split_once("</defs>")
+            .expect("embedded folder definitions");
+        format!(r#"{defs}</defs><use xlink:href="{keep}"/></svg>"#)
+    }
+}
+
+pub(crate) fn folder(layer: FolderLayer, side: Pixels) -> AnyElement {
+    picture(Picture::Folder(layer), side)
 }
 
 impl Picture {
     fn svg(self) -> Option<String> {
         match self {
+            Self::Folder(layer) => Some(layer.svg()),
             Self::File { look, small } => Some(crate::file_art::svg(&look, small)),
             Self::Place { icon, .. } => place_art::svg(icon, place_art::colors(icon)?),
         }
@@ -94,7 +131,7 @@ fn picture(picture: Picture, side: Pixels) -> AnyElement {
     });
     let shown = shown.size(side).flex_none();
     match picture {
-        Picture::File { .. } => shown.into_any_element(),
+        Picture::File { .. } | Picture::Folder(_) => shown.into_any_element(),
         Picture::Place { icon, .. } => shown
             .debug_selector(move || format!("place-icon {icon:?}"))
             .into_any_element(),
@@ -129,4 +166,60 @@ fn drawn(key: Key, window: &mut Window, cx: &mut App) -> Option<Arc<RenderImage>
         cx.drop_image(image, Some(window));
     }
     Some(image)
+}
+
+#[cfg(test)]
+mod glass_folders {
+    use super::*;
+    use arke_core::folder_pictures::compose;
+    use image::{Rgba, RgbaImage, imageops::overlay};
+
+    #[test]
+    fn glass_layers_keep_the_preview_inside_the_same_silhouette() {
+        let renderer = SvgRenderer::new(Arc::new(()));
+        let picture = |rgb: [u8; 3]| Thumbnail {
+            width: 12,
+            height: 12,
+            rgba: [rgb[0], rgb[1], rgb[2], 255].repeat(12 * 12),
+        };
+        let mut proof = RgbaImage::from_pixel(832, 272, Rgba([244, 246, 250, 255]));
+        for side in [16_u32, 24, 36, 48, 96, 128, 256] {
+            let layer = |key| {
+                let image =
+                    render(Picture::Folder(key), side as i32, &renderer).expect("folder layer");
+                let mut bytes = image.as_bytes(0).unwrap().to_vec();
+                for px in bytes.as_chunks_mut::<4>().0 {
+                    px.swap(0, 2);
+                }
+                RgbaImage::from_raw(side, side, bytes).unwrap()
+            };
+            let whole = layer(FolderLayer::Whole);
+            let mut empty = layer(FolderLayer::Back);
+            let glass = layer(FolderLayer::Pocket);
+            let mut with_pictures = empty.clone();
+            let prints =
+                compose(&[picture([255, 170, 90]), picture([90, 195, 150])], side).unwrap();
+            let images = RgbaImage::from_raw(side, side, prints.rgba).unwrap();
+            overlay(&mut with_pictures, &images, 0, 0);
+            overlay(&mut with_pictures, &glass, 0, 0);
+            overlay(&mut empty, &glass, 0, 0);
+            let opening = (side * 5 / 8, side * 5 / 16);
+            assert_eq!(glass[opening][3], 0);
+            assert_ne!(with_pictures[opening], empty[opening]);
+            assert_ne!(whole[opening], empty[opening]);
+            let middle = glass[(side / 2, side / 2)];
+            assert!(middle[2] > middle[0] && (100..255).contains(&middle[3]));
+            for (i, tile) in [&empty, &whole, &with_pictures].into_iter().enumerate() {
+                assert_eq!(tile[(0, 0)][3], 0);
+                // Straight-alpha composition can round a fully covered pixel down by one.
+                assert!(tile[(side / 2, side / 2)][3] >= 254);
+                if side == 256 {
+                    overlay(&mut proof, tile, 16 + i as i64 * 272, 8);
+                }
+            }
+        }
+        if let Some(output) = std::env::var_os("ARKE_FOLDER_SHEET") {
+            proof.save(output).unwrap();
+        }
+    }
 }

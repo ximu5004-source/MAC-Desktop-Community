@@ -18,6 +18,7 @@ pub(crate) struct WindowCorners {
     backdrop: Option<(WindowBackgroundAppearance, bool, u8)>,
     frost: Option<gpui_windows::FrostedBackdrop>,
     fallback: bool,
+    hard_region: bool,
 }
 
 impl WindowCorners {
@@ -109,14 +110,18 @@ impl WindowCorners {
             }
         }
         self.backdrop = Some(backdrop);
-        if self.applied == Some(key) {
+        // A Win32 region only has one bit of coverage. Multiplying the
+        // composited client by a rounded quad preserves subpixel edges even
+        // where the title, tabs and status bar reach the edge of the window.
+        let smooth = gpui_windows::set_window_corner_radius(handle.raw(), radius as f32);
+        let needs_region = radius > 0 && (!smooth || (glass && self.fallback && blur > 0));
+        if self.applied == Some(key) && self.hard_region == needs_region {
             return;
         }
-        if radius == 0 {
-            // SAFETY: a null region restores the entire window on maximize or fullscreen.
-            if self.applied.is_some_and(|(_, _, r)| r > 0)
-                && unsafe { SetWindowRgn(hwnd, None, true) } == 0
-            {
+        if !needs_region {
+            // Never change the native region on a normal resize or zoom.
+            // SAFETY: only release a previously installed fallback region.
+            if self.hard_region && unsafe { SetWindowRgn(hwnd, None, true) } == 0 {
                 return;
             }
         } else {
@@ -154,6 +159,7 @@ impl WindowCorners {
             }
             std::mem::forget(region);
         }
+        self.hard_region = needs_region;
         self.applied = Some(key);
     }
 }

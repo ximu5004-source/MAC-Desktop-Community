@@ -1,4 +1,4 @@
-//! Desktop folders share one raster per colour, independent of the launcher's folder artwork.
+//! Shared with Dock, Quick Look and the bundled file manager. Rasterize once per colour.
 use super::{Picture, vector};
 use std::sync::OnceLock;
 
@@ -65,7 +65,9 @@ pub(crate) fn image(tone: u8) -> Picture {
     let i = index(tone);
     IMAGES[i]
         .get_or_init(|| {
-            let mut svg = include_str!("../../assets/desktop-folder.svg").to_owned();
+            let mut svg =
+                include_str!("../../../Arke-Tahoe-Glass/Arke/crates/app/assets/folder.svg")
+                    .to_owned();
             if i != 0 {
                 for (from, to) in BLUE.into_iter().zip(PALETTE[i].1) {
                     svg = svg.replace(from, to);

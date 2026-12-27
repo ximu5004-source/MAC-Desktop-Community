@@ -79,14 +79,20 @@ pub fn read(p: Pane, s: &mut Sheet) -> R<()> {
             if !bypass.is_empty() {
                 s.head(line("例外地址", bypass))
             }
-            s.add(line(
-                "自动检测设置",
-                yn(flags & PROXY_TYPE_AUTO_DETECT != 0),
-            ));
-            s.add(
-                line("使用设置脚本", yn(flags & PROXY_TYPE_AUTO_PROXY_URL != 0))
-                    .button("自动配置 ↗", Op::External(p.route().into())),
-            );
+            let detect = flags & PROXY_TYPE_AUTO_DETECT != 0;
+            s.add(line("自动检测设置", "").button(action(detect), Op::AutoDetect(!detect)));
+            let pac = flags & PROXY_TYPE_AUTO_PROXY_URL != 0;
+            let saved = k
+                .get_value::<String, _>("AutoConfigURL")
+                .ok()
+                .filter(|url| !url.contains(['@', '?', '#']) && valid_script(url))
+                .unwrap_or_default();
+            let mut row = line("使用设置脚本", yn(pac))
+                .button(if pac { "编辑…" } else { "设置…" }, Op::Script(Some(saved)));
+            if pac {
+                row = row.button("关闭…", Op::Script(None));
+            }
+            s.add(row);
         }
         Vpn => {
             s.head(
@@ -221,31 +227,100 @@ pub fn set_proxy(on: bool, [server, bypass]: [String; 2]) -> R<()> {
     if on && (!valid_proxy(server.trim()) || bypass.contains(['\0', '\n', '\r'])) {
         return Err("请检查地址和端口，例如 127.0.0.1:8080".into());
     }
-    let flags = proxy_flags()?;
+    write_proxy(
+        PROXY_TYPE_PROXY,
+        on,
+        if on {
+            vec![
+                (INTERNET_PER_CONN_PROXY_SERVER, server),
+                (INTERNET_PER_CONN_PROXY_BYPASS, bypass),
+            ]
+        } else {
+            Vec::new()
+        },
+    )
+}
+
+fn valid_script(url: &str) -> bool {
+    if url.is_empty()
+        || url.encode_utf16().count() > 2048
+        || url.contains(['\\', '#', '@'])
+        || url.chars().any(|c| c.is_control() || c.is_whitespace())
+        || !url.split_once("://").is_some_and(|(scheme, tail)| {
+            (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+                && !tail.starts_with('/')
+                && !tail.is_empty()
+        })
+    {
+        return false;
+    }
+    let Ok(uri) = windows::Foundation::Uri::CreateUri(&HSTRING::from(url)) else {
+        return false;
+    };
+    uri.Host().is_ok_and(|host| !host.is_empty())
+        && uri.UserName().is_ok_and(|u| u.is_empty())
+        && uri.Password().is_ok_and(|p| p.is_empty())
+}
+
+pub(super) fn configure_script(enable: bool, url: &str) -> R<()> {
+    let params = if enable {
+        let url = url.trim();
+        if !valid_script(url) {
+            return Err("请输入完整的 HTTP 或 HTTPS 脚本地址，不含用户名或密码".into());
+        }
+        vec![(INTERNET_PER_CONN_AUTOCONFIG_URL, url.to_owned())]
+    } else {
+        Vec::new()
+    };
+    write_proxy(PROXY_TYPE_AUTO_PROXY_URL, enable, params)
+}
+
+pub(super) fn auto_detect(on: bool) -> R<()> {
+    write_proxy(PROXY_TYPE_AUTO_DETECT, on, vec![])
+}
+
+fn changed_flags(flags: u32, mask: u32, on: bool) -> u32 {
+    if on {
+        flags | mask
+    } else {
+        let rest = flags & !mask;
+        if rest
+            & (PROXY_TYPE_DIRECT
+                | PROXY_TYPE_PROXY
+                | PROXY_TYPE_AUTO_PROXY_URL
+                | PROXY_TYPE_AUTO_DETECT)
+            == 0
+        {
+            rest | PROXY_TYPE_DIRECT
+        } else {
+            rest
+        }
+    }
+}
+
+// WinINet expects the UI flags on query but FLAGS on writes. Read again
+// immediately before applying an option so other modes survive the change.
+fn write_proxy(mask: u32, on: bool, fields: Vec<(INTERNET_PER_CONN, String)>) -> R<()> {
+    if cfg!(test) {
+        return Err("测试中不会更改网络代理".into());
+    }
     let mut opts = vec![INTERNET_PER_CONN_OPTIONW {
         dwOption: INTERNET_PER_CONN_FLAGS,
         Value: INTERNET_PER_CONN_OPTIONW_0 {
-            dwValue: if on {
-                flags | PROXY_TYPE_PROXY
-            } else {
-                (flags & !PROXY_TYPE_PROXY) | PROXY_TYPE_DIRECT
-            },
+            dwValue: changed_flags(proxy_flags()?, mask, on),
         },
     }];
-    let mut server: Vec<u16> = server.trim().encode_utf16().chain([0]).collect();
-    let mut bypass: Vec<u16> = bypass.trim().encode_utf16().chain([0]).collect();
-    if on {
-        for (key, value) in [
-            (INTERNET_PER_CONN_PROXY_SERVER, &mut server),
-            (INTERNET_PER_CONN_PROXY_BYPASS, &mut bypass),
-        ] {
-            opts.push(INTERNET_PER_CONN_OPTIONW {
-                dwOption: key,
-                Value: INTERNET_PER_CONN_OPTIONW_0 {
-                    pszValue: PWSTR(value.as_mut_ptr()),
-                },
-            });
-        }
+    let mut buffers: Vec<_> = fields
+        .into_iter()
+        .map(|(key, v)| (key, v.trim().encode_utf16().chain([0]).collect::<Vec<_>>()))
+        .collect();
+    for (key, v) in &mut buffers {
+        opts.push(INTERNET_PER_CONN_OPTIONW {
+            dwOption: *key,
+            Value: INTERNET_PER_CONN_OPTIONW_0 {
+                pszValue: PWSTR(v.as_mut_ptr()),
+            },
+        });
     }
     let size = size_of::<INTERNET_PER_CONN_OPTION_LISTW>() as u32;
     let list = INTERNET_PER_CONN_OPTION_LISTW {
@@ -265,10 +340,56 @@ pub fn set_proxy(on: bool, [server, bypass]: [String; 2]) -> R<()> {
         InternetSetOptionW(None, INTERNET_OPTION_SETTINGS_CHANGED, None, 0).map_err(err)?;
         InternetSetOptionW(None, INTERNET_OPTION_REFRESH, None, 0).map_err(err)?;
     }
-    if (proxy_flags()? & PROXY_TYPE_PROXY != 0) != on {
+    if (proxy_flags()? & mask != 0) != on {
         return Err("代理设置未生效，请检查系统策略".into());
     }
     Ok(())
+}
+
+#[test]
+fn auto_proxy_modes_are_independent_and_validate_before_writing() {
+    for mask in [
+        PROXY_TYPE_PROXY,
+        PROXY_TYPE_AUTO_DETECT,
+        PROXY_TYPE_AUTO_PROXY_URL,
+    ] {
+        for flags in 0..16 {
+            let changed = changed_flags(flags, mask, false);
+            assert!(changed != 0 && changed & mask == 0);
+            assert_eq!(
+                changed & !(mask | PROXY_TYPE_DIRECT),
+                flags & !(mask | PROXY_TYPE_DIRECT)
+            );
+            assert_eq!(changed_flags(flags, mask, true), flags | mask);
+        }
+    }
+    com(|| {
+        for x in [
+            "https://example.com/network.pac",
+            "http://127.0.0.1:9000/a.pac?x=1",
+        ] {
+            assert!(valid_script(x));
+        }
+        for x in [
+            "https:/",
+            "file:///a.pac",
+            "https:///bad",
+            "https://test@example.com/file",
+            "http://example.org/test\n.pac",
+            "https://x/#secret",
+            "http://example.com:\\path",
+        ] {
+            assert!(!valid_script(x));
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert!(configure_script(true, "bad").is_err());
+    assert!(Op::Script(None).form().unwrap().fields.is_empty());
+    assert_eq!(
+        Op::Script(Some(String::new())).form().unwrap().fields.len(),
+        1
+    );
 }
 
 #[test]

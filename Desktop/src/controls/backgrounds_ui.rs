@@ -359,6 +359,7 @@ impl Desktop {
             .when(self.layout.album.photos.len() > 1, |d| {
                 d.child(self.album_options(cx))
             })
+            .child(settings_group().child(detail::navigation(detail::Pane::SystemPaper, cx)))
             .child(section("小组件"))
             .child(settings_group().child(visibility).child(row("样式", style)))
             .child(sub(
@@ -372,24 +373,4 @@ impl Desktop {
                 ),
             )
     }
-}
-fn segment(id: &'static str, n: usize, label: &'static str, active: bool) -> Stateful<Div> {
-    div()
-        .id((id, n))
-        .flex()
-        .items_center()
-        .justify_center()
-        .px(px(13.))
-        .min_w(px(52.))
-        .h(px(25.))
-        .rounded(px(7.))
-        .text_size(px(12.))
-        .cursor_pointer()
-        .child(label)
-        .when(active, |s| {
-            s.bg(theme::signal())
-                .text_color(theme::on_signal())
-                .shadow_sm()
-        })
-        .when(!active, |s| s.hover(|h| h.bg(theme::wash())))
 }

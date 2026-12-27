@@ -12,6 +12,17 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $desktop = Split-Path -Parent $PSScriptRoot
 $root = Split-Path -Parent $desktop
+# The 1.0.0 Dock artwork is also the reference for the preview sheet.
+# Verify the originals here so an unrelated folder/theme change cannot replace them.
+$dockArtwork = [ordered]@{
+    'Desktop/assets/MacTahoe/file-manager.svg' = '1dd88e9ee27a257855d8712de3870cf7ca7c87f3e591f45de7444c2456bfa007'
+    'MAC-UI/src/static/icons/launchpad.svg' = '925662371797f87210630581717a5c05e8da446495ff5dfb9530eeb2d1f454d9'
+    'Desktop/assets/MacTahoe/preferences-system.svg' = '8ff99c6c70c0a33282aa351e3de4f0fc29bb4437d3cfe6c6ae6cfda4a7b97632'
+}
+foreach ($file in $dockArtwork.Keys) {
+    $actual = (Get-FileHash -LiteralPath (Join-Path $root $file) -Algorithm SHA256).Hash
+    if ($actual -ne $dockArtwork[$file]) { throw "Dock 图标与 1.0.0 原件不符，停止打包。$file" }
+}
 if (!$OutputRoot) { $OutputRoot = Join-Path $root '发布' }
 if (!$MakeNsis) {
     $found = Get-Command makensis.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -134,6 +145,7 @@ $resources = @(
     @('licenses\Arke', $arke, @('LICENSE','NOTICE','TRADEMARK.md','THIRD_PARTY_LICENSES.md','THIRD_PARTY_NOTICES.md')),
     @('licenses\Argus', $argus, @('LICENSE','THIRD-PARTY-NOTICES.txt','SOURCE.md')),
     @('licenses\MAC-UI', (Join-Path $root 'MAC-UI'), @('LICENSE','NOTICE.md')),
+    @('licenses\MAC-UI', (Join-Path $root 'MAC-UI\src\static\icons'), @('launchpad.svg')),
     @('licenses\Desktop', $desktop, @('LICENSE'))
 )
 foreach ($set in $resources) {

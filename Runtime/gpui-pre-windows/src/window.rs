@@ -123,6 +123,7 @@ pub(crate) struct WindowsWindowInner {
     system_settings: WindowsSystemSettings,
     pub(crate) handle: AnyWindowHandle,
     pub(crate) hide_title_bar: bool,
+    pub(crate) client_radius: Cell<Option<i32>>,
     pub(crate) is_movable: bool,
     pub(crate) is_resizable: bool,
     pub(crate) is_minimizable: bool,
@@ -335,6 +336,7 @@ impl WindowsWindowInner {
             state,
             handle: context.handle,
             hide_title_bar: context.hide_title_bar,
+            client_radius: Cell::new(None),
             is_movable: context.is_movable,
             is_resizable: context.is_resizable,
             is_minimizable: context.is_minimizable,
@@ -2011,17 +2013,58 @@ unsafe extern "system" fn window_procedure(
     result
 }
 
-/// Clip a transparent client surface after all child layers have been drawn.
-/// Radius is in physical pixels. A zero radius restores the rectangular client.
+/// Opt a frameless client into a single antialiased outline. Even with
+/// DWMWA_BORDER_COLOR set to NONE the native resize frame can leave a dark
+/// pixel row in the transparent corners. Suppress its paint, not WS_THICKFRAME
+/// or the non-client hit tests. A zero radius is used while maximized.
 pub fn set_window_corner_radius(hwnd: isize, radius: f32) -> bool {
-    if let Some(window) = window_from_hwnd(HWND(hwnd as _))
-        && let Ok(mut renderer) = window.state.renderer.try_borrow_mut()
-        && radius.is_finite()
+    let handle = HWND(hwnd as _);
+    let Some(window) = window_from_hwnd(handle) else {
+        return false;
+    };
+    // Never hold a RefCell borrow over a potentially re-entrant DWM call.
+    let ready = window
+        .state
+        .renderer
+        .try_borrow_mut()
+        .is_ok_and(|mut renderer| renderer.set_surface_radius(radius));
+    if !ready
+        || window
+            .client_radius
+            .replace(Some(radius.round() as i32))
+            .is_some()
     {
-        renderer.surface_radius = radius.max(0.0);
-        return true;
+        return ready;
     }
-    false
+    let policy = DWMNCRP_DISABLED;
+    let corners = DWMWCP_DONOTROUND;
+    let border = DWMWA_COLOR_NONE;
+    // SAFETY: handle is owned by the current window thread and all values
+    // live through the call. Older Windows ignores the Win11-only hints.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            handle,
+            DWMWA_NCRENDERING_POLICY,
+            (&raw const policy).cast(),
+            size_of_val(&policy) as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            handle,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&raw const corners).cast(),
+            size_of_val(&corners) as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            handle,
+            DWMWA_BORDER_COLOR,
+            (&raw const border).cast(),
+            size_of_val(&border) as u32,
+        );
+    }
+    // Also retract GPUI's Windows 10-only one-pixel composition visual.
+    window.update_frame_margins(handle);
+    window.update_top_border();
+    true
 }
 
 /// Arke: lets mouse input through a popup (`WindowKind::AnchoredPopup`) to the window below it in

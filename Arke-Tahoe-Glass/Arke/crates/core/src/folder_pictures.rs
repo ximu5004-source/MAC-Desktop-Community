@@ -137,17 +137,17 @@ pub fn made_by_windows(entry: &Entry) -> bool {
     matches!(Source::of(entry), Some(Source::SystemImage | Source::Video))
 }
 
-/// A print's place on the folder icon, in sixteenths of its side: left, top, right, bottom. The
-/// folder's front flap (see `folder-lg-front.svg`) starts at 6.3, so the top of a print shows
-/// above it; the rest is under the flap. The folder's back spans 1.5 to 14.5 across and starts at
-/// 2.3 (its tab), so the prints stay within its sides and rise a little above its top, as papers
-/// tucked into a folder do: large enough to make out what they show (#1001).
+/// Print bounds in sixteenths of the shared 128 px glass folder. Its back starts at
+/// 1.94, the pocket at 4.43 on the left and 6.58 on the right. Leave a sliver of blue
+/// above both prints, including at the high corner of each tilted photograph.
 type Slot = [f32; 4];
 
-/// One picture, centered, with the folder's back showing at its sides.
-const ONE: [Slot; 1] = [[3.0, 1.6, 13.0, 10.2]];
-/// Two pictures: the first in front and to the right, the second behind and to the left.
-const TWO: [Slot; 2] = [[5.1, 2.0, 13.9, 10.6], [2.1, 1.2, 10.9, 9.8]];
+/// The primary photo leans left and shows on the right where the pocket dips.
+const ONE: [(Slot, f32); 1] = [([3.0, 2.95, 13.0, 11.55], -6.)];
+const TWO: [(Slot, f32); 2] = [
+    ([5.0, 3.0, 13.45, 11.6], -6.),
+    ([2.6, 3.15, 11.05, 11.75], 5.),
+];
 
 /// The white edge of a print and the rounding of its corners, in sixteenths of the icon's side.
 const EDGE: f32 = 0.25;
@@ -162,13 +162,13 @@ pub fn compose(photos: &[Thumbnail], side: u32) -> Option<Thumbnail> {
     if photos.is_empty() || side < 16 {
         return None;
     }
-    let slots: &[Slot] = if photos.len() == 1 { &ONE } else { &TWO };
+    let slots: &[(Slot, f32)] = if photos.len() == 1 { &ONE } else { &TWO };
     let side_px = side as usize;
     let mut canvas = vec![0f32; side_px * side_px * 4];
     // The first picture is on top, so the last one is laid down first.
-    for (photo, slot) in photos.iter().zip(slots).rev() {
+    for (photo, (slot, degrees)) in photos.iter().zip(slots).rev() {
         if let Some(print) = Placed::new(slot, side) {
-            print.draw(photo, &mut canvas, side_px);
+            print.draw(photo, &mut canvas, side_px, *degrees);
         }
     }
     let rgba = canvas
@@ -182,9 +182,8 @@ pub fn compose(photos: &[Thumbnail], side: u32) -> Option<Thumbnail> {
     })
 }
 
-/// The place of a file's type icon in the folder (#2185), as a [`Slot`]: its page as wide as a
-/// print, its top as far above the folder's back.
-const TYPE: Slot = [2.0, 0.2, 14.0, 12.2];
+/// The same inset keeps a file type preview from crossing the blue outline.
+const TYPE: Slot = [2.7, 2.4, 13.3, 13.0];
 
 /// The side in pixels to draw a type icon at for [`compose_type`]; `None` for a folder icon too
 /// small to show one.
@@ -255,14 +254,14 @@ impl Placed {
     }
 
     /// Distance of the pixel's center from the print's outline: negative inside.
-    fn distance(&self, px: i32, py: i32) -> f32 {
+    fn distance(&self, px: f32, py: f32) -> f32 {
         let (half_w, half_h) = (self.w as f32 / 2., self.h as f32 / 2.);
-        let x = (px as f32 + 0.5 - half_w).abs() - (half_w - self.corner);
-        let y = (py as f32 + 0.5 - half_h).abs() - (half_h - self.corner);
+        let x = (px + 0.5 - half_w).abs() - (half_w - self.corner);
+        let y = (py + 0.5 - half_h).abs() - (half_h - self.corner);
         x.max(0.).hypot(y.max(0.)) + x.max(y).min(0.) - self.corner
     }
 
-    fn draw(&self, photo: &Thumbnail, canvas: &mut [f32], side: usize) {
+    fn draw(&self, photo: &Thumbnail, canvas: &mut [f32], side: usize, degrees: f32) {
         if photo.width == 0
             || photo.height == 0
             || photo.rgba.len() != photo.width as usize * photo.height as usize * 4
@@ -279,8 +278,16 @@ impl Placed {
         };
         let (crop_x, crop_y) = ((src_w - crop_w) / 2., (src_h - crop_h) / 2.);
         let (step_x, step_y) = (crop_w / self.w as f32, crop_h / self.h as f32);
-        for py in 0..self.h {
-            for px in 0..self.w {
+        // Inverse mapping keeps the paper edge antialiased, without any holes after rotation.
+        // The media worker does this once per cached thumbnail, never on the render thread.
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let (mid_x, mid_y) = (self.w as f32 * 0.5 - 0.5, self.h as f32 * 0.5 - 0.5);
+        let pad = (sin.abs() * self.w.max(self.h) as f32 * 0.5).ceil() as i32;
+        for dy in -pad..self.h + pad {
+            for dx in -pad..self.w + pad {
+                let (x, y) = (dx as f32 - mid_x, dy as f32 - mid_y);
+                let px = cos.mul_add(x, sin * y) + mid_x;
+                let py = cos.mul_add(y, -sin * x) + mid_y;
                 let outline = self.distance(px, py);
                 let cover = (0.5 - outline).clamp(0., 1.);
                 if cover <= 0. {
@@ -291,14 +298,14 @@ impl Placed {
                 if inner > 0. {
                     let color = average(
                         photo,
-                        (crop_x + px as f32 * step_x, crop_y + py as f32 * step_y),
+                        (crop_x + px * step_x, crop_y + py * step_y),
                         (step_x, step_y),
                     );
                     for (p, c) in paint.iter_mut().zip(color) {
                         *p = c.mul_add(inner, *p * (1. - inner));
                     }
                 }
-                let (cx, cy) = (self.x + px, self.y + py);
+                let (cx, cy) = (self.x + dx, self.y + dy);
                 let (Ok(cx), Ok(cy)) = (usize::try_from(cx), usize::try_from(cy)) else {
                     continue;
                 };
@@ -536,6 +543,27 @@ mod tests {
         assert_eq!(alpha_at(&icon, 48, 30), 255);
         assert_eq!(alpha_at(&icon, 4, 30), 0);
         assert_eq!(alpha_at(&icon, 92, 30), 0);
+    }
+
+    #[test]
+    fn photo_and_type_previews_stay_inside_the_glass_folder() {
+        for n in [16_u32, 24, 40, 56, 96, 128, 192, 256] {
+            let s = type_side(n).unwrap();
+            let sheets = [
+                compose(&[solid(15, 12, [10, 20, 30])], n).unwrap(),
+                compose(&[solid(9, 13, [0; 3]), solid(7, 9, [20; 3])], n).unwrap(),
+                compose_type(&solid(s, s, [1, 2, 3]), n).unwrap(),
+            ];
+            for sheet in sheets {
+                for y in 0..n {
+                    for x in 0..n {
+                        if x < n / 10 || x >= n - n / 10 || y < n / 8 || y >= n - n / 7 {
+                            assert_eq!(alpha_at(&sheet, x, y), 0, "size {n}, pixel ({x}, {y})");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

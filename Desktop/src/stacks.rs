@@ -136,7 +136,7 @@ impl Desktop {
                     .absolute()
                     .top(px(s * 0.09))
                     .left(px(s * 0.09))
-                    .child(picture(self.folder_icon.clone(), s * 0.82)),
+                    .child(picture(self.layout.folder_image(path), s * 0.82)),
             );
         }
         for (i, (e, dir)) in entries.iter().enumerate().rev() {
@@ -146,7 +146,7 @@ impl Desktop {
                 [(0.13, 0.23, 0.74), (0.08, 0.12, 0.68), (0.28, 0.04, 0.64)][i]
             };
             let image = if *dir {
-                picture(self.folder_icon.clone(), s * k)
+                picture(self.layout.folder_image(&e.path), s * k)
             } else {
                 self.art(&e.path, s * k)
             };
@@ -395,7 +395,7 @@ impl Desktop {
             };
             let size = if grid { 46. } else { 23. };
             let art = if dir {
-                picture(self.folder_icon.clone(), size)
+                picture(self.layout.folder_image(&target), size)
             } else {
                 self.art(&e.path, size)
             };

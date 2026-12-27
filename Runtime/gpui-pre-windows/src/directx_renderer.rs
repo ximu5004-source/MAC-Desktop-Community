@@ -75,7 +75,7 @@ pub(crate) struct DirectXRenderer {
     pipelines: DirectXRenderPipelines,
     direct_composition: Option<DirectComposition>,
     font_info: &'static FontInfo,
-    pub(crate) surface_radius: f32,
+    surface_radius: f32,
     /// Arke: texture rings other processes share (`gpui::SharedTexture`), opened on this window's
     /// device while frames draw them.
     shared_textures: SharedTextures,
@@ -312,6 +312,16 @@ impl DirectXRenderer {
             height: 1,
             skip_draws: false,
         })
+    }
+
+    /// A normal HWND swap chain ignores alpha. Keep the native frame on
+    /// that fallback path, and let the owner choose a conservative region.
+    pub(crate) fn set_surface_radius(&mut self, radius: f32) -> bool {
+        if !radius.is_finite() || self.direct_composition.is_none() {
+            return false;
+        }
+        self.surface_radius = radius.max(0.0);
+        true
     }
 
     pub(crate) fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
@@ -2776,6 +2786,8 @@ mod dxgi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // gpui::* exports an async test attribute. These are ordinary Rust tests.
+    use core::prelude::v1::test;
     use windows::Win32::Foundation::HMODULE;
 
     /// A software device, so the tests don't depend on this machine's GPU.

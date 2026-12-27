@@ -1,5 +1,5 @@
 use windows::Win32::UI::{
-    Accessibility::{FILTERKEYS, MOUSEKEYS, STICKYKEYS, TOGGLEKEYS},
+    Accessibility::{FILTERKEYS, MOUSEKEYS, TOGGLEKEYS},
     WindowsAndMessaging::*,
 };
 use winreg::{RegKey, enums::*};
@@ -81,11 +81,11 @@ fn registry(id: &str) -> Option<(&'static str, &'static str, bool, bool)> {
         _ => return None,
     })
 }
-fn flag(flags: &mut u32, change: Option<bool>) -> bool {
+fn flag(flags: &mut u32, mask: u32, change: Option<bool>) -> bool {
     if let Some(on) = change {
-        *flags = (*flags & !1) | u32::from(on);
+        *flags = (*flags & !mask) | if on { mask } else { 0 };
     }
-    *flags & 1 != 0
+    *flags & mask != 0
 }
 // Unit and private-desktop tests can exercise the complete settings UI and
 // read back their own writes without changing the logged-in user's preferences.
@@ -97,6 +97,8 @@ pub fn access(id: &str, change: Option<bool>) -> Result<bool> {
     #[cfg(test)]
     {
         if let Some(next) = change {
+            // Validate the id and availability just like a real read.
+            access(id, None)?;
             STAGED.lock().insert(id.to_owned(), next);
             return Ok(next);
         }
@@ -124,21 +126,127 @@ pub fn access(id: &str, change: Option<bool>) -> Result<bool> {
     let persist = SPIF_UPDATEINIFILE | SPIF_SENDCHANGE;
     unsafe {
         macro_rules! keys {
-            ($ty:ty,$read:ident,$write:ident,$($field:tt)+)=>{{
+            ($ty:ty,$read:ident,$write:ident,$mask:expr,$($field:tt)+)=>{{
                 let mut value=<$ty>::default();
                 let len=size_of::<$ty>() as u32;
                 value.cbSize=len;
                 SystemParametersInfoW($read,len,Some((&raw mut value).cast()),Default::default())?;
-                let result=flag(&mut value.$($field)+,change);
+                let result=flag(&mut value.$($field)+,$mask,change);
                 if change.is_some(){SystemParametersInfoW($write,len,Some((&raw mut value).cast()),persist)?;}
                 return Ok(result)
             }}
         }
         let (get, set, ui) = match id {
-            "sticky" => keys!(STICKYKEYS, SPI_GETSTICKYKEYS, SPI_SETSTICKYKEYS, dwFlags.0),
-            "filter" => keys!(FILTERKEYS, SPI_GETFILTERKEYS, SPI_SETFILTERKEYS, dwFlags),
-            "toggle" => keys!(TOGGLEKEYS, SPI_GETTOGGLEKEYS, SPI_SETTOGGLEKEYS, dwFlags),
-            "mousekeys" => keys!(MOUSEKEYS, SPI_GETMOUSEKEYS, SPI_SETMOUSEKEYS, dwFlags),
+            "sticky" | "sticky_hot" | "sticky_twice" | "sticky_cancel" | "sticky_sound"
+            | "sticky_show" | "sticky_confirm" | "sticky_beep" => {
+                use windows::Win32::UI::Accessibility::*;
+                let bit = match id {
+                    "sticky_hot" => SKF_HOTKEYACTIVE,
+                    "sticky_twice" => SKF_TRISTATE,
+                    "sticky_cancel" => SKF_TWOKEYSOFF,
+                    "sticky_sound" => SKF_AUDIBLEFEEDBACK,
+                    "sticky_show" => SKF_INDICATOR,
+                    "sticky_confirm" => SKF_CONFIRMHOTKEY,
+                    "sticky_beep" => SKF_HOTKEYSOUND,
+                    _ => SKF_STICKYKEYSON,
+                };
+                keys!(
+                    STICKYKEYS,
+                    SPI_GETSTICKYKEYS,
+                    SPI_SETSTICKYKEYS,
+                    bit.0,
+                    dwFlags.0
+                )
+            }
+            "filter" | "filter_hot" | "filter_show" | "filter_sound" | "filter_confirm"
+            | "filter_beep" => {
+                let bit = match id {
+                    "filter_hot" => FKF_HOTKEYACTIVE,
+                    "filter_show" => FKF_INDICATOR,
+                    "filter_sound" => FKF_CLICKON,
+                    "filter_confirm" => FKF_CONFIRMHOTKEY,
+                    "filter_beep" => FKF_HOTKEYSOUND,
+                    _ => FKF_FILTERKEYSON,
+                };
+                keys!(
+                    FILTERKEYS,
+                    SPI_GETFILTERKEYS,
+                    SPI_SETFILTERKEYS,
+                    bit,
+                    dwFlags
+                )
+            }
+            "toggle" | "toggle_hot" | "toggle_confirm" | "toggle_beep" => {
+                let bit = match id {
+                    "toggle_hot" => TKF_HOTKEYACTIVE,
+                    "toggle_confirm" => TKF_CONFIRMHOTKEY,
+                    "toggle_beep" => TKF_HOTKEYSOUND,
+                    _ => TKF_TOGGLEKEYSON,
+                };
+                keys!(
+                    TOGGLEKEYS,
+                    SPI_GETTOGGLEKEYS,
+                    SPI_SETTOGGLEKEYS,
+                    bit,
+                    dwFlags
+                )
+            }
+            "mousekeys" | "keys_mod" | "keys_num" | "keys_show" | "keys_hot" => {
+                let bit = match id {
+                    "keys_mod" => MKF_MODIFIERS,
+                    "keys_num" => MKF_REPLACENUMBERS,
+                    "keys_show" => MKF_INDICATOR,
+                    "keys_hot" => MKF_HOTKEYACTIVE,
+                    _ => MKF_MOUSEKEYSON,
+                };
+                keys!(MOUSEKEYS, SPI_GETMOUSEKEYS, SPI_SETMOUSEKEYS, bit, dwFlags)
+            }
+            "zoom_motion" => {
+                let len = size_of::<ANIMATIONINFO>() as u32;
+                let mut v = ANIMATIONINFO {
+                    cbSize: len,
+                    iMinAnimate: 0,
+                };
+                if let Some(on) = change {
+                    v.iMinAnimate = i32::from(on);
+                    SystemParametersInfoW(
+                        SPI_SETANIMATION,
+                        len,
+                        Some((&raw mut v).cast()),
+                        persist,
+                    )?;
+                }
+                SystemParametersInfoW(
+                    SPI_GETANIMATION,
+                    len,
+                    Some((&raw mut v).cast()),
+                    Default::default(),
+                )?;
+                return Ok(v.iMinAnimate != 0);
+            }
+            "per_window_input" => (
+                SPI_GETTHREADLOCALINPUTSETTINGS,
+                SPI_SETTHREADLOCALINPUTSETTINGS,
+                false,
+            ),
+            "language_bar" => {
+                let mut n = u32::from(change.unwrap_or(false));
+                if change.is_some() {
+                    SystemParametersInfoW(
+                        SPI_SETSYSTEMLANGUAGEBAR,
+                        0,
+                        Some((&raw mut n).cast()),
+                        persist,
+                    )?;
+                }
+                SystemParametersInfoW(
+                    SPI_GETSYSTEMLANGUAGEBAR,
+                    0,
+                    Some((&raw mut n).cast()),
+                    Default::default(),
+                )?;
+                return Ok(n != 0);
+            }
             "swap" => {
                 if let Some(on) = change {
                     SystemParametersInfoW(SPI_SETMOUSEBUTTONSWAP, on.into(), None, persist)?;
@@ -182,6 +290,16 @@ pub fn access(id: &str, change: Option<bool>) -> Result<bool> {
                 )?;
                 return Ok(n == MOUSEWHEEL_ROUTING_MOUSE_POS);
             }
+            "dockmoving" => (SPI_GETDOCKMOVING, SPI_SETDOCKMOVING, false),
+            "snapsizing" => (SPI_GETSNAPSIZING, SPI_SETSNAPSIZING, false),
+            "listmotion" => (
+                SPI_GETLISTBOXSMOOTHSCROLLING,
+                SPI_SETLISTBOXSMOOTHSCROLLING,
+                false,
+            ),
+            "combomotion" => (SPI_GETCOMBOBOXANIMATION, SPI_SETCOMBOBOXANIMATION, false),
+            "menufade" => (SPI_GETMENUFADE, SPI_SETMENUFADE, false),
+            "tipfade" => (SPI_GETTOOLTIPFADE, SPI_SETTOOLTIPFADE, false),
             "dragwindow" => (SPI_GETDRAGFULLWINDOWS, SPI_SETDRAGFULLWINDOWS, true),
             "menumotion" => (SPI_GETMENUANIMATION, SPI_SETMENUANIMATION, false),
             "tipmotion" => (SPI_GETTOOLTIPANIMATION, SPI_SETTOOLTIPANIMATION, false),
@@ -229,13 +347,26 @@ mod tests {
     #[test]
     fn accessibility_preserves_other_options() {
         let mut flags = 0b10110;
-        assert!(super::flag(&mut flags, Some(true)));
+        assert!(super::flag(&mut flags, 1, Some(true)));
         assert_eq!(flags, 0b10111);
-        assert!(!super::flag(&mut flags, Some(false)));
+        assert!(!super::flag(&mut flags, 1, Some(false)));
         assert_eq!(flags, 0b10110);
     }
     #[test]
     fn unknown_names_are_not_registry_paths() {
         assert!(super::access("unlisted", None).is_err());
+        assert!(super::access("unlisted", Some(true)).is_err());
+    }
+    #[test]
+    fn secondary_options_never_change_the_main_enable_bit() {
+        for mask in [4, 8, 16, 32, 64, 128, 256] {
+            for mut before in [u32::MAX, 0, 0x30000001, 0xcc] {
+                let old = before;
+                assert!(super::flag(&mut before, mask, Some(true)));
+                assert_eq!(before, old | mask);
+                assert!(!super::flag(&mut before, mask, Some(false)));
+                assert_eq!(before, old & !mask);
+            }
+        }
     }
 }

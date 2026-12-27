@@ -160,30 +160,7 @@ fn current_profile(src: Source) -> Option<String> {
             .into_owned(),
     )
 }
-pub fn profile(src: Source, name: &str) -> R<()> {
-    check(src)?;
-    if Path::new(name).file_name().is_none_or(|n| n != name)
-        || !monitor_profile(&color_dir()?.join(name))
-    {
-        return Err("色彩配置文件已更改".into());
-    }
-    let profile = HSTRING::from(name);
-    let scope = WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER;
-    unsafe {
-        ColorProfileSetDisplayDefaultAssociation(
-            scope,
-            &profile,
-            CPT_ICC,
-            CPST_STANDARD_DISPLAY_COLOR_MODE,
-            src.adapter,
-            src.id,
-        )
-        .or_else(|_| {
-            ColorProfileAddDisplayAssociation(scope, &profile, src.adapter, src.id, true, false)
-        })
-        .map_err(err)
-    }
-}
+pub mod profiles;
 pub fn read(p: Pane, device: Option<[u16; 32]>, s: &mut Sheet) -> R<()> {
     if p == Pane::Graphics {
         s.note = "为桌面应用选择图形处理器。实际使用的显卡由驱动和应用共同决定。".into();
@@ -284,32 +261,7 @@ pub fn read(p: Pane, device: Option<[u16; 32]>, s: &mut Sheet) -> R<()> {
             s.add(line("缩放与方向", "").button("调整", Op::Pane(Pane::Scale)));
             s.add(line("色彩管理", "").button("查看", Op::Pane(Pane::Color)));
         }
-        Pane::Color => {
-            let current = current_profile(src);
-            s.head(line(
-                "当前 ICC 配置",
-                current.as_deref().unwrap_or("由显示驱动管理"),
-            ));
-            s.note =
-                "显示已安装的 RGB 显示器配置。选择与显示器匹配的配置，HDR 校准使用单独的配置。"
-                    .into();
-            for entry in std::fs::read_dir(color_dir()?).map_err(err)?.flatten() {
-                if monitor_profile(&entry.path()) {
-                    let name = entry.file_name().to_string_lossy().into_owned();
-                    s.add(
-                        if current
-                            .as_ref()
-                            .is_some_and(|x| x.eq_ignore_ascii_case(&name))
-                        {
-                            line(name, "正在使用")
-                        } else {
-                            line(&name, "ICC 显示器配置").button("设为默认", Op::Profile(src, name))
-                        },
-                    );
-                }
-            }
-            s.empty = "没有找到可用的显示器色彩配置";
-        }
+        Pane::Color => profiles::read(src, s)?,
         _ => {}
     }
     Ok(())

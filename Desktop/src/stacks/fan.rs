@@ -150,7 +150,7 @@ impl Desktop {
             let (bend, rise) = position((row + 1.) * k - 1., bend_limit);
             let size = 48. * (0.62 + 0.38 * k);
             let art = if dir {
-                picture(self.folder_icon.clone(), size)
+                picture(self.layout.folder_image(&entry.path), size)
             } else {
                 self.art(&entry.path, size)
             };

@@ -1,4 +1,5 @@
 use super::*;
+mod placement;
 use crate::display::Mode;
 
 fn orient(modes: &mut [Mode], orientation: u32) {
@@ -187,8 +188,10 @@ impl Desktop {
     }
 
     fn monitor_picker(&self, current: Mode, cx: &Context<Self>) -> Div {
-        let screens: Vec<_> = self.monitors.iter().map(|m| m.screen).collect();
-        let count: usize = self.monitors.iter().map(|m| m.copies).sum();
+        let planned = self.hardware.screen_plan.as_ref();
+        let screens: Vec<_> = planned
+            .map(|p| p.screens.clone())
+            .unwrap_or_else(|| self.monitors.iter().map(|m| m.screen).collect());
         let host = display::desktop_monitor(&self.monitors, self.layout.desktop_display.as_deref());
         let mut diagram = div().relative().w(px(328.)).h(px(112.)).flex_none();
         let mut list = settings_group();
@@ -198,7 +201,7 @@ impl Desktop {
             .zip(display::diagram(&screens, 328., 112.))
             .enumerate()
         {
-            let s = monitor.screen;
+            let s = screens[i];
             let active = s.device == current.device;
             let device = s.device;
             let label = if monitor.copies > 1 {
@@ -330,6 +333,9 @@ impl Desktop {
                     }),
             );
         }
+        if let Some(projection) = self.projection_choice(current, cx) {
+            list = list.child(projection);
+        }
         if self.monitors.len() > 1 || self.layout.desktop_display.is_some() {
             let selected = self
                 .monitors
@@ -378,11 +384,17 @@ impl Desktop {
                     .justify_between()
                     .items_center()
                     .child(section("多显示器"))
-                    .child(sub(format!("已连接 {count} 台"))),
+                    .child(self.arrangement_button(current, cx)),
             )
             .child(div().flex().justify_center().py(px(4.)).child(diagram))
-            .child(list)
-            .when(self.monitors.len() > 1, |v| {
+            .when_some(planned, |v, plan| {
+                v.child(self.arrange_rows(plan, current.device, cx))
+                    .child(sub(
+                        "点选屏幕调整位置。预览后如未确认，15 秒后恢复原有排列。",
+                    ))
+            })
+            .when(planned.is_none(), |v| v.child(list))
+            .when(self.monitors.len() > 1 && planned.is_none(), |v| {
                 v.child(sub("点选屏幕以调整显示设置。每块扩展屏都显示顶栏和 Dock。"))
             })
     }
@@ -513,6 +525,9 @@ impl Desktop {
         }
         if self.details.pane.is_none() {
             content = content.child(self.monitor_picker(current, cx));
+            if self.hardware.screen_plan.is_some() {
+                return content;
+            }
         }
         content = content
             .child(section("分辨率与刷新率"))

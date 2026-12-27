@@ -14,6 +14,7 @@ mod fullscreen_notices;
 pub(crate) use fullscreen_notices::{IslandMessage, MessageFrame, demo_frame};
 mod game;
 mod notice_strip;
+pub(crate) use fullscreen::board_covered;
 pub use fullscreen::sync_fullscreen;
 pub(crate) use fullscreen::{dock_obstructed, island_allowed, space_released};
 pub(crate) use game::GameModeWatch;
@@ -424,6 +425,20 @@ pub fn button_pressed() -> bool {
         .iter()
         .any(|key| unsafe { GetAsyncKeyState(key.0 as i32) < 0 })
 }
+// A delayed hover may outlive the original mouse target, e.g. when a
+// screenshot picker maps a topmost surface over the Island. Recheck the
+// actual hit window before showing a passive overlay; never capture input.
+pub(crate) fn hover_still_here(raw: isize) -> bool {
+    let mut cursor = POINT::default();
+    unsafe { GetCursorPos(&mut cursor) }.is_ok() && owns_hover_at(HWND(raw as _), cursor)
+}
+
+fn owns_hover_at(source: HWND, cursor: POINT) -> bool {
+    !source.is_invalid()
+        && unsafe { GetAncestor(WindowFromPoint(cursor), GA_ROOT) } == source
+        && !fullscreen::pointer_reserved(cursor)
+}
+
 pub fn inside_island(raw: isize, height: f32) -> Option<bool> {
     use windows::Win32::{
         Foundation::RECT, Graphics::Gdi::ScreenToClient, UI::HiDpi::GetDpiForWindow,
@@ -501,25 +516,41 @@ fn raise(raw: isize, menu: bool) {
         let flags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOOWNERZORDER;
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, flags | SWP_SHOWWINDOW);
         if !menu {
-            for name in [
-                w!("MAC Desktop Dock"),
-                w!("MAC Desktop Menu"),
-                w!("MAC Desktop Island"),
-            ] {
-                for strip in shell_visibility::matching_by_title(name) {
-                    let _ = SetWindowPos(
-                        strip,
-                        Some(HWND_TOPMOST),
-                        0,
-                        0,
-                        0,
-                        0,
-                        flags | SWP_NOACTIVATE,
-                    );
-                }
-            }
+            raise_companions(h);
         }
         let _ = SetForegroundWindow(h);
+    }
+}
+
+// Raising a popup must not reorder anything on another monitor. In
+// particular, its strip may currently be underneath a capture overlay.
+fn raise_companions(h: HWND) {
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+    unsafe {
+        let here = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        let flags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOOWNERZORDER;
+        for name in [
+            w!("MAC Desktop Dock"),
+            w!("MAC Desktop Menu"),
+            w!("MAC Desktop Island"),
+        ] {
+            for strip in shell_visibility::matching_by_title(name) {
+                if MonitorFromWindow(strip, MONITOR_DEFAULTTONEAREST) != here
+                    || !IsWindowVisible(strip).as_bool()
+                {
+                    continue;
+                }
+                let _ = SetWindowPos(
+                    strip,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    flags | SWP_NOACTIVATE,
+                );
+            }
+        }
     }
 }
 pub fn layer(raw: isize, behind: bool) {

@@ -1,4 +1,4 @@
-# MAC Desktop 1.1.0 许可范围
+# MAC Desktop 1.1.1 许可范围
 
 © 2026 JONA。根目录 [LICENSE](LICENSE) 保留项目的 GNU Affero General Public License 第 3 版。安装包中的对应文件为 LICENSE.txt。各组件按其源码、版权声明和许可文件分别提供。
 
@@ -7,6 +7,7 @@
 | Desktop、DesktopKit 中 JONA 自有且可独立授权的原创代码 | [Desktop/LICENSE](Desktop/LICENSE) 中的 MITNC-1.0。安装目录为 licenses/Desktop/LICENSE。此许可不适用于其他作者的代码、美术、上游库或其他单独授权的材料。 |
 | Arke-Tahoe-Glass/Arke | 基于 Arke v0.15.1。保留 AGPL-3.0-only、NOTICE、TRADEMARK.md 和第三方声明。 |
 | Argus | 基于 v0.9.2。保留 AGPL-3.0-or-later、SOURCE.md 和第三方声明。 |
+| 启动台图标 | JONA 为 MAC UI 绘制的原创作品。1.0.0 原件随包保留在 licenses/MAC-UI/launchpad.svg。 |
 | MAC-UI、存档的 Arke 目录与其资源 | 继续使用各目录和源文件中的原有许可与声明。 |
 | MacTahoe 的文件管理器和设置图标 | 按所附 GPL 第 3 版提供，保留 SVG 源文件、COPYING 和 NOTICE.md。 |
 | Runtime 与构建依赖 | 分别沿用原许可。安装包中的 THIRD-PARTY-NOTICES.txt 汇总桌面构建依赖与安装器说明。 |

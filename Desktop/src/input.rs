@@ -90,7 +90,7 @@ fn mode(activity: Activity) -> Option<bool> {
     )
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-struct Key {
+pub(crate) struct Key {
     lang: u16,
     class: GUID,
     profile: GUID,
@@ -433,6 +433,85 @@ impl Indicator {
 
 pub fn active(profile: &TF_INPUTPROCESSORPROFILE) -> bool {
     profile.dwFlags & TF_IPP_FLAG_ACTIVE != 0
+}
+/// Store only the identity, not a stale layout handle or a COM interface.
+/// The foreground thread resolves and activates the current profile on click.
+pub(crate) struct Source {
+    pub key: Key,
+    pub name: String,
+    pub language: String,
+    pub selected: bool,
+    pub default: Option<Key>,
+}
+fn default_source(profiles: &ITfInputProcessorProfiles, lang: u16) -> Option<Key> {
+    let mut key = Key {
+        lang,
+        ..Default::default()
+    };
+    unsafe {
+        profiles
+            .GetDefaultLanguageProfile(
+                lang,
+                &GUID_TFCAT_TIP_KEYBOARD,
+                &mut key.class,
+                &mut key.profile,
+            )
+            .ok()?;
+    }
+    Some(key)
+}
+pub(crate) fn installed() -> Vec<Source> {
+    let Ok((profiles, manager)) = services() else {
+        return vec![];
+    };
+    let current = active_profile_key(&manager);
+    enabled_profiles(&profiles, &manager)
+        .into_iter()
+        .map(|profile| {
+            let key = Key::from(&profile);
+            Source {
+                name: description(&profiles, &profile).unwrap_or_else(|| language(profile.langid)),
+                language: language(profile.langid),
+                key,
+                selected: current.map_or_else(|| active(&profile), |now| key == now),
+                default: if profile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR {
+                    default_source(&profiles, profile.langid)
+                } else {
+                    None
+                },
+            }
+        })
+        .collect()
+}
+pub(crate) fn choose_source(key: Key) -> Result<TF_INPUTPROCESSORPROFILE, String> {
+    let (profiles, manager) = services().map_err(|e| e.to_string())?;
+    let target = enabled_profiles(&profiles, &manager)
+        .into_iter()
+        .find(|p| Key::from(p) == key)
+        .ok_or("输入法已不可用，请刷新")?;
+    if !cfg!(test) {
+        activate(&profiles, &manager, &target).map_err(|e| e.to_string())?;
+    }
+    Ok(target)
+}
+pub(crate) fn default_for_language(expected: Key, key: Key) -> Result<(), String> {
+    let (profiles, manager) = services().map_err(|e| e.to_string())?;
+    if expected.lang != key.lang
+        || default_source(&profiles, key.lang) != Some(expected)
+        || !enabled_profiles(&profiles, &manager)
+            .iter()
+            .any(|p| p.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR && Key::from(p) == key)
+    {
+        return Err("语言或输入法已更改，请先刷新".into());
+    }
+    if !cfg!(test) {
+        unsafe { profiles.SetDefaultLanguageProfile(key.lang, &key.class, &key.profile) }
+            .map_err(|e| e.to_string())?;
+        if default_source(&profiles, key.lang) != Some(key) {
+            return Err("系统未应用此默认输入法".into());
+        }
+    }
+    Ok(())
 }
 pub fn choices() -> Vec<(String, TF_INPUTPROCESSORPROFILE)> {
     let Ok((profiles, manager)) = services() else {

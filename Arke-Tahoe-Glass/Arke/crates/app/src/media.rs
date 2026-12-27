@@ -545,7 +545,9 @@ const DEVICE_PX: u32 = 384;
 /// kept on disk by an older version isn't shown. 0 was #324's smaller prints; 1 the bigger ones
 /// that videos may show in (#1001); 2 has the type of a file where there is no picture (#2185); 3
 /// has images only Windows decodes, where that type was shown (#2868).
-const FOLDER_PICTURES_LAYOUT: u64 = 3;
+/// The desktop variant uses its own namespace: the Arke 0.15.1 cached prints
+/// have different positions and can stick out above the new glass pocket.
+const FOLDER_PICTURES_LAYOUT: u64 = u64::from_be_bytes(*b"MDglass1");
 
 /// Added to the size in the key of a picture that Windows' thumbnail providers made (not of a
 /// video or music: those have no transparency), above any real file size: up to 0.14.1 a see-through
@@ -3073,6 +3075,21 @@ mod folder_picture_tests {
         // A link may lead to a network share.
         assert!(key(&folder(EntryKind::Link { is_dir: true }, 0x400, 1)).is_none());
         assert!(key(&folder(EntryKind::File, 0, 1)).is_none());
+    }
+
+    #[test]
+    fn glass_folder_preview_does_not_reuse_the_old_print_layout() {
+        let entry = folder(EntryKind::Dir, 0x10, 7);
+        let source =
+            MediaKey::folder_pictures(Path::new(r"C:\glass-cache"), &entry, 96).expect("a folder");
+        let thumb = source.thumb_key();
+        assert_ne!(
+            thumb.size, 3,
+            "an unchanged directory can have a cached 1.1.0 picture"
+        );
+        assert_eq!(thumb.path, source.path);
+        assert_eq!(thumb.modified, source.modified);
+        assert_eq!(thumb.px, 96);
     }
 
     #[test]

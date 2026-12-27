@@ -287,7 +287,7 @@ impl Desktop {
             .and_then(detail::Pane::target)
         {
             Button::new(entry.id, format!("前往{}", pane.title()))
-                .on_click(cx.listener(move |d, _, _, cx| d.open_detail(pane, cx)))
+                .on_click(cx.listener(move |d, _, _, cx| d.open_index_pane(pane, entry.route, cx)))
                 .into_any_element()
         } else if let Some(page) = direct_page(entry.action) {
             let local = entry.action.starts_with("local.");
@@ -304,10 +304,18 @@ impl Desktop {
                     .child(
                         Button::new(
                             SharedString::from(format!("system-{}", entry.id)),
-                            "Windows ↗",
+                            if super::detail::Pane::target(entry.route).is_some() {
+                                "系统选项"
+                            } else {
+                                "Windows ↗"
+                            },
                         )
                         .on_click(cx.listener(move |d, _, w, cx| {
-                            d.dispatch(Action::Open(entry.route.into()), w, cx)
+                            if let Some(pane) = super::detail::Pane::target(entry.route) {
+                                d.open_index_pane(pane, entry.route, cx)
+                            } else {
+                                d.dispatch(Action::Open(entry.route.into()), w, cx)
+                            }
                         })),
                     )
                     .into_any_element()
@@ -561,6 +569,13 @@ mod tests {
                             .is_some()
                 );
             }
+            if item.action == "pane.ms-settings:privacy" && item.route != "ms-settings:privacy" {
+                assert!(
+                    crate::settings_data::permission_name(item.route).is_some(),
+                    "{}",
+                    item.route
+                );
+            }
             if item.action.starts_with("local.") {
                 assert_ne!(item.route, "-");
             }
@@ -569,8 +584,8 @@ mod tests {
             }
         }
         assert_eq!(ids.len(), 1107);
-        assert_eq!(native, 148);
-        assert_eq!(items().iter().filter(|e| e.status() == 4).count(), 44);
+        assert_eq!(native, 279);
+        assert_eq!(items().iter().filter(|e| e.status() == 4).count(), 49);
         assert!(has_match("蓝牙"));
         assert!(has_match("更新历史记录"));
         assert!(has_match("sticky keys"));

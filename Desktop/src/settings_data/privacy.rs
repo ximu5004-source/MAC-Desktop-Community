@@ -20,10 +20,30 @@ fn hello() -> &'static str {
         _ => "暂时无法读取",
     }
 }
+mod recent;
 const PRIVACY: &[(&str, &str, &str)] = &[
     ("位置", "location", "location"),
     ("相机", "webcam", "webcam"),
     ("麦克风", "microphone", "microphone"),
+    (
+        "屏幕截图和录制",
+        "graphicsCaptureProgrammatic",
+        "graphicscaptureprogrammatic",
+    ),
+    (
+        "截图边框",
+        "graphicsCaptureWithoutBorder",
+        "graphicscapturewithoutborder",
+    ),
+    ("通知", "userNotificationListener", "notifications"),
+    ("任务", "userDataTasks", "tasks"),
+    ("消息", "chat", "messaging"),
+    ("电话呼叫", "phoneCall", "phonecalls"),
+    ("音乐库", "musicLibrary", "musiclibrary"),
+    ("下载文件夹", "downloadsFolder", "downloadsfolder"),
+    ("应用诊断", "appDiagnostics", "appdiagnostics"),
+    ("无线电", "radios", "radios"),
+    ("眼动跟踪", "gazeInput", "eyetracker"),
     ("账户信息", "userAccountInformation", "accountinfo"),
     ("联系人", "contacts", "contacts"),
     ("日历", "appointments", "calendar"),
@@ -34,15 +54,25 @@ const PRIVACY: &[(&str, &str, &str)] = &[
     ("视频", "videosLibrary", "videos"),
     ("文件系统", "broadFileSystemAccess", "broadfilesystemaccess"),
 ];
+pub(super) fn focus(route: &str) -> Option<&'static str> {
+    let id = route.strip_prefix("ms-settings:privacy-")?;
+    PRIVACY
+        .iter()
+        .find(|(_, _, page)| *page == id)
+        .map(|(label, _, _)| *label)
+}
+
 fn permissions(s: &mut Sheet) {
-    s.note = "显示当前账户记录的应用权限。设备策略和各应用的单独授权可能进一步限制访问。".into();
+    let now = chrono::Utc::now().timestamp();
+    s.note = "显示当前账户的权限记录。最近 7 天仅列出 Windows 留有时间的应用，每个应用显示最近一次。组织策略和单独授权可能影响实际权限。".into();
     for &(label, name, page) in PRIVACY {
         let root = format!(
             r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\{name}"
         );
-        let value = cu()
-            .open_subkey(root)
-            .and_then(|k| k.get_value::<String, _>("Value"))
+        let key = cu().open_subkey(root).ok();
+        let value = key
+            .as_ref()
+            .and_then(|k| k.get_value::<String, _>("Value").ok())
             .unwrap_or_default();
         let status = match value.as_str() {
             "Allow" => "允许",
@@ -50,13 +80,22 @@ fn permissions(s: &mut Sheet) {
             "Prompt" => "使用时询问",
             _ => "系统默认或由策略管理",
         };
-        s.add(line(label, status).button(
+        let history = key
+            .as_ref()
+            .map(|k| recent::read(k, now))
+            .unwrap_or_default();
+        let note = match history.first() {
+            Some((_, last)) => format!("{status}  ·  最近 {last}"),
+            None => format!("{status}  ·  暂无近期记录"),
+        };
+        let mut row = line(label, note).button(
             "管理权限 ↗",
             Op::External(format!("ms-settings:privacy-{page}")),
-        ))
+        );
+        row.history = history;
+        s.add(row)
     }
 }
-
 fn health(s: &mut Sheet) {
     for (label, kind) in [
         ("防病毒", WSC_SECURITY_PROVIDER_ANTIVIRUS),
@@ -181,13 +220,25 @@ pub fn read(p: Pane, s: &mut Sheet) -> R<()> {
             let user = std::env::var("USERNAME").unwrap_or_default();
             let domain = std::env::var("USERDOMAIN").unwrap_or_default();
             let profile = std::env::var("USERPROFILE").unwrap_or_default();
-            s.head(line("当前账户", user).button("登录选项", Op::Pane(SignIn)));
+            s.head(
+                line("当前账户", &user)
+                    .button("复制名称", Op::Clipboard(user.clone()))
+                    .button("登录选项", Op::Pane(SignIn)),
+            );
             s.add(line("账户所属计算机或域", domain));
             if !profile.is_empty() {
-                s.add(line("用户文件夹", &profile).button("打开", Op::External(profile)))
+                s.add(
+                    line("用户文件夹", &profile)
+                        .button("复制路径", Op::Clipboard(profile.clone()))
+                        .button("打开", Op::External(profile)),
+                )
             }
             s.add(
-                line("更改账户资料和头像", "").button("账户管理 ↗", Op::External(p.route().into())),
+                line(
+                    "Windows 账户资料与登录头像",
+                    "影响 Windows 登录界面和其他应用",
+                )
+                .button("账户管理 ↗", Op::External(p.route().into())),
             );
         }
         SignIn => {

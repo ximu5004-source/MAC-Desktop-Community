@@ -19,7 +19,7 @@ $build = Split-Path -Parent $Payload
 $include = Join-Path $build 'remove-files.nsh'
 if (!(Test-Path -LiteralPath $include -PathType Leaf)) { throw '需要打包步骤生成的卸载清单' }
 $files = @(Get-ChildItem -LiteralPath $Payload -File -Recurse)
-foreach ($name in 'arke.exe','argus.exe','portable.txt','MacTahoe/COPYING','licenses/Arke/NOTICE','licenses/Argus/SOURCE.md') {
+foreach ($name in 'arke.exe','argus.exe','portable.txt','MacTahoe/COPYING','MacTahoe/file-manager.svg','MacTahoe/preferences-system.svg','licenses/MAC-UI/launchpad.svg','licenses/Arke/NOTICE','licenses/Argus/SOURCE.md') {
     if (!(Test-Path -LiteralPath (Join-Path $Payload $name) -PathType Leaf)) { throw "构建缺少 $name" }
 }
 

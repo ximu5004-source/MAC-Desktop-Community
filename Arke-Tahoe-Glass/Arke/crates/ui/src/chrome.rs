@@ -181,8 +181,29 @@ fn handle(edge: ResizeEdge, part: usize) -> gpui::Stateful<gpui::Div> {
         )
 }
 
-/// Windows resizes the window by its own border.
+/// Windows still owns resize hit testing. Paint a faint inner edge for
+/// overlapping sheets, without adding a frame HWND or a mouse target.
 #[cfg(windows)]
-pub const fn resize_frame(_window: &gpui::Window) -> Option<gpui::AnyElement> {
-    None
+pub fn resize_frame(window: &gpui::Window) -> Option<gpui::AnyElement> {
+    use gpui::prelude::*;
+    if window.is_maximized() || window.is_fullscreen() {
+        return None;
+    }
+    let scale = window.scale_factor();
+    let radius = gpui::px((f32::from(crate::theme::r_sheet()) * scale).round() / scale);
+    let tint = match (crate::theme::is_dark(), window.is_window_active()) {
+        (true, true) => 0xffffff28,
+        (true, false) => 0xffffff1b,
+        (false, true) => 0x15224035,
+        (false, false) => 0x15224022,
+    };
+    Some(
+        gpui::div()
+            .absolute()
+            .inset_0()
+            .rounded(radius)
+            .border(gpui::px(1. / scale))
+            .border_color(gpui::rgba(tint))
+            .into_any_element(),
+    )
 }

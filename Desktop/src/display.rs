@@ -1,4 +1,7 @@
+mod placement;
+pub use placement::projection::Projection;
 mod screens;
+pub use placement::{Align, Arrangement, Side};
 pub use screens::*;
 use std::time::{Duration, Instant};
 use windows::{
@@ -178,9 +181,14 @@ impl Mode {
         }
     }
 }
+enum TrialChange {
+    Mode { old: Mode, proposed: Mode },
+    Layout(Box<placement::Preview>),
+    Projection(Box<placement::projection::Projected>),
+}
+
 pub struct Trial {
-    old: Mode,
-    pub proposed: Mode,
+    change: TrialChange,
     expires: Instant,
     finished: bool,
 }
@@ -192,12 +200,42 @@ impl Trial {
         }
         proposed.apply(CDS_TEST)?;
         proposed.apply(CDS_TYPE(0))?;
-        Ok(Self {
-            old,
-            proposed,
+        Ok(Self::new(TrialChange::Mode { old, proposed }))
+    }
+    pub fn arrange(plan: Arrangement) -> Result<Self, String> {
+        let preview = placement::Preview::begin(plan)?;
+        Ok(Self::new(TrialChange::Layout(Box::new(preview))))
+    }
+    pub fn project(from: Projection, to: Projection) -> Result<Self, String> {
+        let preview = placement::projection::Projected::start(from, to)?;
+        Ok(Self::new(TrialChange::Projection(Box::new(preview))))
+    }
+    fn new(change: TrialChange) -> Self {
+        Self {
+            change,
             expires: Instant::now() + Duration::from_secs(15),
             finished: false,
-        })
+        }
+    }
+    pub fn label(&self) -> String {
+        match &self.change {
+            TrialChange::Mode { proposed, .. } => proposed.label(),
+            TrialChange::Projection(preview) => preview.label(),
+            TrialChange::Layout(_) => "显示器的排列与主屏位置已临时更改".into(),
+        }
+    }
+    fn apply(&self, keep: bool) -> Result<(), String> {
+        match &self.change {
+            TrialChange::Mode { old, proposed } => {
+                if keep {
+                    proposed.apply(CDS_UPDATEREGISTRY)
+                } else {
+                    old.apply(CDS_TYPE(0))
+                }
+            }
+            TrialChange::Layout(preview) => preview.end(keep),
+            TrialChange::Projection(preview) => preview.finish(keep),
+        }
     }
     pub fn remaining(&self) -> u64 {
         self.expires
@@ -206,11 +244,7 @@ impl Trial {
             .ceil() as u64
     }
     pub fn finish(&mut self, keep: bool) -> Result<(), String> {
-        if keep && Instant::now() < self.expires {
-            self.proposed.apply(CDS_UPDATEREGISTRY)?
-        } else {
-            self.old.apply(CDS_TYPE(0))?
-        }
+        self.apply(keep && Instant::now() < self.expires)?;
         self.finished = true;
         Ok(())
     }
@@ -218,7 +252,7 @@ impl Trial {
 impl Drop for Trial {
     fn drop(&mut self) {
         if !self.finished {
-            let _ = self.old.apply(CDS_TYPE(0));
+            let _ = self.apply(false);
         }
     }
 }

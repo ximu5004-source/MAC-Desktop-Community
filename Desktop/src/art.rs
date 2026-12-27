@@ -4,9 +4,12 @@ use gpui::{RenderImage, *};
 use std::sync::Arc;
 mod cache;
 pub(crate) mod folder;
+pub(crate) mod portrait;
 mod workers;
 pub use cache::IconCache;
 pub(crate) use workers::{Queue, ResultQueue};
+#[cfg(test)]
+mod release_icons;
 mod system_icons;
 pub use system_icons::SystemIcon;
 pub type Picture = Arc<RenderImage>;
@@ -121,6 +124,13 @@ fn contrast_on_plate(image: &mut image::RgbaImage) {
     }
 }
 
+/// Use the same source and rasterizer as the 1.0.0 Dock in all previews.
+pub fn launchpad_icon() -> Picture {
+    vector(include_bytes!(
+        "../../MAC-UI/src/static/icons/launchpad.svg"
+    ))
+}
+
 pub fn vector(bytes: &[u8]) -> Picture {
     let tree = resvg::usvg::Tree::from_data(bytes, &Default::default()).expect("embedded SVG");
     let mut pixmap = resvg::tiny_skia::Pixmap::new(128, 128).unwrap();
@@ -132,7 +142,7 @@ pub fn vector(bytes: &[u8]) -> Picture {
     );
     png(&pixmap.encode_png().unwrap()).unwrap()
 }
-pub fn avatar() -> Option<Picture> {
+fn windows_avatar() -> Option<Picture> {
     use winreg::{RegKey, enums::HKEY_LOCAL_MACHINE};
     let machine = RegKey::predef(HKEY_LOCAL_MACHINE);
     let accounts = machine
@@ -162,7 +172,6 @@ pub fn avatar() -> Option<Picture> {
     None
 }
 pub(crate) fn read_wallpaper(path: &str) -> Option<Picture> {
-    use image::ImageDecoder;
     if let Some(color) = crate::backgrounds::parse_color(path) {
         let [_, r, g, b] = color.to_be_bytes();
         return Some(from_rgba(image::RgbaImage::from_pixel(
@@ -171,6 +180,16 @@ pub(crate) fn read_wallpaper(path: &str) -> Option<Picture> {
             image::Rgba([r, g, b, 255]),
         )));
     }
+    let image = decode_photo(std::path::Path::new(path))?;
+    let image = if image.width() > 3200 || image.height() > 2000 {
+        image.thumbnail(3200, 2000)
+    } else {
+        image
+    };
+    Some(from_rgba(image.into_rgba8()))
+}
+fn decode_photo(path: &std::path::Path) -> Option<image::DynamicImage> {
+    use image::ImageDecoder;
     let file = std::fs::File::open(path).ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() > 128 << 20 {
@@ -197,12 +216,7 @@ pub(crate) fn read_wallpaper(path: &str) -> Option<Picture> {
     if image.width() == 0 || image.height() == 0 {
         return None;
     }
-    let image = if image.width() > 3200 || image.height() > 2000 {
-        image.thumbnail(3200, 2000)
-    } else {
-        image
-    };
-    Some(from_rgba(image.into_rgba8()))
+    Some(image)
 }
 
 pub(crate) fn wallpaper_placeholder() -> Picture {

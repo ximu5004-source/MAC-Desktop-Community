@@ -39,11 +39,38 @@ pub struct State {
     pub failed: bool,
     pub month: i32,
     second: u64,
+    deferred_clock: bool,
     appearance: appearance::Appearance,
     scroll: ScrollHandle,
     pub gallery_source: Option<&'static str>,
 }
+#[cfg(test)]
+mod clock_tests {
+    use super::State;
+    #[test]
+    fn clock_coalesces_covered_frames_without_stalling_on_restore() {
+        let mut state = State::default();
+        assert!(state.clock_due(true, false));
+        for i in 0..720 {
+            assert!(!state.clock_due(i % 6 == 0, true));
+        }
+        assert!(state.clock_due(false, false));
+        assert!(!state.clock_due(false, false));
+        assert!(!state.clock_due(false, true));
+        assert!(!state.clock_due(false, false));
+        assert!(state.clock_due(true, false));
+    }
+}
+
 impl State {
+    // Accumulate one pending tick while occluded, then catch up at the first
+    // sample after uncovering, even if the current second hasn't changed.
+    fn clock_due(&mut self, changed: bool, covered: bool) -> bool {
+        let pending = self.deferred_clock || changed;
+        self.deferred_clock = pending && covered;
+        pending && !covered
+    }
+
     pub fn reset_search(&mut self) {
         self.ticket = self.ticket.wrapping_add(1);
         self.searching = false;
@@ -257,7 +284,24 @@ impl Desktop {
             .map(|(_, r)| placement::EDGE + r[0] + r[2] + placement::GAP)
             .fold(0., f32::max)
     }
-    pub fn tick_widget_clock(&mut self) -> bool {
+    pub fn tick_widget_clock(&mut self, cx: &mut Context<Self>) {
+        let changed = self.clock_changed();
+        if changed && matches!(self.panel, Panel::Widgets | Panel::Calendar) {
+            cx.emit(crate::Redraw::Overlay);
+        }
+        if changed || self.widgets.deferred_clock {
+            let host = crate::display::desktop_monitor(
+                &self.monitors,
+                self.layout.desktop_display.as_deref(),
+            );
+            let covered =
+                !self.preview && host.is_some_and(|s| crate::native::board_covered(s.handle));
+            if self.widgets.clock_due(changed, covered) {
+                self.refresh_board(cx);
+            }
+        }
+    }
+    fn clock_changed(&mut self) -> bool {
         if (self.layout.organizer.widgets["clock"] != true || self.layout.experience.hide_widgets)
             && self.panel != Panel::Widgets
         {

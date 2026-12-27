@@ -1617,6 +1617,124 @@ async fn presentation(handle: WindowHandle<Desktop>, cx: &mut AsyncApp) {
             .unwrap();
         }
     }
+    #[cfg(feature = "visual-tests")]
+    if std::env::var_os("MAC_DESKTOP_CAPTURE_CAP").is_some() {
+        use crate::controls::detail::{ENTRIES, Pane};
+        // Exercise the real worker + settings window without invoking the
+        // mutating controls or handing any paths to other applications.
+        for &(pane, _, _) in ENTRIES {
+            handle
+                .update(cx, |d, _, cx| d.open_detail(pane, cx))
+                .unwrap();
+            let started = Instant::now();
+            loop {
+                wait(30).await;
+                if handle
+                    .update(cx, |d, _, cx| {
+                        let ready = d.details.verify_local_sheet(pane);
+                        if ready {
+                            cx.emit(crate::Redraw::Settings);
+                        }
+                        ready
+                    })
+                    .unwrap()
+                {
+                    break;
+                }
+                assert!(
+                    started.elapsed() < Duration::from_secs(12),
+                    "{pane:?} did not finish loading"
+                );
+            }
+            wait(290).await;
+            settings
+                .update(cx, |_, w, _| {
+                    let frame = w.render_to_image().unwrap();
+                    desktop_kit::test_host::check_frame(w, &frame, "local settings");
+                    // Exercise the render path, but never save sensitive panes.
+                    if matches!(
+                        pane,
+                        Pane::Environment
+                            | Pane::Privacy
+                            | Pane::Processes
+                            | Pane::Printers
+                            | Pane::Wireless
+                            | Pane::Pair
+                            | Pane::Adapters
+                            | Pane::Proxy
+                            | Pane::Vpn
+                            | Pane::SignIn
+                            | Pane::Account
+                            | Pane::Hardware
+                            | Pane::Startup
+                            | Pane::Notifications
+                            | Pane::Graphics
+                    ) {
+                        return;
+                    }
+                    frame
+                        .save(
+                            config()
+                                .parent()
+                                .unwrap()
+                                .join(format!("detail-{pane:?}.png")),
+                        )
+                        .unwrap();
+                })
+                .unwrap();
+        }
+        // Exercise just the editor. This is never a request to apply a layout
+        // on the host display, even on multi-monitor development machines.
+        let draft = handle
+            .update(cx, |d, _, cx| {
+                if d.monitors.len() != 2 || d.monitors.iter().any(|m| m.copies != 1) {
+                    return false;
+                }
+                d.select_page(Page::Display, cx);
+                let screens = d.monitors.iter().map(|m| m.screen).collect::<Vec<_>>();
+                let main = screens.iter().find(|s| s.primary).unwrap().device;
+                let other = screens.iter().find(|s| !s.primary).unwrap().device;
+                d.select_monitor(other, cx);
+                let mut draft = crate::display::Arrangement::new(&screens);
+                draft
+                    .beside(
+                        other,
+                        main,
+                        crate::display::Side::Right,
+                        crate::display::Align::Center,
+                    )
+                    .unwrap();
+                draft.set_primary(other).unwrap();
+                d.hardware.screen_plan = Some(draft);
+                cx.emit(crate::Redraw::Settings);
+                true
+            })
+            .unwrap();
+        if draft {
+            wait(480).await;
+            settings
+                .update(cx, |_, w, _| {
+                    let frame = w.render_to_image().unwrap();
+                    desktop_kit::test_host::check_frame(w, &frame, "screen arrangement");
+                    frame
+                        .save(config().parent().unwrap().join("arrange-draft.png"))
+                        .unwrap();
+                })
+                .unwrap();
+            handle
+                .update(cx, |d, _, _| {
+                    assert!(d.trial.is_none());
+                    assert!(d.hardware.screen_plan.is_some());
+                })
+                .unwrap();
+        }
+        handle
+            .update(cx, |d, _, cx| {
+                d.select_page(Page::General, cx);
+                assert!(d.hardware.screen_plan.is_none());
+            })
+            .unwrap();
+    }
     for (page, id) in [
         (Page::General, "arrange"),
         (Page::Input, "speedup"),

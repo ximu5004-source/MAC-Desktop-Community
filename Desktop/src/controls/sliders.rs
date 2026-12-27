@@ -6,6 +6,7 @@ pub(crate) mod dispatch_test;
 
 enum Track {
     Standard,
+    Disabled,
     Capsule,
     Quick(Rc<Cell<channel::Motion>>),
 }
@@ -653,6 +654,25 @@ impl Desktop {
         .into_any_element()
     }
 }
+pub(super) fn level_track(
+    value: u32,
+    position: Rc<Cell<Option<f32>>>,
+    busy: bool,
+    submit: impl Fn(f32, bool, &mut App) + 'static,
+) -> impl IntoElement {
+    let fraction = position.get().unwrap_or(value as f32 / 100.);
+    track(
+        fraction,
+        position,
+        submit,
+        if busy {
+            Track::Disabled
+        } else {
+            Track::Standard
+        },
+    )
+    .w(px(146.))
+}
 // Keep the continuous thumb position independent of the setting's discrete steps.
 fn track(
     fraction: f32,
@@ -660,12 +680,13 @@ fn track(
     submit: impl Fn(f32, bool, &mut App) + 'static,
     style: Track,
 ) -> impl IntoElement + Styled {
+    let interactive = !matches!(style, Track::Disabled);
     canvas(
         |bounds, w, _| w.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |bounds, hitbox, w, _| {
             let center = bounds.origin.y + bounds.size.height / 2.;
             let inset = match style {
-                Track::Standard => px(9.),
+                Track::Standard | Track::Disabled => px(9.),
                 Track::Capsule => px(0.),
                 Track::Quick(_) => px(10.),
             };
@@ -682,7 +703,7 @@ fn track(
                     position.get().is_some(),
                 );
             }
-            if matches!(style, Track::Standard) {
+            if matches!(style, Track::Standard | Track::Disabled) {
                 let x = left + width * fraction;
                 for (length, color) in [
                     (width, theme::wash_strong()),
@@ -703,6 +724,9 @@ fn track(
                 );
             }
 
+            if !interactive {
+                return;
+            }
             let at = move |x: Pixels| ((x - left) / width).clamp(0., 1.);
             let moving = position.clone();
             let releasing = position.clone();
@@ -746,7 +770,7 @@ fn track(
         },
     )
     .h(theme::scaled_px(24.))
-    .cursor_pointer()
+    .when(interactive, |v| v.cursor_pointer())
 }
 
 #[cfg(test)]

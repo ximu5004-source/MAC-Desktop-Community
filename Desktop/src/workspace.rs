@@ -1667,7 +1667,7 @@ impl Desktop {
                             .gap(px(14.))
                             .p(px(22.))
                             .child(controls::heading("保留此显示设置？"))
-                            .child(trial.proposed.label())
+                            .child(trial.label())
                             .child(format!("{} 秒后自动恢复原有显示模式", trial.remaining()))
                             .child(
                                 div()

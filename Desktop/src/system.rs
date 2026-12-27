@@ -202,7 +202,7 @@ pub fn audio(input: bool, level: Option<u32>, mute: Option<bool>) -> Res<(u32, b
         ))
     }
 }
-fn take_string(p: PWSTR) -> String {
+pub(crate) fn take_string(p: PWSTR) -> String {
     unsafe {
         let value = p.to_string().unwrap_or_default();
         CoTaskMemFree(Some(p.0.cast()));
@@ -348,7 +348,7 @@ impl Setting {
         }
     }
 }
-fn timeout(setting: Setting, change: Option<u32>) -> Res<u32> {
+pub(crate) fn active_scheme() -> Res<windows::core::GUID> {
     unsafe {
         let mut raw = std::ptr::null_mut();
         PowerGetActiveScheme(None, &mut raw).ok()?;
@@ -357,6 +357,12 @@ fn timeout(setting: Setting, change: Option<u32>) -> Res<u32> {
         }
         let scheme = *raw;
         let _ = LocalFree(Some(HLOCAL(raw.cast())));
+        Ok(scheme)
+    }
+}
+fn timeout(setting: Setting, change: Option<u32>) -> Res<u32> {
+    unsafe {
+        let scheme = active_scheme()?;
         use Setting::*;
         let dc = matches!(setting, BatterySleep | BatteryScreenOff | BatteryHibernate);
         let (group, key) = match setting {

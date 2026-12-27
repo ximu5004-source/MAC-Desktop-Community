@@ -464,6 +464,8 @@ pub struct Hardware {
     outputs: HashMap<display::Device, readouts::Output>,
     mode_poll: readouts::Poll,
     active_mode: Option<display::Mode>,
+    pub(crate) screen_plan: Option<display::Arrangement>,
+    reference_screen: Option<display::Device>,
     pub audio: Option<(u32, bool)>,
     pub(super) mic: Option<(u32, bool)>,
     wifi: Option<bool>,
@@ -1014,6 +1016,13 @@ impl Desktop {
                     d.child(self.account_link(cx))
                 })
         }
+        // A deep link or a related pane can originate in another section.
+        // Preserve the original path in Back without highlighting the wrong section.
+        let selected_page = self
+            .details
+            .pane
+            .filter(|_| q.is_empty())
+            .map_or(page, detail::Pane::section);
         let links = PAGES.into_iter().filter(|(p, ..)| pages.contains(p));
         let mut rows = vec![];
         let mut selected = None;
@@ -1032,7 +1041,7 @@ impl Desktop {
                 list = list.child(div().flex_none().h(px(9.)));
                 y += 11.;
             }
-            if p == page {
+            if p == selected_page {
                 selected = Some(rows.len());
             }
             rows.push(y);
@@ -1053,14 +1062,14 @@ impl Desktop {
                         d.justify_center()
                             .tooltip(move |_, cx| cx.new(|_| glass::Tip(title.to_owned())).into())
                     })
-                    .when(page == p, |d| {
+                    .when(selected_page == p, |d| {
                         d.font_weight(FontWeight::SEMIBOLD)
                             .when(active, |s| {
                                 s.bg(theme::signal()).text_color(theme::on_signal())
                             })
                             .when(!active, |s| s.bg(theme::wash_strong()))
                     })
-                    .when(page != p, |d| d.hover(|s| s.bg(theme::wash())))
+                    .when(selected_page != p, |d| d.hover(|s| s.bg(theme::wash())))
                     .on_click(cx.listener(move |d, _, w, cx| d.dispatch(Action::Page(p), w, cx)))
                     .child(visual::page_icon(p, icon, color, 23.))
                     .when(!collapsed, |d| d.child(div().truncate().child(title))),
@@ -1212,8 +1221,27 @@ impl Desktop {
         glass::window_surface(radius, active)
             .size_full()
             .flex()
+            .relative()
             .child(side)
             .child(content)
+            // Paint inside the composited radius, above both panes. No
+            // additional HWND or pointer target to interfere with dragging.
+            .when(radius > 0., |frame| {
+                let tint = match (theme::is_dark(), active) {
+                    (true, true) => 0xffffff28,
+                    (true, false) => 0xffffff1b,
+                    (false, true) => 0x15224035,
+                    (false, false) => 0x15224022,
+                };
+                frame.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(radius))
+                        .border(px(1. / w.scale_factor()))
+                        .border_color(rgba(tint)),
+                )
+            })
             .into_any_element()
     }
     fn page_content(
@@ -1427,11 +1455,9 @@ impl Desktop {
                     }
                     body = body.child(card);
                 }
-                body = body.child(links(
-                    &[
-                        ("应用音量和混音器", "ms-settings:apps-volume"),
-                        ("声音设备属性", "mmsys.cpl"),
-                    ],
+                body = body.child(detail::links(
+                    detail::Pane::Mixer,
+                    detail::Pane::AudioDevices,
                     cx,
                 ));
             }
@@ -1459,7 +1485,8 @@ impl Desktop {
                             .child(self.system_row("speedup", "增强指针精度", cx))
                             .child(self.system_row("wheel", "滚动指针下方的非活动窗口", cx))
                             .child(self.system_row("vanish", "键入时隐藏指针", cx))
-                            .child(link("鼠标属性", "main.cpl", cx)),
+                            .child(detail::navigation(detail::Pane::Pointer, cx))
+                            .child(detail::navigation(detail::Pane::Touchpad, cx)),
                     )
                     .child(visual::input_heading(true))
                     .child(
@@ -1468,8 +1495,8 @@ impl Desktop {
                             .child(self.slider("重复延迟", Delay, cx))
                             .child(self.system_row("cues", "给菜单访问键加下划线", cx))
                             .child(self.system_row("print", "按 Print Screen 打开截图工具", cx))
-                            .child(link("语言和输入法", "ms-settings:regionlanguage", cx))
-                            .child(link("触摸板", "ms-settings:devices-touchpad", cx)),
+                            .child(detail::navigation(detail::Pane::Typing, cx))
+                            .child(detail::navigation(detail::Pane::Languages, cx)),
                     )
                     .child(section("全局快捷键"))
                     .child(self.shortcuts_group(cx));
@@ -1491,27 +1518,19 @@ impl Desktop {
                             .child(self.slider("进入睡眠", BatterySleep, cx))
                             .child(self.slider("进入休眠", BatteryHibernate, cx)),
                     )
-                    .child(links(
-                        &[
-                            ("电池和电源模式", "ms-settings:powersleep"),
-                            ("电源计划和高级选项", "powercfg.cpl"),
-                        ],
-                        cx,
-                    ));
+                    .child(settings_group().child(detail::navigation(detail::Pane::Plans, cx)));
             }
             Storage => {
                 body = body
                     .child(section("磁盘与容量"))
                     .child(self.storage_view(cx))
                     .child(section("存储管理"))
-                    .child(links(
-                        &[
-                            ("磁盘和卷", "ms-settings:disksandvolumes"),
-                            ("存储感知", "ms-settings:storagepolicies"),
-                            ("磁盘管理", "diskmgmt.msc"),
-                        ],
-                        cx,
-                    ));
+                    .child(
+                        settings_group()
+                            .child(detail::navigation(detail::Pane::Volumes, cx))
+                            .child(detail::navigation(detail::Pane::Explorer, cx))
+                            .child(link("存储感知", "ms-settings:storagepolicies", cx)),
+                    );
             }
             Apps => {
                 let mut windows = settings_group();
@@ -1622,6 +1641,27 @@ fn row_separator() -> impl IntoElement {
     .right(px(14.))
     .h(px(1.))
 }
+fn segment(id: &'static str, n: usize, label: &'static str, active: bool) -> Stateful<Div> {
+    div()
+        .id((id, n))
+        .flex()
+        .items_center()
+        .justify_center()
+        .px(px(13.))
+        .min_w(px(52.))
+        .h(px(25.))
+        .rounded(px(7.))
+        .text_size(px(12.))
+        .cursor_pointer()
+        .child(label)
+        .when(active, |s| {
+            s.bg(theme::signal())
+                .text_color(theme::on_signal())
+                .shadow_sm()
+        })
+        .when(!active, |s| s.hover(|h| h.bg(theme::wash())))
+}
+
 pub fn row(title: impl Into<SharedString>, item: impl IntoElement) -> Div {
     row_with_label(
         div().min_w_0().flex_1().truncate().child(title.into()),
@@ -1682,9 +1722,6 @@ fn link(name: &'static str, target: &'static str, cx: &Context<Desktop>) -> AnyE
         .child(name)
         .child(glyph(Icon::External, 15., theme::text_muted()))
         .into_any_element()
-}
-fn links(items: &[(&'static str, &'static str)], cx: &Context<Desktop>) -> Div {
-    settings_group().children(items.iter().map(|&(name, path)| link(name, path, cx)))
 }
 fn settings_group() -> Div {
     group()

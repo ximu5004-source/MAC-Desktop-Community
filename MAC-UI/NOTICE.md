@@ -2,6 +2,14 @@
 
 MAC UI customizations © 2026 JONA. Author and publisher credit: JONA.
 
+## Original artwork
+
+The Launchpad icon (`src/static/icons/launchpad.svg`) was drawn by JONA for MAC UI.
+MAC Desktop uses JONA’s original artwork from version 1.0.0. The upstream project
+credits below apply to the software and do not describe the origin of this icon.
+
+## MAC UI software
+
 This is a modified distribution of [Seelen UI](https://github.com/eythaann/Seelen-UI), originally developed by eythaann
 and the Seelen UI contributors. Their copyrights, notices and third-party licenses remain applicable. The project
 remains licensed under **AGPL-3.0-or-later**; see [LICENSE](LICENSE). JONA is not represented as the author of the

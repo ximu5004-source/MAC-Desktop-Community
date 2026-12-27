@@ -227,6 +227,21 @@ pub fn minimize_if_front(active: isize, cx: &mut Context<Desktop>) -> bool {
         })
         .unwrap_or(false)
 }
+// GPUI's settings window belongs to the shell process but participates in
+// ordinary maximize/restore, unlike the wallpaper, bar and popup surfaces.
+thread_local! {
+    static SETTINGS_HWND: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+
+pub(crate) fn is_settings_window(raw: isize) -> bool {
+    raw != 0 && SETTINGS_HWND.get() == raw
+}
+
+fn needs_settings_frame(raw: isize) -> bool {
+    use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::IsIconic};
+    raw == 0 || !unsafe { IsIconic(HWND(raw as _)).as_bool() }
+}
+
 pub struct SettingsWindow {
     desktop: Entity<Desktop>,
     corners: frame::WindowCorners,
@@ -263,6 +278,7 @@ impl Desktop {
         cx.emit(Redraw::Settings);
     }
     pub(crate) fn restore_search(&mut self, page: Page, query: String, cx: &mut Context<Self>) {
+        self.hardware.screen_plan = None;
         self.dragging_slider.reset();
         self.page = page;
         self.hardware.search_page = Page::search_page(&query);
@@ -322,14 +338,25 @@ impl Desktop {
             let opened = cx.open_window(options, move |w, cx| {
                 w.set_window_title("MAC Desktop 设置");
                 cx.new(|cx| {
-                    cx.observe(&state, |_, _, cx| cx.notify()).detach();
-                    cx.subscribe(&state, |_, _, change: &Redraw, cx| {
-                        if *change == Redraw::Settings {
+                    let raw = shell::hwnd(w).map_or(0, |h| h.0 as isize);
+                    SETTINGS_HWND.set(raw);
+                    cx.observe(&state, move |_, _, cx| {
+                        if needs_settings_frame(raw) {
+                            cx.notify();
+                        }
+                    })
+                    .detach();
+                    cx.subscribe(&state, move |_, _, change: &Redraw, cx| {
+                        if *change == Redraw::Settings && needs_settings_frame(raw) {
                             cx.notify();
                         }
                     })
                     .detach();
                     cx.observe_window_activation(w, |this: &mut SettingsWindow, w, cx| {
+                        if w.is_window_active() {
+                            // Include any model changes accumulated while minimized.
+                            cx.notify();
+                        }
                         this.desktop.update(cx, |d, cx| {
                             if w.is_window_active()
                                 && d.visible_settings_page(cx) == Some(Page::General)
@@ -352,12 +379,15 @@ impl Desktop {
                         });
                     })
                     .detach();
-                    let raw = shell::hwnd(w).map_or(0, |h| h.0 as isize);
                     cx.on_release(move |this: &mut SettingsWindow, cx| {
+                        if is_settings_window(raw) {
+                            SETTINGS_HWND.set(0);
+                        }
                         glass::clear(raw);
                         this.desktop.update(cx, |d, cx| {
                             d.dragging_slider.reset();
                             d.cancel_settings_password();
+                            d.hardware.screen_plan = None;
                             d.details.reset();
                             if d.trial.is_some() {
                                 d.end_trial(false, cx);

@@ -19,6 +19,7 @@ pub(crate) struct Inventory {
     scans: u32,
     longest_us: u128,
     checks: u32,
+    longest_check_us: u128,
     file_windows: Vec<isize>,
     pub(crate) transfer: Option<desktop_kit::transfer::TransferState>,
 }
@@ -55,11 +56,12 @@ impl Inventory {
         std::mem::take(&mut self.stage)
     }
 
-    pub(crate) fn take_counts(&mut self) -> (u32, u32, u128) {
+    pub(crate) fn take_counts(&mut self) -> (u32, u32, u128, u128) {
         (
             std::mem::take(&mut self.scans),
             std::mem::take(&mut self.checks),
             std::mem::take(&mut self.longest_us),
+            std::mem::take(&mut self.longest_check_us),
         )
     }
 }
@@ -112,7 +114,12 @@ impl Desktop {
             return;
         }
         self.inventory.checks += 1;
+        let start = Instant::now();
         native::sync_fullscreen(self, cx);
+        self.inventory.longest_check_us = self
+            .inventory
+            .longest_check_us
+            .max(start.elapsed().as_micros());
     }
 
     pub(super) fn apply_inventory(&mut self, next: Vec<Task>, cx: &mut Context<Self>) {
@@ -244,8 +251,8 @@ mod tests {
         assert_eq!(watch.finish(Duration::from_millis(25)), Scan::Reread);
         assert!(watch.request());
         assert_eq!(watch.finish(Duration::from_millis(3)), Scan::Reading);
-        assert_eq!(watch.take_counts(), (2, 0, 25_000));
-        assert_eq!(watch.take_counts(), (0, 0, 0));
+        assert_eq!(watch.take_counts(), (2, 0, 25_000, 0));
+        assert_eq!(watch.take_counts(), (0, 0, 0, 0));
     }
 
     #[test]
