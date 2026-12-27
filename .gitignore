@@ -3,6 +3,13 @@
 !/.gitattributes
 !/README.md
 !/Desktop/
+!/DesktopKit/
+!/Runtime/
+!/tools/
+!/docs/
+!/Cargo.lock
+!/Cargo.toml
+!/rust-toolchain.toml
 !/Arke/
 !/Arke-Tahoe-Glass/
 !/Argus/

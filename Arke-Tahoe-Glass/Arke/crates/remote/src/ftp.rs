@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! FTP client: the part of RFC 959 and its usual extensions that a file manager needs, on plain
 //! sockets. No encryption: the user is told before the first connection that the password and the
 //! contents are not (see [`Login::check`]).
@@ -7,8 +11,9 @@
 //! a router announces its private one, and a hostile one could name a third host).
 //!
 //! Folders are read with MLSD when the server has it (FEAT), else LIST in the Unix and the DOS
-//! layouts ([`listing`]). Names are UTF-8 when valid, else GBK, and are written back the way they
-//! were read ([`Session::wire`]).
+//! layouts ([`listing`]). Names are UTF-8 when valid, else in the encoding of the system's
+//! language or GBK ([`choose_encoding`]), and are written back the way they were read
+//! ([`Session::wire`]).
 //!
 //! What a server says never reaches a command or a path unchecked: names with a CR, LF, NUL, `/` or
 //! `\` are left out of listings, a path with `..` is refused, and replies and listings are read
@@ -19,11 +24,12 @@ mod listing;
 
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use arke_core::{Entry, EntryKind};
+use encoding_rs::Encoding;
 use parking_lot::Mutex;
 
 use self::listing::{Item, Kind};
@@ -192,6 +198,50 @@ fn check(reply: Reply, ok: &[u16], unknown: Unknown) -> RemoteResult<Reply> {
     }
 }
 
+/// What a reply to a command that asks about one item says about whether it is there.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Verdict {
+    /// The command's success code: it is.
+    Found,
+    /// 450, 550, 551 (RFC 959: the file is unavailable or unknown): it isn't.
+    Missing,
+    /// Another refusal (500 to 504: not understood, not in this form, not implemented; 553 and
+    /// the like): nothing is said about the item.
+    Unsure,
+}
+
+/// `reply` read as an answer to "is it there?"; `found` are the codes that say it is. A server
+/// that is closing or wants a sign-in, or an unexpected reply, is an error, not an answer.
+fn verdict(reply: &Reply, found: &[u16]) -> RemoteResult<Verdict> {
+    match reply.code {
+        code if found.contains(&code) => Ok(Verdict::Found),
+        450 | 550 | 551 => Ok(Verdict::Missing),
+        code if code / 100 == 5 && code != 530 => Ok(Verdict::Unsure),
+        _ => Err(failure(reply, Unknown::Server)),
+    }
+}
+
+/// The item an MLST reply (RFC 3659: the facts of one item in the line after the first) is about
+/// `arg`. Only a line whose name is the last part of `arg` counts, so a server that gives the
+/// listing of the folder, or the facts of something else, does not make a missing item exist.
+fn mlst_item(reply: &Reply, arg: &[u8]) -> Option<Item> {
+    let last = |name: &[u8]| -> Vec<u8> {
+        let trimmed = name.strip_suffix(b"/").unwrap_or(name);
+        let at = trimmed
+            .iter()
+            .rposition(|b| *b == b'/')
+            .map_or(0, |at| at + 1);
+        trimmed[at..].to_vec()
+    };
+    let wanted = last(arg);
+    reply
+        .lines
+        .iter()
+        .skip(1)
+        .filter_map(|line| listing::parse_mlsd(line.strip_prefix(' ').unwrap_or(line).as_bytes()))
+        .find(|item| last(&item.name) == wanted)
+}
+
 /// The code of a reply's first (or last) line, and whether more lines follow (`NNN-`).
 fn status_of(line: &[u8]) -> Option<(u16, bool)> {
     let digits = line.get(..3)?;
@@ -274,31 +324,54 @@ fn is_plain(name: &str) -> bool {
     crate::hub::plain_name(name) && !name.contains(['\r', '\n'])
 }
 
-/// A name as the server sent it: UTF-8 when it is, else GBK; whether it was GBK says so.
-fn decode_name(bytes: &[u8]) -> (String, bool) {
+/// A name as the server sent it: UTF-8 when it is, else in `encoding`, else as readable as it can
+/// be.
+fn decode_name(bytes: &[u8], encoding: Option<&'static Encoding>) -> String {
     if let Ok(text) = std::str::from_utf8(bytes) {
-        return (text.to_owned(), false);
+        return text.to_owned();
     }
-    let (text, had_errors) = encoding_rs::GBK.decode_without_bom_handling(bytes);
-    if had_errors {
-        (lossy(bytes), false)
-    } else {
-        (text.into_owned(), true)
+    match encoding.map(|encoding| encoding.decode_without_bom_handling(bytes)) {
+        Some((text, false)) => text.into_owned(),
+        _ => lossy(bytes),
     }
 }
 
-/// An absolute path as the bytes of a command, UTF-8 or GBK. Nothing that is not a path gets
-/// through: no line end or NUL, no `..`, nothing relative (which a server would take from its own
-/// working folder, or for an option when it starts with a `-`).
-fn encode_path(path: &str, gbk: bool) -> RemoteResult<Vec<u8>> {
+/// The one of `candidates` that reads most of `names` (those that aren't UTF-8), the first of
+/// equals; `None` when none reads any. A single-byte code page takes nearly any bytes, but those
+/// it has no letter for come out as C1 controls, which is not reading them.
+fn choose_encoding(
+    names: &[&[u8]],
+    candidates: [Option<&'static Encoding>; 2],
+) -> Option<&'static Encoding> {
+    let reads = |name: &[u8], encoding: &'static Encoding| {
+        let (text, had_errors) = encoding.decode_without_bom_handling(name);
+        !had_errors && !text.chars().any(|c| matches!(c, '\u{80}'..='\u{9f}'))
+    };
+    let mut best = None;
+    let mut most = 0;
+    for encoding in candidates.into_iter().flatten() {
+        let count = names.iter().filter(|name| reads(name, encoding)).count();
+        if count > most {
+            (best, most) = (Some(encoding), count);
+        }
+    }
+    best
+}
+
+/// An absolute path as the bytes of a command, in UTF-8 or in `encoding`. Nothing that is not a
+/// path gets through: no line end or NUL, no `..`, nothing relative (which a server would take
+/// from its own working folder, or for an option when it starts with a `-`).
+fn encode_path(path: &str, encoding: Option<&'static Encoding>) -> RemoteResult<Vec<u8>> {
     if !path.starts_with('/')
         || path.split('/').any(|part| part == "..")
         || path.contains(['\r', '\n', '\0'])
     {
         return Err(RemoteError::Server("invalid characters in a name".into()));
     }
-    if gbk && !path.is_ascii() {
-        let (bytes, _, unmappable) = encoding_rs::GBK.encode(path);
+    if let Some(encoding) = encoding
+        && !path.is_ascii()
+    {
+        let (bytes, _, unmappable) = encoding.encode(path);
         if unmappable {
             return Err(RemoteError::Server(
                 "the server can't take this name in its encoding".into(),
@@ -334,6 +407,69 @@ fn lost(err: &io::Error) -> RemoteError {
     RemoteError::Lost
 }
 
+/// What a socket is waited for.
+#[derive(Clone, Copy)]
+enum Ready {
+    ToRead,
+    ToWrite,
+}
+
+/// Makes `stream` one for [`read_polled`] and [`write_polled`]: a read or write that can't go on
+/// comes back instead of blocking.
+///
+/// On Windows never with a timeout: a send that timed out may still have gone out, and sending it
+/// again put the same bytes into the file twice (#2927); a read that timed out may have lost what
+/// it took. There a call takes what it can at once, and [`wait`] waits for more.
+#[cfg(windows)]
+fn set_polled(stream: &TcpStream) -> io::Result<()> {
+    stream.set_nonblocking(true)
+}
+
+/// See the Windows one. Here a call that timed out has moved nothing, so it waits itself.
+#[cfg(not(windows))]
+fn set_polled(stream: &TcpStream) -> io::Result<()> {
+    stream.set_read_timeout(Some(POLL))?;
+    stream.set_write_timeout(Some(POLL))
+}
+
+/// Waits until `stream` is ready, [`POLL`] at most.
+#[cfg(windows)]
+fn wait(stream: &TcpStream, ready: Ready) -> io::Result<()> {
+    use std::os::windows::io::AsRawSocket as _;
+
+    use windows::Win32::Networking::WinSock::{FD_SET, SOCKET, SOCKET_ERROR, TIMEVAL, select};
+
+    let socket = usize::try_from(stream.as_raw_socket()).map_err(io::Error::other)?;
+    let mut set = FD_SET {
+        fd_count: 1,
+        ..FD_SET::default()
+    };
+    set.fd_array[0] = SOCKET(socket);
+    let limit = TIMEVAL {
+        tv_sec: 0,
+        tv_usec: i32::try_from(POLL.as_micros()).map_err(io::Error::other)?,
+    };
+    let set: *mut FD_SET = &raw mut set;
+    let (incoming, outgoing) = match ready {
+        Ready::ToRead => (Some(set), None),
+        Ready::ToWrite => (None, Some(set)),
+    };
+    // SAFETY: the set and the limit live through the call, and the socket is open: `stream` is
+    // borrowed.
+    let result = unsafe { select(0, incoming, outgoing, None, Some(&raw const limit)) };
+    if result == SOCKET_ERROR {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// See the Windows one: the read or write itself has waited.
+#[cfg(not(windows))]
+#[expect(clippy::unnecessary_wraps, reason = "as on Windows, where it can fail")]
+const fn wait(_stream: &TcpStream, _ready: Ready) -> io::Result<()> {
+    Ok(())
+}
+
 /// Reads some bytes (0 at the end of the stream), waiting `idle` at most for the first of them and
 /// asking `cancel` every [`POLL`].
 fn read_polled(
@@ -353,6 +489,7 @@ fn read_polled(
                 if started.elapsed() > idle {
                     return Err(RemoteError::Timeout);
                 }
+                wait(stream, Ready::ToRead).map_err(|e| lost(&e))?;
             }
             Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
             Err(err) => return Err(lost(&err)),
@@ -382,6 +519,7 @@ fn write_polled(
                 if moved.elapsed() > idle {
                     return Err(RemoteError::Timeout);
                 }
+                wait(stream, Ready::ToWrite).map_err(|e| lost(&e))?;
             }
             Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
             Err(err) => return Err(lost(&err)),
@@ -402,6 +540,7 @@ enum State {
 }
 
 /// What FEAT said.
+#[expect(clippy::struct_excessive_bools, reason = "one for each command")]
 #[derive(Clone, Copy, Default)]
 struct Features {
     /// MLST and MLSD.
@@ -410,6 +549,10 @@ struct Features {
     utf8: bool,
     /// MDTM, a file's time in UTC.
     mdtm: bool,
+    /// MFMT, which sets it.
+    mfmt: bool,
+    /// The server says its names are GBK (some phones' servers do).
+    gbk: bool,
 }
 
 impl Features {
@@ -423,10 +566,33 @@ impl Features {
                 features.utf8 = true;
             } else if line == "MDTM" {
                 features.mdtm = true;
+            } else if line == "MFMT" {
+                features.mfmt = true;
+            } else if line == "GBK" {
+                features.gbk = true;
             }
         }
         features
     }
+}
+
+/// How a server's `SIZE` answers, as found out about a file its listing showed (#2722).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SizeAnswers {
+    /// Right about a whole path: its "missing" is believed.
+    Paths,
+    /// Right only about a bare name, asked in the file's folder.
+    Names,
+    /// Not to be believed: the folder's listing is asked.
+    Never,
+}
+
+/// What a server's connections have found out about it.
+#[derive(Default)]
+struct Learned {
+    /// The encoding of the names it has that aren't UTF-8 ([`Session::wire`]).
+    names: OnceLock<&'static Encoding>,
+    size: OnceLock<SizeAnswers>,
 }
 
 /// A signed in control connection.
@@ -443,8 +609,10 @@ pub(crate) struct Session {
     epsv: bool,
     state: State,
     last_used: Instant,
-    /// The server writes names in GBK (shared by the server's connections).
-    legacy: Arc<AtomicBool>,
+    /// The encoding of the system's language, for names that aren't UTF-8.
+    system: Option<&'static Encoding>,
+    /// Shared by the server's connections.
+    learned: Arc<Learned>,
     /// How far east of UTC the times LIST gives are, in seconds, once known ([`Self::right_times`]).
     zone: Option<i64>,
 }
@@ -464,7 +632,8 @@ impl Session {
         login: &Login,
         tuning: Tuning,
         cancel: Cancel<'_>,
-        legacy: Arc<AtomicBool>,
+        system: Option<&'static Encoding>,
+        learned: Arc<Learned>,
     ) -> RemoteResult<Self> {
         login.check()?;
         if cancel() {
@@ -481,8 +650,7 @@ impl Session {
         };
         let peer = stream.peer_addr().map_err(|e| lost(&e))?.ip();
         let _ = stream.set_nodelay(true);
-        stream.set_read_timeout(Some(POLL))?;
-        stream.set_write_timeout(Some(POLL))?;
+        set_polled(&stream)?;
         let mut session = Self {
             stream,
             inbox: Vec::new(),
@@ -493,7 +661,8 @@ impl Session {
             epsv: true,
             state: State::Ready,
             last_used: Instant::now(),
-            legacy,
+            system,
+            learned,
             zone: None,
         };
         session.sign_in(login, cancel)?;
@@ -505,13 +674,25 @@ impl Session {
         if hello.code == 120 {
             hello = self.read_reply(cancel)?;
         }
-        if hello.code != 220 {
-            return Err(RemoteError::Server(format!(
-                "{} {}",
-                hello.code,
-                hello.text()
-            )));
+        match hello.code {
+            // Ready for a new user.
+            220 => self.log_in(login, cancel)?,
+            // A server with no accounts says at once that nobody needs to sign in (RFC 959 knows
+            // no such greeting, but it is how they say it): USER and PASS would only confuse it.
+            230 => {}
+            _ => {
+                return Err(RemoteError::Server(format!(
+                    "{} {}",
+                    hello.code,
+                    hello.text()
+                )));
+            }
         }
+        self.set_up(cancel)
+    }
+
+    /// USER and PASS, as far as the server wants them.
+    fn log_in(&mut self, login: &Login, cancel: Cancel<'_>) -> RemoteResult<()> {
         let user = login.user.as_deref().unwrap_or("anonymous");
         let mut reply = self.command(cancel, "USER", user.as_bytes())?;
         if reply.code == 331 || reply.code == 332 {
@@ -519,11 +700,15 @@ impl Session {
             reply = self.command(cancel, "PASS", password.as_bytes())?;
         }
         match reply.code {
-            230 | 202 => {}
-            530 | 331 => return Err(login.refused()),
-            332 => return Err(RemoteError::Server("the server wants an account".into())),
-            _ => return Err(failure(&reply, Unknown::Server)),
+            230 | 202 => Ok(()),
+            530 | 331 => Err(login.refused()),
+            332 => Err(RemoteError::Server("the server wants an account".into())),
+            _ => Err(failure(&reply, Unknown::Server)),
         }
+    }
+
+    /// What every signed in connection is asked: the server's features, binary mode, UTF-8.
+    fn set_up(&mut self, cancel: Cancel<'_>) -> RemoteResult<()> {
         let features = self.command(cancel, "FEAT", b"")?;
         if features.code == 211 {
             self.features = Features::parse(&features.lines);
@@ -613,11 +798,37 @@ impl Session {
     }
 
     /// `path` as the bytes to put in a command ([`encode_path`]), in the encoding the server's
-    /// names are in: GBK once a listing had names in it that weren't UTF-8, and the server was not
-    /// told to use UTF-8.
+    /// names are in: the one a listing with names that weren't UTF-8 was read with, where the
+    /// server was not told to use UTF-8.
     fn wire(&self, path: &str) -> RemoteResult<Vec<u8>> {
-        let gbk = self.legacy.load(Ordering::Relaxed) && !self.features.utf8;
-        encode_path(path, gbk)
+        let encoding = self.learned.names.get().copied();
+        encode_path(path, encoding.filter(|_| !self.features.utf8))
+    }
+
+    /// The encoding for the names of a listing that aren't UTF-8: the server's, once one was
+    /// chosen (names listed earlier were read with it), else the best of the system's and GBK,
+    /// GBK first where the server says so.
+    fn names_encoding(&self, items: &[Item]) -> Option<&'static Encoding> {
+        if let Some(known) = self.learned.names.get() {
+            return Some(*known);
+        }
+        let others: Vec<&[u8]> = items
+            .iter()
+            .map(|item| item.name.as_slice())
+            .filter(|name| std::str::from_utf8(name).is_err())
+            .collect();
+        let gbk = Some(encoding_rs::GBK);
+        let candidates = if self.features.gbk {
+            [gbk, self.system]
+        } else {
+            [self.system, gbk]
+        };
+        let chosen = choose_encoding(&others, candidates)?;
+        // A server told to use UTF-8 is sent UTF-8 still: a stray name doesn't change that.
+        if !self.features.utf8 {
+            let _ = self.learned.names.set(chosen);
+        }
+        Some(chosen)
     }
 
     /// A passive data connection to the server.
@@ -649,8 +860,7 @@ impl Session {
             RemoteError::Unreachable(self.shown.clone())
         })?;
         let _ = stream.set_nodelay(true);
-        stream.set_read_timeout(Some(POLL))?;
-        stream.set_write_timeout(Some(POLL))?;
+        set_polled(&stream)?;
         Ok(stream)
     }
 
@@ -701,7 +911,11 @@ impl Session {
         self.tuning.reply = saved;
     }
 
-    /// What `path` is, or `None` when there is nothing there.
+    /// What `path` is, or `None` when there is nothing there. This is the one place that asks the
+    /// server whether something exists (stat, a name that is taken, a rename's target, the file an
+    /// upload goes over), and every reply goes through [`verdict`]: 550 is "not there", the success
+    /// code is "there", and any other refusal (a command the server doesn't know or doesn't take in
+    /// this form) says nothing, so the next, independent way of asking decides.
     fn probe(&mut self, path: &str, cancel: Cancel<'_>) -> RemoteResult<Option<Item>> {
         if path == "/" {
             return Ok(Some(folder()));
@@ -709,49 +923,115 @@ impl Session {
         let arg = self.wire(path)?;
         if self.features.mlst {
             let reply = self.command(cancel, "MLST", &arg)?;
-            return match reply.code {
-                250 => reply
-                    .lines
-                    .get(1)
-                    .and_then(|line| {
-                        listing::parse_mlsd(line.strip_prefix(' ').unwrap_or(line).as_bytes())
-                    })
-                    .map(Some)
-                    .ok_or_else(|| RemoteError::Server("unexpected reply from the server".into())),
-                450 | 550 => Ok(None),
-                _ => Err(failure(&reply, Unknown::Server)),
-            };
+            match verdict(&reply, &[250])? {
+                Verdict::Missing => return Ok(None),
+                Verdict::Found => {
+                    // The line of the item asked about; a server that answers with the listing of
+                    // the folder (or with no line) has not told anything about it.
+                    if let Some(item) = mlst_item(&reply, &arg) {
+                        return Ok(Some(item));
+                    }
+                }
+                Verdict::Unsure => {}
+            }
         }
-        // No MLST: a folder can be entered; a file has a size.
+        // A folder can be entered; a file has a size.
         if self.is_dir(path, cancel)? {
             return Ok(Some(folder()));
         }
+        // A server found not to take a path in SIZE (#2722) is not asked that way again.
+        match self.learned.size.get() {
+            Some(SizeAnswers::Names) => return self.probe_by_name(path, cancel),
+            Some(SizeAnswers::Never) => return self.probe_in_parent(path, cancel),
+            Some(SizeAnswers::Paths) | None => {}
+        }
         let reply = self.command(cancel, "SIZE", &arg)?;
-        match reply.code {
-            213 => {
-                let size = reply
-                    .lines
-                    .first()
-                    .and_then(|line| line.trim().parse().ok())
-                    .unwrap_or(0);
+        match verdict(&reply, &[213])? {
+            Verdict::Found => {
+                let _ = self.learned.size.set(SizeAnswers::Paths);
                 let modified = self.modified(&arg, cancel)?;
-                Ok(Some(Item {
-                    name: Vec::new(),
-                    kind: Kind::File,
-                    size,
-                    modified,
-                }))
+                Ok(Some(file(&reply, modified)))
             }
-            // No SIZE either: the folder's listing is all there is to ask.
-            500..=504 => self.probe_in_parent(path, cancel),
-            _ => Ok(None),
+            Verdict::Missing if self.learned.size.get().is_some() => Ok(None),
+            Verdict::Missing => self.check_missing(path, cancel),
+            // Nothing else to ask: the folder's listing is all there is.
+            Verdict::Unsure => self.probe_in_parent(path, cancel),
         }
     }
 
+    /// What `SIZE` says about `arg`.
+    fn ask_size(&mut self, arg: &[u8], cancel: Cancel<'_>) -> RemoteResult<Verdict> {
+        let reply = self.command(cancel, "SIZE", arg)?;
+        verdict(&reply, &[213])
+    }
+
+    /// [`Self::probe`] on a server whose `SIZE` takes only a bare name: asked in the folder, which
+    /// spares listing it for every name that isn't there (an upload asks about each file).
+    fn probe_by_name(&mut self, path: &str, cancel: Cancel<'_>) -> RemoteResult<Option<Item>> {
+        if !self.is_dir(parent_of(path), cancel)? {
+            return Ok(None);
+        }
+        let arg = self.wire(path)?;
+        let name = arg.rsplit(|b| *b == b'/').next().unwrap_or_default();
+        let reply = self.command(cancel, "SIZE", name)?;
+        match verdict(&reply, &[213])? {
+            Verdict::Missing => return Ok(None),
+            Verdict::Found => {
+                if let Some(modified) = self.modified(name, cancel)? {
+                    return Ok(Some(file(&reply, Some(modified))));
+                }
+            }
+            Verdict::Unsure => {}
+        }
+        self.probe_in_parent(path, cancel)
+    }
+
+    /// `SIZE` says there is nothing at `path`, on a server not yet known to be right about that:
+    /// the folder's listing decides, and `SIZE` is asked about a file it shows, to learn whether
+    /// to believe it from now on (#2722).
+    fn check_missing(&mut self, path: &str, cancel: Cancel<'_>) -> RemoteResult<Option<Item>> {
+        let parent = parent_of(path);
+        let items = match self.list_items(parent, cancel) {
+            Ok(items) => items,
+            // No folder, or one that may not be listed: what SIZE said stands.
+            Err(RemoteError::NotFound | RemoteError::Denied | RemoteError::Server(_))
+                if self.state == State::Ready =>
+            {
+                return Ok(None);
+            }
+            Err(err) => return Err(err),
+        };
+        if let Some((_, shown)) = items.iter().find(|(_, item)| item.kind == Kind::File) {
+            let mut arg = self.wire(parent)?;
+            if !arg.ends_with(b"/") {
+                arg.push(b'/');
+            }
+            arg.extend_from_slice(&shown.name);
+            let answers = match self.ask_size(&arg, cancel)? {
+                Verdict::Found => SizeAnswers::Paths,
+                // Listing left the client in the folder.
+                Verdict::Missing if self.ask_size(&shown.name, cancel)? == Verdict::Found => {
+                    SizeAnswers::Names
+                }
+                Verdict::Missing | Verdict::Unsure => SizeAnswers::Never,
+            };
+            let _ = self.learned.size.set(answers);
+        }
+        let name = path.rsplit('/').next().unwrap_or_default();
+        Ok(items
+            .into_iter()
+            .find(|(listed, _)| listed == name)
+            .map(|(_, item)| item))
+    }
+
     fn probe_in_parent(&mut self, path: &str, cancel: Cancel<'_>) -> RemoteResult<Option<Item>> {
-        let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
-        let parent = if parent.is_empty() { "/" } else { parent };
-        let items = self.list_items(parent, cancel)?;
+        let name = path.rsplit('/').next().unwrap_or_default();
+        let items = match self.list_items(parent_of(path), cancel) {
+            Ok(items) => items,
+            // No folder, so nothing in it.
+            Err(RemoteError::NotFound) => return Ok(None),
+            Err(err) => return Err(err),
+        };
         Ok(items
             .into_iter()
             .find(|(listed, _)| listed == name)
@@ -767,11 +1047,31 @@ impl Session {
             .and_then(|line| listing::parse_fact_time(line)))
     }
 
+    /// Dates the item at `path`, on a server that has `MFMT`; the others can't be asked.
+    pub(crate) fn set_modified(
+        &mut self,
+        path: &str,
+        time: SystemTime,
+        cancel: Cancel<'_>,
+    ) -> RemoteResult<()> {
+        if !self.features.mfmt {
+            return Ok(());
+        }
+        let Some(stamp) = listing::fact_time(time) else {
+            return Ok(());
+        };
+        let mut arg = stamp.into_bytes();
+        arg.push(b' ');
+        arg.extend(self.wire(path)?);
+        let reply = self.command(cancel, "MFMT", &arg)?;
+        check(reply, &[213], Unknown::Server).map(|_| ())
+    }
+
     /// Whether the server can enter `path`.
     fn is_dir(&mut self, path: &str, cancel: Cancel<'_>) -> RemoteResult<bool> {
         let arg = self.wire(path)?;
         let reply = self.command(cancel, "CWD", &arg)?;
-        Ok(reply.class() == 2)
+        Ok(verdict(&reply, &[250, 200])? == Verdict::Found)
     }
 
     /// Whether the link at `path` leads to a folder; a link that can't be told is a file.
@@ -786,24 +1086,29 @@ impl Session {
 
     /// The items of a folder, named in text and fit to be one item of it.
     fn list_items(&mut self, path: &str, cancel: Cancel<'_>) -> RemoteResult<Vec<(String, Item)>> {
+        // Into the folder first, then a listing of where we are: some servers answer
+        // `LIST <path>` with the folder itself instead of what is in it (#2467). Where this
+        // leaves the connection doesn't matter, as every other command names a whole path.
         let arg = self.wire(path)?;
+        let reply = self.command(cancel, "CWD", &arg)?;
+        check(reply, &[250, 200], Unknown::NotFound)?;
         let verb = if self.features.mlst { "MLSD" } else { "LIST" };
-        let bytes = self.collect(cancel, verb, &arg)?;
+        let bytes = self.collect(cancel, verb, b"")?;
         let now = SystemTime::now();
+        let mlst = self.features.mlst;
+        let parsed: Vec<Item> = listing::lines(&bytes)
+            .filter_map(|line| {
+                if mlst {
+                    listing::parse_mlsd(line)
+                } else {
+                    listing::parse_list(line, now)
+                }
+            })
+            .collect();
+        let encoding = self.names_encoding(&parsed);
         let mut items = Vec::new();
-        for line in listing::lines(&bytes) {
-            let item = if self.features.mlst {
-                listing::parse_mlsd(line)
-            } else {
-                listing::parse_list(line, now)
-            };
-            let Some(item) = item else {
-                continue;
-            };
-            let (name, legacy) = decode_name(&item.name);
-            if legacy && !self.features.utf8 {
-                self.legacy.store(true, Ordering::Relaxed);
-            }
+        for item in parsed {
+            let name = decode_name(&item.name, encoding);
             if !is_plain(&name) {
                 log::debug!("ftp: {}: skipped an item listed as {name:?}", self.shown);
                 continue;
@@ -975,7 +1280,35 @@ impl Session {
         self.finish(cancel)
     }
 
-    /// Uploads what `reader` gives to `path`, which the server creates or empties first.
+    /// The size the server has for the file just uploaded to `path` (`arg` on the wire), as far as
+    /// one question tells: `None` when it doesn't say.
+    fn stored_size(
+        &mut self,
+        path: &str,
+        arg: &[u8],
+        cancel: Cancel<'_>,
+    ) -> RemoteResult<Option<u64>> {
+        let arg = match self.learned.size.get() {
+            Some(SizeAnswers::Never) => return Ok(None),
+            Some(SizeAnswers::Names) => {
+                if !self.is_dir(parent_of(path), cancel)? {
+                    return Ok(None);
+                }
+                arg.rsplit(|b| *b == b'/').next().unwrap_or_default()
+            }
+            Some(SizeAnswers::Paths) | None => arg,
+        };
+        let reply = self.command(cancel, "SIZE", arg)?;
+        Ok(reply
+            .lines
+            .first()
+            .filter(|_| reply.code == 213)
+            .and_then(|line| line.trim().parse().ok()))
+    }
+
+    /// Uploads what `reader` gives to `path`, which the server creates or empties first. A file
+    /// that has another size there than what was sent is [`RemoteError::Incomplete`]; the caller
+    /// removes it.
     pub(crate) fn store(
         &mut self,
         path: &str,
@@ -986,6 +1319,7 @@ impl Session {
         let arg = self.wire(path)?;
         let mut data = self.begin(cancel, "STOR", &arg, Unknown::Server)?;
         let mut buf = vec![0u8; CHUNK];
+        let mut sent = 0;
         loop {
             if cancel() {
                 return Err(RemoteError::Cancelled);
@@ -999,12 +1333,21 @@ impl Session {
                 break;
             }
             write_polled(&mut data, &buf[..n], cancel, self.tuning.data)?;
-            progress(u64::try_from(n).unwrap_or(u64::MAX));
+            let n = u64::try_from(n).unwrap_or(u64::MAX);
+            sent += n;
+            progress(n);
         }
         // Closing the connection is how the server learns the file is complete.
         let _ = data.shutdown(Shutdown::Write);
         drop(data);
-        self.finish(cancel)
+        self.finish(cancel)?;
+        match self.stored_size(path, &arg, cancel)? {
+            Some(size) if size != sent => {
+                log::warn!("ftp: sent {sent} bytes, the server has {size}");
+                Err(RemoteError::Incomplete)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Creates a folder.
@@ -1101,6 +1444,28 @@ fn bad_passive() -> RemoteError {
     RemoteError::Server("the server's passive reply makes no sense".into())
 }
 
+/// The folder an absolute path is in.
+fn parent_of(path: &str) -> &str {
+    match path.rsplit_once('/') {
+        Some((parent, _)) if !parent.is_empty() => parent,
+        _ => "/",
+    }
+}
+
+/// A file as `SIZE` (and `MDTM`) tell it.
+fn file(size: &Reply, modified: Option<SystemTime>) -> Item {
+    Item {
+        name: Vec::new(),
+        kind: Kind::File,
+        size: size
+            .lines
+            .first()
+            .and_then(|line| line.trim().parse().ok())
+            .unwrap_or(0),
+        modified,
+    }
+}
+
 /// What the server's root, or any folder known only by being enterable, is.
 const fn folder() -> Item {
     Item {
@@ -1115,18 +1480,20 @@ const fn folder() -> Item {
 /// it.
 pub(crate) struct Server {
     idle: Mutex<Vec<Session>>,
-    /// Names seen in GBK ([`Session::wire`]).
-    legacy: Arc<AtomicBool>,
+    learned: Arc<Learned>,
+    /// The encoding of the system's language.
+    system: Option<&'static Encoding>,
     /// A finished upload could not be renamed into place: the next ones go to their own name.
     direct: AtomicBool,
     tuning: Tuning,
 }
 
 impl Server {
-    pub(crate) fn new(tuning: Tuning) -> Self {
+    pub(crate) fn new(tuning: Tuning, system: Option<&'static Encoding>) -> Self {
         Self {
             idle: Mutex::default(),
-            legacy: Arc::default(),
+            learned: Arc::default(),
+            system,
             direct: AtomicBool::new(false),
             tuning,
         }
@@ -1146,7 +1513,8 @@ impl Server {
         loop {
             let candidate = self.idle.lock().pop();
             let Some(mut session) = candidate else {
-                let fresh = Session::connect(login, self.tuning, cancel, Arc::clone(&self.legacy))?;
+                let learned = Arc::clone(&self.learned);
+                let fresh = Session::connect(login, self.tuning, cancel, self.system, learned)?;
                 return Ok((fresh, false));
             };
             if session.last_used.elapsed() > REUSE_AFTER && !session.ping(cancel) {
@@ -1206,7 +1574,9 @@ mod tests {
 
     use super::*;
     use crate::testing::{PASSWORD, USER};
-    use crate::testing_ftp::{FtpHandle, FtpOptions, Hostile, ListFormat, serve_ftp};
+    use crate::testing_ftp::{
+        FtpHandle, FtpOptions, Greeting, Hostile, ListFormat, MlstMissing, serve_ftp,
+    };
 
     fn never() -> bool {
         false
@@ -1248,7 +1618,7 @@ mod tests {
         Fixture {
             root,
             _guard: guard,
-            server: Server::new(tuning),
+            server: Server::new(tuning, None),
             login,
             handle,
         }
@@ -1341,7 +1711,7 @@ mod tests {
         for arg in bad {
             assert!(command_line("RETR", arg).is_err(), "{arg:?}");
         }
-        assert_eq!(encode_path("/a/b c", false).unwrap(), b"/a/b c");
+        assert_eq!(encode_path("/a/b c", None).unwrap(), b"/a/b c");
         for bad in [
             "/a/../b",
             "/..",
@@ -1352,28 +1722,110 @@ mod tests {
             "/a\0",
             "",
         ] {
-            assert!(encode_path(bad, false).is_err(), "{bad:?}");
+            assert!(encode_path(bad, None).is_err(), "{bad:?}");
         }
         // 报告 in GBK, only where the server's names are.
+        let gbk = Some(encoding_rs::GBK);
         assert_eq!(
-            encode_path("/报告", true).unwrap(),
+            encode_path("/报告", gbk).unwrap(),
             [b'/', 0xb1, 0xa8, 0xb8, 0xe6]
         );
-        assert_eq!(encode_path("/报告", false).unwrap(), "/报告".as_bytes());
-        assert_eq!(encode_path("/abc", true).unwrap(), b"/abc");
+        assert_eq!(encode_path("/报告", None).unwrap(), "/报告".as_bytes());
+        assert_eq!(encode_path("/abc", gbk).unwrap(), b"/abc");
     }
 
     #[test]
-    fn names_are_utf8_when_valid_and_gbk_when_not() {
-        assert_eq!(decode_name("報告".as_bytes()), ("報告".to_owned(), false));
+    fn names_that_are_not_utf8_are_read_by_the_systems_encoding_or_gbk() {
+        use encoding_rs::{BIG5, GBK, WINDOWS_1251, WINDOWS_1252};
+        let gbk: &[u8] = &[0xb1, 0xa8, 0xb8, 0xe6];
+        assert_eq!(decode_name("報告".as_bytes(), Some(GBK)), "報告");
+        assert_eq!(decode_name(gbk, Some(GBK)), "报告");
+        assert_eq!(decode_name(b"plain", None), "plain");
+        assert!(!decode_name(&[0x80, 0xff, 0xfe], Some(GBK)).is_empty());
+
+        let russian = WINDOWS_1251.encode("Привет").0;
+        let chosen = |name: &[u8], system| choose_encoding(&[name], [system, Some(GBK)]);
+        assert_eq!(chosen(&russian, Some(WINDOWS_1251)), Some(WINDOWS_1251));
+        let traditional = BIG5.encode("繁體").0;
+        assert_eq!(chosen(&traditional, Some(BIG5)), Some(BIG5));
+        // No system encoding to go by, or one that has no letter for a byte: GBK.
+        assert_eq!(chosen(gbk, None), Some(GBK));
+        let lead = GBK.encode("丂").0;
+        assert_eq!(lead[0], 0x81);
+        assert_eq!(chosen(&lead, Some(WINDOWS_1252)), Some(GBK));
+        // A server that says GBK is taken at its word.
         assert_eq!(
-            decode_name(&[0xb1, 0xa8, 0xb8, 0xe6]),
-            ("报告".to_owned(), true)
+            choose_encoding(&[gbk], [Some(GBK), Some(WINDOWS_1252)]),
+            Some(GBK)
         );
-        assert_eq!(decode_name(b"plain"), ("plain".to_owned(), false));
-        // Not GBK either: kept as readable as it can be, not taken for GBK.
-        let (text, gbk) = decode_name(&[0x80, 0xff, 0xfe]);
-        assert!(!gbk && !text.is_empty());
+    }
+
+    /// Names in the code page of the system's language (#2678) are read as that and written back
+    /// as that.
+    #[test]
+    fn names_in_the_systems_code_page_are_read_and_written_back_in_it() {
+        let mut fx = fixture(
+            FtpOptions {
+                encoding: Some(encoding_rs::WINDOWS_1251),
+                ..options(ListFormat::Unix)
+            },
+            quick(),
+        );
+        fx.server = Server::new(quick(), Some(encoding_rs::WINDOWS_1251));
+        std::fs::write(fx.root.join("Привет.txt"), b"hello").unwrap();
+        assert_eq!(fx.names("/"), ["Привет.txt"]);
+        assert_eq!(fx.run(|s| s.stat("/Привет.txt", &never)).unwrap().size, 5);
+        fx.run(|s| s.rename("/Привет.txt", "/Новый.txt", &never))
+            .unwrap();
+        fx.run(|s| s.mkdir("/Папка", &never)).unwrap();
+        assert!(fx.root.join("Новый.txt").is_file());
+        assert!(fx.root.join("Папка").is_dir());
+    }
+
+    /// A server whose SIZE refuses a path with a slash in it (#2722) still has its files, and the
+    /// folder is not listed again for each name that isn't there.
+    #[test]
+    fn a_server_that_takes_only_bare_names_in_size_has_its_files() {
+        let fx = fixture(
+            FtpOptions {
+                size_bare_only: true,
+                ..options(ListFormat::Unix)
+            },
+            quick(),
+        );
+        std::fs::create_dir(fx.root.join("docs")).unwrap();
+        std::fs::write(fx.root.join("docs").join("b.txt"), b"123").unwrap();
+        let file = fx.run(|s| s.stat("/docs/b.txt", &never)).unwrap();
+        assert_eq!((file.kind, file.size), (EntryKind::File, 3));
+        let listings = || {
+            let commands = fx.handle.commands();
+            commands.iter().filter(|c| c.starts_with("LIST")).count()
+        };
+        let before = listings();
+        for name in ["/docs/new1", "/docs/new2", "/gone/new3"] {
+            assert!(matches!(
+                fx.run(|s| s.stat(name, &never)),
+                Err(RemoteError::NotFound)
+            ));
+        }
+        assert_eq!(fx.run(|s| s.stat("/docs/b.txt", &never)).unwrap().size, 3);
+        assert_eq!(listings(), before);
+    }
+
+    /// A server whose SIZE is right about a path is believed once that was seen.
+    #[test]
+    fn a_missing_name_is_listed_for_only_until_size_has_proved_right() {
+        let fx = fixture(options(ListFormat::Unix), quick());
+        std::fs::write(fx.root.join("a.txt"), b"a").unwrap();
+        for name in ["/new1", "/new2", "/new3"] {
+            assert!(matches!(
+                fx.run(|s| s.stat(name, &never)),
+                Err(RemoteError::NotFound)
+            ));
+        }
+        let commands = fx.handle.commands();
+        let listings = commands.iter().filter(|c| c.starts_with("LIST"));
+        assert_eq!(listings.count(), 1, "{commands:?}");
     }
 
     #[test]
@@ -1466,7 +1918,7 @@ mod tests {
         assert!(login("10.0.0.5", None, None, true).check().is_ok());
         assert!(login("127.0.0.1", None, None, false).check().is_ok());
         // Nothing is even tried: no server is there, and it still says so at once.
-        let server = Server::new(quick());
+        let server = Server::new(quick(), None);
         let started = Instant::now();
         let result = server.run(
             &login("10.0.0.5", Some("u"), Some("pw"), false),
@@ -1502,6 +1954,28 @@ mod tests {
             );
             assert!(entries.iter().all(|e| e.modified.is_some()), "{format:?}");
             assert!(fx.list("/missing").is_err(), "{format:?}");
+        }
+    }
+
+    /// A server that answers `LIST <path>` with the folder itself (#2467): the folder is gone
+    /// into first, so what is in it is listed, also below it and with names that need care.
+    #[test]
+    fn a_server_that_lists_a_path_as_itself_shows_the_folders_contents() {
+        for format in FORMATS {
+            let fx = fixture(
+                FtpOptions {
+                    list_self: true,
+                    ..options(format)
+                },
+                quick(),
+            );
+            let inner = fx.root.join("my docs").join("報告");
+            std::fs::create_dir_all(&inner).unwrap();
+            std::fs::write(inner.join("a.txt"), b"a").unwrap();
+            assert_eq!(fx.names("/my docs"), ["報告"], "{format:?}");
+            assert_eq!(fx.names("/my docs/報告"), ["a.txt"], "{format:?}");
+            assert_eq!(fx.names("/"), ["my docs"], "{format:?}");
+            assert!(matches!(fx.list("/missing"), Err(RemoteError::NotFound)));
         }
     }
 
@@ -1576,12 +2050,77 @@ mod tests {
         }
     }
 
+    /// A server with no accounts answers the connection with 230 (#2071): nothing is sent to sign
+    /// in, and the folder is read. A greeting of several lines is one reply.
+    #[test]
+    fn a_greeting_that_is_already_signed_in_skips_the_sign_in() {
+        for greeting in [Greeting::SignedIn, Greeting::Multiline, Greeting::Normal] {
+            let fx = fixture(
+                FtpOptions {
+                    greeting,
+                    ..options(ListFormat::Mlsd)
+                },
+                quick(),
+            );
+            std::fs::write(fx.root.join("a.txt"), b"hi").unwrap();
+            assert_eq!(fx.names("/"), ["a.txt"], "{greeting:?}");
+            let signed_in = fx
+                .handle
+                .commands()
+                .iter()
+                .any(|c| c.starts_with("USER") || c.starts_with("PASS"));
+            assert_eq!(signed_in, greeting != Greeting::SignedIn, "{greeting:?}");
+        }
+    }
+
+    /// Whatever a server answers for an item that is not there (550, 501, nothing, or the
+    /// entries of the folder), it is missing, and what is there is found (#2074): a new file
+    /// can be written, one that exists is told from it.
+    #[test]
+    fn an_item_that_is_not_there_is_not_found_whatever_the_server_says() {
+        let styles = [
+            None,
+            Some(MlstMissing::Syntax),
+            Some(MlstMissing::Empty),
+            Some(MlstMissing::ParentListing),
+        ];
+        for mlst_missing in styles {
+            let fx = fixture(
+                FtpOptions {
+                    mlst_missing,
+                    ..options(ListFormat::Mlsd)
+                },
+                quick(),
+            );
+            std::fs::create_dir(fx.root.join("docs")).unwrap();
+            std::fs::write(fx.root.join("other.apk"), b"12345").unwrap();
+            let missing = fx.run(|s| s.stat("/new.apk", &never));
+            assert!(
+                matches!(missing, Err(RemoteError::NotFound)),
+                "{mlst_missing:?}: {missing:?}"
+            );
+            let missing = fx.run(|s| s.stat("/docs/new.apk", &never));
+            assert!(
+                matches!(missing, Err(RemoteError::NotFound)),
+                "{mlst_missing:?}: {missing:?}"
+            );
+            let file = fx.run(|s| s.stat("/other.apk", &never)).unwrap();
+            assert_eq!((file.kind, file.size), (EntryKind::File, 5));
+            let dir = fx.run(|s| s.stat("/docs", &never)).unwrap();
+            assert_eq!(dir.kind, EntryKind::Dir);
+            let mut data: &[u8] = b"apk";
+            fx.run(|s| s.store("/new.apk", &mut data, &never, &mut |_| {}))
+                .unwrap();
+            assert_eq!(fx.run(|s| s.stat("/new.apk", &never)).unwrap().size, 3);
+        }
+    }
+
     /// Names in GBK are read as that and written back as that: the server only knows its bytes.
     #[test]
     fn gbk_names_are_read_and_written_back_in_gbk() {
         let fx = fixture(
             FtpOptions {
-                gbk: true,
+                encoding: Some(encoding_rs::GBK),
                 ..options(ListFormat::Unix)
             },
             quick(),
@@ -1650,6 +2189,58 @@ mod tests {
         fx.run(|s| s.store("/copy.bin", &mut data, &never, &mut |_| {}))
             .unwrap();
         assert_eq!(std::fs::read(fx.root.join("copy.bin")).unwrap(), big);
+    }
+
+    /// A server that stops reading for a while gets each byte once (#2927): on Windows a send that
+    /// had timed out was sent again, though it had gone out.
+    #[test]
+    fn an_upload_to_a_server_that_pauses_arrives_as_it_was() {
+        let fx = fixture(
+            FtpOptions {
+                pauses: true,
+                // So that the size isn't what tells.
+                no_size: true,
+                ..options(ListFormat::Unix)
+            },
+            quick(),
+        );
+        // No two blocks are alike.
+        let big: Vec<u8> = (0..2_000_000u32).flat_map(u32::to_le_bytes).collect();
+        let mut data: &[u8] = &big;
+        fx.run(|s| s.store("/big.bin", &mut data, &never, &mut |_| {}))
+            .unwrap();
+        let got = std::fs::read(fx.root.join("big.bin")).unwrap();
+        assert_eq!(got.len(), big.len());
+        assert!(got == big, "the same length, but not the same bytes");
+    }
+
+    #[test]
+    fn an_upload_of_another_size_than_was_sent_is_not_taken_for_whole() {
+        for size_bare_only in [false, true] {
+            let fx = fixture(
+                FtpOptions {
+                    loses_data: true,
+                    size_bare_only,
+                    ..options(ListFormat::Unix)
+                },
+                quick(),
+            );
+            std::fs::write(fx.root.join("other.txt"), b"other").unwrap();
+            // Teaches the client how this server's SIZE is to be asked.
+            assert!(matches!(
+                fx.run(|s| s.stat("/new.bin", &never)),
+                Err(RemoteError::NotFound)
+            ));
+            let big = vec![7u8; 20_000];
+            let mut data: &[u8] = &big;
+            let stored = fx.run(|s| s.store("/new.bin", &mut data, &never, &mut |_| {}));
+            assert!(
+                matches!(stored, Err(RemoteError::Incomplete)),
+                "{size_bare_only}: {stored:?}"
+            );
+            // The connection is in step, and used again.
+            assert_eq!(fx.names("/"), ["new.bin", "other.txt"]);
+        }
     }
 
     #[test]
@@ -1727,7 +2318,7 @@ mod tests {
             password: Some("nope".into()),
             ..clone_login(&fx.login)
         };
-        let server = Server::new(quick());
+        let server = Server::new(quick(), None);
         assert!(matches!(
             server.run(&wrong, &never, true, |s| s.list("/", &never)),
             Err(RemoteError::LoginFailed)
@@ -2000,7 +2591,7 @@ mod tests {
             password: Some("p".into()),
             allow_insecure: false,
         };
-        let result = Server::new(quick()).run(&login, &never, true, |s| s.list("/", &never));
+        let result = Server::new(quick(), None).run(&login, &never, true, |s| s.list("/", &never));
         assert!(matches!(result, Err(RemoteError::Unreachable(_))));
     }
 }

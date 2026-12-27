@@ -1,7 +1,9 @@
-# Argus 活动监视器
+# MAC Desktop 活动监视器
 
-本版基于 [Ray-lea/Argus 0.9.1](https://github.com/Ray-lea/Argus/tree/cb23ea3087b80a3883da607ca2cd9ab21f02e5e8) 构建。上游作者为 Argus contributors。原始许可证为 GNU AGPL 3.0 or later，详见同目录的 LICENSE 和 THIRD-PARTY-NOTICES.txt。
+基于 [Ray-lea/Argus v0.9.2](https://github.com/Ray-lea/Argus/tree/44461ebd2980238940e4406cdfa9691e69db6ed2)，原作者为 Argus contributors。代码保留 GNU AGPL 3.0 or later 及第三方声明，详见本目录的 LICENSE 和 THIRD-PARTY-NOTICES.txt。
 
-MAC Desktop 于 2026-12-18 修改了界面和桌面入口。窗口的关闭、最小化和最大化控件位于左上角，侧栏、工具栏、搜索框及表格使用统一的布局与深浅色配色。完整 Rust 源码位于 MAC Desktop 项目的 Argus 目录，构建方式见项目根目录的 README.md。界面改动集中在 src-gpui/src/frontend 目录下的 caption.rs、layout.rs、pages.rs、theme.rs、widgets.rs 和 tables/delegate.rs。
+JONA 于 2026-12-27 为 MAC Desktop 适配了窗口和桌面入口。左上角提供关闭、最小化和最大化控件。导航栏、设备列表、设置卡片、按钮、搜索框和表格使用统一的间距与深浅色配色。桌面传入目标页面时，已在运行的实例会还原窗口并切换到相应页面。
 
-MAC Desktop 只在用户打开活动监视器时启动随附的 argus.exe。安装桌面不会将 Argus 注册为 Windows 默认任务管理器，也不会安装 Argus 特权服务。
+发布构建按应用标识区分测试配置与日常配置，避免将本机工程目录带入组件。源码位于 MAC Desktop 的 Argus 目录。界面改动主要集中在 src-gpui/src/frontend，窗口请求由 src-gpui/src 中的 Windows 平台和原生运行模块转交。构建方式见根目录 README.md。
+
+桌面在用户打开活动监视器时按需启动 argus.exe。安装桌面不会注册替代 Windows 的默认任务管理器，也不会主动安装 Argus 特权服务。此版本为 MAC Desktop 集成构建，支持和问题反馈请使用 [MAC Desktop 项目](https://github.com/ximu5004-source/MAC-Desktop-Community)。

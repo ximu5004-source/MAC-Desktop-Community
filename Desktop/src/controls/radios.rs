@@ -551,7 +551,7 @@ impl Desktop {
                     )),
             )
             .child(
-                arke_ui::components::search_frame(
+                desktop_kit::components::search_frame(
                     field.focus_handle(cx).is_focused(w),
                     !field.read(cx).text().is_empty(),
                 )

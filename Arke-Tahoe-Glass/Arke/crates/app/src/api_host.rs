@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Where the integration API (`api.rs`) meets the app: requests sent to a window or the
 //! resident pipe, and `arke.exe --api` on the command line.
 
@@ -73,6 +77,17 @@ fn apply_api(cx: &mut App, services: &Services, action: api::Action) {
             // No window open (only the notification area icon): one opens on it.
             open_target(cx, services, Target::Folder(path), &select, None);
         }
+        api::Action::RenameText {
+            target,
+            text,
+            caret,
+        } => {
+            if let Some(host) = api_window(cx, target) {
+                let _ = host.update(cx, |workspace, _, cx| {
+                    workspace.api_rename_text(text, caret, cx);
+                });
+            }
+        }
         api::Action::Run { target, id } => {
             let Some(command) = commands::find(id) else {
                 return;
@@ -115,6 +130,11 @@ fn api_cli_reply(json: &str) -> Vec<u8> {
         Ok(request) => request,
         Err(error) => return api::error_reply(&error),
     };
+    // The desktop's explicit search should work before its first file window.
+    // Ordinary API clients retain the documented no-start behavior.
+    let start_for_search = matches!(&request, api::Request::Search(_))
+        && std::env::var_os("MAC_DESKTOP_START_SEARCH").as_deref()
+            == Some(std::ffi::OsStr::new("1"));
     let message = api::encode_request(&api::absolute(request));
     match instance::ask(&message, instance::CLIENT_TIMEOUT) {
         instance::Asked::Replied(reply) => return reply,
@@ -123,7 +143,7 @@ fn api_cli_reply(json: &str) -> Vec<u8> {
     }
     // Nothing is running: what needs no window is answered here, as are requests that fail.
     let local = api::answer(message.as_bytes(), api::Target::LastUsed, &api::NotRunning);
-    if local.action.is_none() {
+    if local.action.is_none() && !start_for_search {
         return local.reply;
     }
     if !start_background_arke() {
@@ -150,12 +170,13 @@ fn api_unavailable() -> Vec<u8> {
 /// Starts Arke in the background (`--background`, no window) for an API request that needs one.
 /// It gets no console handles, so a script reading this command's output isn't held open by it.
 fn start_background_arke() -> bool {
-    let Ok(exe) = std::env::current_exe() else {
+    let Ok(exe) = crate::paths::own_exe() else {
         return false;
     };
     let mut command = std::process::Command::new(exe);
     command
         .arg("--background")
+        .env_remove("MAC_DESKTOP_START_SEARCH")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());

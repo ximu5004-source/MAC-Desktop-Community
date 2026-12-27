@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The sidebar's sections: each one's heading, which collapses the section and hides it,
 //! the rows dropping in under a heading just expanded, and the menu of the sidebar's empty
 //! space that brings hidden sections back (#323).
@@ -6,7 +10,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnimationExt, AnyElement, App, ClickEvent, Context, Div, MouseButton, MouseDownEvent,
-    SharedString, Stateful, div, prelude::*, svg,
+    SharedString, Stateful, div, prelude::*, px, svg,
 };
 use rust_i18n::t;
 
@@ -54,29 +58,7 @@ impl Sidebar {
     ) -> Stateful<Div> {
         let (id, title) = section_id(section);
         let (cued, cue) = &self.section_cue;
-        let turning = (*cued == Some(section) && cue.live_at(std::time::Instant::now()))
-            .then(|| cue.serial());
-        let turn = move |t: f32| {
-            gpui::Transformation::rotate(gpui::percentage(if collapsed {
-                0.25 * (1. - t)
-            } else {
-                0.25 * t
-            }))
-        };
-        let glyph = svg()
-            .path(Icon::ChevronRight.path())
-            .size(theme::icon_sm())
-            .text_color(theme::text_subtle());
-        let glyph = match turning {
-            Some(serial) => glyph
-                .with_animation(
-                    gpui::ElementId::Name(format!("{id}-chev-{serial}").into()),
-                    crate::motion::fast(),
-                    move |s, t| s.with_transformation(turn(t)),
-                )
-                .into_any_element(),
-            None => glyph.with_transformation(turn(1.)).into_any_element(),
-        };
+        let glyph = heading_chevron(id, collapsed, (*cued == Some(section)).then_some(cue));
         let header = div()
             .id(id)
             .debug_selector(move || id.to_owned())
@@ -101,12 +83,11 @@ impl Sidebar {
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .child(section_label(id, title))
-                    .child(div().flex_1())
+                    .child(section_label(id, section_icon(section), title))
                     .child(
                         div()
                             .h(theme::h_row_side())
-                            .mr(theme::s_8())
+                            .ml(-theme::s_4())
                             .flex()
                             .flex_none()
                             .items_center()
@@ -164,37 +145,82 @@ impl Sidebar {
     }
 }
 
-/// Text headings separate favorite folders from storage locations. Network
-/// acts as an expandable location, with its own connection action.
-pub(super) fn section_label(id: &'static str, text: impl Into<SharedString>) -> impl IntoElement {
+/// The chevron of the heading `id`: right while `collapsed`, down while open. `cue`: it is the
+/// heading last clicked, whose chevron turns while the cue plays.
+pub(super) fn heading_chevron(
+    id: &str,
+    collapsed: bool,
+    cue: Option<&crate::motion::Cue>,
+) -> AnyElement {
+    let turn = move |t: f32| {
+        gpui::Transformation::rotate(gpui::percentage(if collapsed {
+            0.25 * (1. - t)
+        } else {
+            0.25 * t
+        }))
+    };
+    let glyph = svg()
+        .path(Icon::ChevronRight.path())
+        .flex_none()
+        .size(theme::icon_sm())
+        .text_color(theme::text_subtle());
+    match cue.filter(|cue| cue.live_at(std::time::Instant::now())) {
+        Some(cue) => glyph
+            .with_animation(
+                gpui::ElementId::Name(format!("{id}-chev-{}", cue.serial()).into()),
+                crate::motion::fast(),
+                move |s, t| s.with_transformation(turn(t)),
+            )
+            .into_any_element(),
+        None => glyph.with_transformation(turn(1.)).into_any_element(),
+    }
+}
+
+/// Section heading: its icon, then its title, a row as tall as the sidebar's rows in every
+/// density. `id` names the icon's debug selector (`{id}-icon`).
+pub(in crate::workspace) fn section_label(
+    id: &'static str,
+    icon: Icon,
+    text: impl Into<SharedString>,
+) -> impl IntoElement {
     let text: SharedString = text.into();
     div()
-        .debug_selector(move || format!("{id}-label"))
+        .flex_none()
         .h(theme::h_row_side())
         .flex()
-        .min_w_0()
         .items_center()
         .gap(theme::s_8())
         .px(theme::s_8())
-        .when(id == "network-header", |d| {
-            d.child(crate::assets::navigation_symbol(
-                Icon::Globe,
-                theme::icon(),
-                false,
-            ))
-            .text_size(theme::fs_14())
-            .text_color(theme::text_muted())
-        })
-        .when(id != "network-header", |d| d.map(theme::type_nav_group))
-        .child(div().min_w_0().truncate().child(text))
+        // Section heading (like Files): item size, semibold and full ink, so the groups read as
+        // headings rather than captions; the weight alone sets them apart from the items. The
+        // icon is plain and muted, so it marks the group without competing with the colored
+        // place icons of the rows.
+        .text_size(theme::fs_14())
+        .font_weight(theme::FW_STRONG)
+        .text_color(theme::text())
+        .child(
+            svg()
+                .debug_selector(move || format!("{id}-icon"))
+                .path(icon.path())
+                .flex_none()
+                .size(theme::icon())
+                .text_color(theme::text_muted()),
+        )
+        .child(text)
 }
 
-/// Breathing room between groups, independent of the heading's hit area.
+/// The hairline between the tabs and the first section under them; the sections themselves have
+/// none between them, their headings part them. Not part of the heading, so it takes no clicks
+/// and the keyboard cursor's outline stays on the heading's row.
 pub(super) fn section_rule(id: &'static str) -> AnyElement {
     div()
         .debug_selector(move || format!("{id}-rule"))
         .flex_none()
         .h(theme::side_rule_h())
+        .px(theme::s_8())
+        .flex()
+        .items_center()
+        .child(div().w_full().h(px(1.)).bg(theme::line()))
         .into_any_element()
 }
 
@@ -213,6 +239,19 @@ pub(super) fn section_id(section: SidebarSection) -> (&'static str, SharedString
         SidebarSection::RecycleBin => ("open-recycle", t!("recycle.title")),
     };
     (id, title.into_owned().into())
+}
+
+/// The icon before a section's title: a pin for what was pinned, a drive for This PC, a globe
+/// for the network.
+const fn section_icon(section: SidebarSection) -> Icon {
+    match section {
+        SidebarSection::Home => Icon::KfHome,
+        SidebarSection::Favorites => Icon::Pin,
+        SidebarSection::ThisPc => Icon::Drive,
+        SidebarSection::Network => Icon::Globe,
+        SidebarSection::Shelf => Icon::Shelf,
+        SidebarSection::RecycleBin => Icon::Trash,
+    }
 }
 
 /// What a heading does for the keyboard and screen readers: Enter collapses or expands it,
@@ -250,10 +289,14 @@ pub(in crate::workspace) fn item_menu(item: Item, cx: &App) -> Vec<SidebarRow> {
         && let Some(store) = SettingsStore::try_global(cx)
     {
         let settings = &store.read(cx).settings;
-        items.push(row(
-            t!("sidebar.show_all_as_list"),
-            SidebarAction::FavoritesAsList(settings.favorites_in_list()),
-        ));
+        // Not when they are and none can go back to the tiles: all are in groups, or files.
+        let as_list = settings.favorites_in_list();
+        if !as_list || settings.has_row_for_tiles() {
+            items.push(row(
+                t!("sidebar.show_all_as_list"),
+                SidebarAction::FavoritesAsList(as_list),
+            ));
+        }
         // Desktop, Downloads and the others, taken off by mistake or long ago, come back from
         // here, where Windows has them (#1081).
         if !crate::quick_access::default_folders_missing(settings, cx).is_empty() {
@@ -264,6 +307,7 @@ pub(in crate::workspace) fn item_menu(item: Item, cx: &App) -> Vec<SidebarRow> {
         }
     }
     items.extend(arrange::item_rows(item, &shown));
+    items.extend(arrange::foot_row(item, cx));
     items.extend(Workspace::sidebar_space_menu(cx));
     items
 }

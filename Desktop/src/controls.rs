@@ -3,7 +3,7 @@ use super::*;
 pub struct ScrollRegion {
     last: Cell<usize>,
     handle: ScrollHandle,
-    drag: arke_ui::scrollbar::ScrollbarDrag,
+    drag: desktop_kit::scrollbar::ScrollbarDrag,
 }
 impl ScrollRegion {
     pub fn wrap(&self, content: Stateful<Div>, key: usize, fill: bool) -> Div {
@@ -17,16 +17,28 @@ impl ScrollRegion {
             .min_h_0()
             .when(fill, |v| v.flex_1())
             .child(content.track_scroll(&self.handle))
-            .child(arke_ui::scrollbar::scrollbar(
+            .child(desktop_kit::scrollbar::scrollbar(
                 self.handle.clone(),
                 self.drag.clone(),
             ))
     }
 }
+mod backgrounds_ui;
+mod concentrate;
+mod hot_corners;
+#[cfg(all(test, feature = "visual-tests"))]
+pub(crate) use hot_corners::PICK_NOTICE;
 pub mod detail;
 pub mod index;
 mod monitors;
 mod popups;
+mod presentation;
+#[cfg(test)]
+pub(crate) use backgrounds_ui::WIDGETS_SETTINGS;
+#[cfg(test)]
+pub(crate) use concentrate::FOCUS_SETTINGS;
+#[cfg(test)]
+pub(crate) use presentation::{MESSAGE_SETTINGS, MOTION_SETTINGS, SECONDS_SETTINGS};
 mod quick;
 mod radios;
 pub(crate) use quick::Editor as QuickEditor;
@@ -34,6 +46,7 @@ mod readouts;
 mod visual;
 #[cfg(test)]
 thread_local! {
+    pub(crate) static FOLDER_COLOR: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
     pub(crate) static LOGIN_BUTTON: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
     pub(crate) static GLASS_RAIL: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
     pub(crate) static MAXIMIZED_MENU_BUTTON: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
@@ -45,13 +58,18 @@ pub enum Page {
     General,
     Appearance,
     Desktop,
+    MenuBar,
+    Backdrop,
     Display,
     Sound,
     Network,
     Input,
+    Accessibility,
     Power,
     Storage,
     Apps,
+    Notifications,
+    Focus,
     Security,
     More,
     Index,
@@ -69,27 +87,41 @@ pub fn sync_appearance(choice: Option<bool>) -> bool {
     theme::set_dark(dark);
     true
 }
-pub const PAGES: [(Page, Icon, u32, &str, &str); 13] = [
+pub const PAGES: [(Page, Icon, u32, &str, &str); 18] = [
     (
         General,
         Icon::Settings,
         0x647186,
         "通用",
-        "电脑 系统 关于 内存 版本 信息 开机自启动 登录时自动启动 随系统启动 MAC Desktop 诊断 日志 反馈 报错 log 默认工具 Arke 文件管理器 文件资源管理器 Argus 活动监视器 任务管理器",
+        "电脑 系统 关于 内存 版本 信息 开机自启动 登录时自动启动 随系统启动 MAC Desktop 诊断 日志 反馈 报错 log 默认工具 Arke 文件管理器 文件资源管理器 Argus 活动监视器 任务管理器 文件管理器设置 活动监视器设置 搜索与索引 文件名索引 搜索索引 监视组件 性能历史 Windows 集成 剪贴板历史记录 贴靠窗口 拖动时显示窗口内容 最近打开的项目",
     ),
     (
         Page::Appearance,
         Icon::Sun,
         0x007aff,
         "外观",
-        "主题 透明度 不透明度 玻璃 液态玻璃 Liquid Glass 深色 浅色 自动 强调色 高亮 色调 颜色",
+        "主题 透明度 不透明度 玻璃 液态玻璃 Liquid Glass 深色 浅色 自动 强调色 高亮 色调 颜色 文件夹颜色 桌面文件夹颜色 目录颜色 文件夹外观",
     ),
     (
         DeskPage,
         Icon::KfDesktop,
         0x126cfa,
         "桌面与 Dock",
-        "Windows 任务栏 开始菜单 搜索 Arke 资源管理器 启动台 固定 自动隐藏 图标 大小 放大 顶栏 灵动岛 悬停 macOS 桌面模式 堆叠 整理盒 文件夹 背景 显示窗口数量角标 蓝色角标 窗口数 全屏时隐藏顶栏和 Dock F11 全屏隐藏 底栏 窗口最大化时隐藏 Dock 窗口最大化时隐藏顶栏 最大化隐藏顶栏 窗口最大化时保留灵动岛 全屏隐藏灵动岛 最大化保留灵动岛 中央胶囊",
+        "触发角 屏幕角 热角 hot corners Windows 任务栏 开始菜单 搜索 Arke 资源管理器 启动台 固定 自动隐藏 图标 大小 放大 顶栏 灵动岛 悬停 弹跳 打开应用时弹跳 指示灯 运行指示 标记 显示桌面项目 隐藏桌面文件 隐藏图标 演示 录屏 macOS 桌面模式 堆叠 整理盒 文件夹 背景 显示窗口数量角标 蓝色角标 窗口数 全屏时隐藏顶栏和 Dock F11 全屏隐藏 底栏 窗口最大化时隐藏 Dock 窗口最大化时隐藏顶栏 最大化隐藏顶栏 窗口最大化时保留灵动岛 全屏隐藏灵动岛 最大化保留灵动岛 中央胶囊",
+    ),
+    (
+        Page::MenuBar,
+        Icon::Menu,
+        0x16191f,
+        "菜单栏",
+        "顶栏 时钟 秒钟 时间格式 24 小时 12 小时 星期 日期 动画速度 灵动岛 歌词 播放器 显示窗口标题 输入法 按钮 控制中心",
+    ),
+    (
+        Page::Backdrop,
+        Icon::Image,
+        0x2395c4,
+        "墙纸与小组件",
+        "桌面背景 墙纸 壁纸 系统 动态壁纸 轮换 相册 照片 图片 自定义 随机 小组件 日历 天气 待办事项 时钟 widget wallpaper",
     ),
     (
         Display,
@@ -117,7 +149,14 @@ pub const PAGES: [(Page, Icon, u32, &str, &str); 13] = [
         Icon::Window,
         0x737c92,
         "鼠标与键盘",
-        "光标 指针 滚轮 双击 延迟 触控板 输入法 语言 速度 全局快捷键 热键 Win+S Win+空格 Ctrl Alt",
+        "光标 指针 滚轮 双击 延迟 触控板 输入法 语言 速度 主按钮 使用右键 增强指针精度 滚动非活动窗口 键入时隐藏指针 截图 Print Screen 访问键 全局快捷键 热键 Win+S Win+空格 Ctrl Alt",
+    ),
+    (
+        Page::Accessibility,
+        Icon::Info,
+        0x007aff,
+        "辅助功能",
+        "减弱动态效果 减少动态效果 减少动画 降低透明度 减少透明度 视觉 辅助使用 系统动画 菜单动画 工具提示动画 窗口阴影 始终显示滚动条 粘滞键 筛选键 切换键 鼠标指针轨迹 定位指针",
     ),
     (
         Power,
@@ -137,8 +176,22 @@ pub const PAGES: [(Page, Icon, u32, &str, &str); 13] = [
         Apps,
         Icon::ViewGrid,
         0x495773,
-        "应用与通知",
-        "关闭窗口 资源管理器 内置应用 卸载 程序和功能 默认应用 启动 自启动 消息",
+        "应用",
+        "关闭窗口 资源管理器 内置应用 卸载 程序和功能 默认应用 启动 自启动 应用与通知",
+    ),
+    (
+        Page::Notifications,
+        Icon::Tray,
+        0xf4444f,
+        "通知",
+        "显示预览 免打扰 勿扰模式 消息 提醒 灵动岛通知 未读 微信 企业微信 企微 WeChat WeCom 飞书 Feishu Lark 通知中心",
+    ),
+    (
+        Page::Focus,
+        Icon::Clock,
+        0x6359d4,
+        "专注模式",
+        "勿扰 时段 免打扰 计划 定时 时间 睡眠 工作日 周末 一小时 控制中心 Focus",
     ),
     (
         Security,
@@ -180,19 +233,66 @@ impl Page {
             })
             .map(|p| p.0)
             .collect();
-        if !q.is_empty() && index::has_match(q) {
+        // Specific local controls take precedence over generic Windows
+        // catalogue matches. Exact section names always lead the results.
+        let term = q.trim();
+        let preferred = PAGES
+            .iter()
+            .find(|p| p.3.eq_ignore_ascii_case(term))
+            .map(|p| p.0)
+            .or(match term {
+                "文件管理器设置"
+                | "活动监视器设置"
+                | "搜索与索引"
+                | "文件名索引"
+                | "搜索索引"
+                | "监视组件"
+                | "性能历史"
+                | "Windows 集成" => Some(Page::General),
+                "触发角" | "热角" | "屏幕角" => Some(Page::Desktop),
+                "灵动岛通知" | "通知预览" | "消息提醒" | "显示预览" => {
+                    Some(Page::Notifications)
+                }
+                "墙纸" | "壁纸" | "背景" | "桌面背景" | "小组件" | "天气" | "日历" | "相册" => {
+                    Some(Page::Backdrop)
+                }
+                "勿扰" | "勿扰模式" | "免打扰" | "专注" | "定时" => Some(Page::Focus),
+                "动画速度" | "日期" | "时钟" | "星期" | "歌词" | "秒钟" => {
+                    Some(Page::MenuBar)
+                }
+                "降低透明度" | "减弱动态效果" | "减少动态效果" | "减少透明度" => {
+                    Some(Page::Accessibility)
+                }
+                _ => None,
+            });
+        if let Some(page) = preferred {
+            pages.retain(|p| *p != page);
+            pages.insert(0, page);
+        }
+        if !term.is_empty() && index::has_match(q) && preferred != Some(Page::Index) {
             pages.retain(|p| *p != Page::Index);
             // Keep bar visibility controls ahead of matching Windows settings.
-            let local = (pages.first() == Some(&Page::General)
-                && matches!(
-                    q.trim().to_ascii_lowercase().as_str(),
-                    "arke"
-                        | "argus"
-                        | "任务管理器"
-                        | "活动监视器"
-                        | "文件管理器"
-                        | "文件资源管理器"
-                ))
+            let local = preferred.is_some()
+                || matches!(
+                    pages.first(),
+                    Some(
+                        Page::MenuBar
+                            | Page::Accessibility
+                            | Page::Notifications
+                            | Page::Focus
+                            | Page::Backdrop
+                    )
+                )
+                || (pages.first() == Some(&Page::General)
+                    && matches!(
+                        q.trim().to_ascii_lowercase().as_str(),
+                        "arke"
+                            | "argus"
+                            | "任务管理器"
+                            | "活动监视器"
+                            | "文件管理器"
+                            | "文件资源管理器"
+                    ))
                 || pages.first() == Some(&Page::Desktop)
                     && (q.contains("最大化")
                         || q.contains("顶栏")
@@ -250,8 +350,8 @@ mod navigation_tests {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Toggle {
-    ArkeFiles,
-    ArgusTasks,
+    BuiltInFiles,
+    BuiltInTasks,
     Taskbar,
     GlobalShortcuts,
     RegisteredHotkeysOnly,
@@ -270,6 +370,7 @@ pub enum Toggle {
     Mute,
     Mic,
     Group,
+    DesktopItems,
     Stacked,
     HoverIsland,
     PlayerLyrics,
@@ -282,18 +383,19 @@ pub enum Toggle {
     HideBarsInFullscreen,
     KeepIslandVisible,
     ShowWindowCount,
+    Quiet,
 }
 use Toggle::*;
 impl Toggle {
     pub fn name(self) -> &'static str {
         match self {
             Taskbar => "隐藏 Windows 任务栏",
-            ArkeFiles => "使用 Arke 作为文件管理器",
-            ArgusTasks => "使用 Argus 作为任务管理器",
+            BuiltInFiles => "使用 Arke 文件管理器",
+            BuiltInTasks => "使用 Argus 任务管理器",
             GlobalShortcuts => "全局快捷键",
             RegisteredHotkeysOnly => "仅使用 Ctrl + Alt 快捷键",
             Start => "按 Win 键打开启动台",
-            Search => "按 Win + S 使用 Arke 搜索",
+            Search => "按 Win + S 搜索文件",
             InputSwitcher => "按 Win + 空格直接切换输入法",
             CloseExplorerOnStart => "启动桌面时关闭资源管理器窗口",
             Snap => "整理盒吸附网格",
@@ -307,6 +409,7 @@ impl Toggle {
             Mute => "扬声器静音",
             Mic => "麦克风静音",
             Group => "按类型整理桌面",
+            DesktopItems => "显示桌面项目",
             Stacked => "启用堆叠",
             HoverIsland => "悬停展开灵动岛",
             PlayerLyrics => "使用 QQ 音乐和网易云音乐的同步歌词",
@@ -319,6 +422,7 @@ impl Toggle {
             HideBarsInFullscreen => "全屏时隐藏顶栏和 Dock",
             KeepIslandVisible => "窗口最大化时保留灵动岛",
             ShowWindowCount => "显示窗口数量",
+            Quiet => "勿扰模式",
         }
     }
     fn run(self, on: bool, device: Option<display::Device>) -> Result<(), String> {
@@ -352,6 +456,7 @@ pub(crate) use sliders::dispatch_test::exercise_sliders;
 
 #[derive(Default)]
 pub struct Hardware {
+    corner: usize,
     login: Option<Result<settings_data::login::State, String>>,
     login_error: Option<String>,
     drives: Option<Vec<native::DriveSpace>>,
@@ -402,6 +507,9 @@ impl Desktop {
     pub fn refresh_devices(&mut self, cx: &mut Context<Self>) {
         self.refresh_wireless(cx);
         let page = self.visible_settings_page(cx);
+        if self.shows_system_switches(cx) {
+            self.refresh_catalog(cx);
+        }
         if page == Some(Page::General) {
             self.refresh_login();
         }
@@ -558,8 +666,8 @@ impl Desktop {
     fn state_at(&self, t: Toggle, binding: Option<readouts::Binding>) -> Option<bool> {
         match t {
             Taskbar => Some(!self.layout.keep_taskbar),
-            ArkeFiles => Some(!self.layout.windows_files),
-            ArgusTasks => Some(!self.layout.windows_task_manager),
+            BuiltInFiles => Some(!self.layout.windows_files),
+            BuiltInTasks => Some(!self.layout.windows_task_manager),
             GlobalShortcuts => Some(!self.layout.disable_global_shortcuts),
             RegisteredHotkeysOnly => Some(self.layout.registered_hotkeys_only),
             Start => Some(!self.layout.keep_start),
@@ -577,6 +685,7 @@ impl Desktop {
             Mute => self.hardware.audio.map(|a| a.1),
             Mic => self.hardware.mic.map(|a| a.1),
             Group => Some(self.layout.grouped),
+            DesktopItems => Some(!self.layout.experience.hide_desktop_items),
             Stacked => Some(self.layout.stacked),
             HoverIsland => self.layout.island_hover,
             PlayerLyrics => Some(self.layout.player_lyrics),
@@ -589,6 +698,7 @@ impl Desktop {
             HideBarsInFullscreen => Some(!self.layout.keep_bars_in_fullscreen),
             KeepIslandVisible => Some(!self.layout.hide_island_with_menu),
             ShowWindowCount => Some(!self.layout.hide_dock_window_count),
+            Quiet => Some(self.layout.paused()),
         }
     }
     pub fn toggle(&mut self, t: Toggle, cx: &mut Context<Self>) {
@@ -618,8 +728,8 @@ impl Desktop {
                     native::taskbar(old)
                 }
             }
-            ArkeFiles | ArgusTasks => {
-                if t == ArkeFiles {
+            BuiltInFiles | BuiltInTasks => {
+                if t == BuiltInFiles {
                     self.layout.windows_files = old;
                     self.search_generation += 1;
                     self.hits.clear();
@@ -628,7 +738,7 @@ impl Desktop {
                     self.layout.windows_task_manager = old;
                 }
                 shell::configure_tools(&self.layout);
-                if t == ArkeFiles && !self.preview {
+                if t == BuiltInFiles && !self.preview {
                     native::routing(&self.layout);
                 }
                 cx.emit(Redraw::Menu);
@@ -656,6 +766,11 @@ impl Desktop {
             Snap => self.layout.organizer.snap = !old,
             LockLayout => self.layout.organizer.locked = !old,
             Group => self.layout.grouped = !old,
+            DesktopItems => {
+                self.layout.experience.hide_desktop_items = old;
+                self.selection.hide_items();
+                self.refresh_board(cx);
+            }
             HoverIsland => self.layout.island_hover = Some(!old),
             PlayerLyrics => {
                 self.layout.player_lyrics = !old;
@@ -686,9 +801,10 @@ impl Desktop {
             }
             KeepIslandVisible => {
                 self.layout.hide_island_with_menu = old;
-                cx.emit(Redraw::Menu);
+                cx.emit(Redraw::Island);
             }
             ShowWindowCount => self.layout.hide_dock_window_count = old,
+            Quiet => return self.quiet_notifications(!old, cx),
             _ => {
                 if self.hardware.busy.is_some() {
                     return;
@@ -729,8 +845,8 @@ impl Desktop {
         if matches!(
             t,
             Taskbar
-                | ArkeFiles
-                | ArgusTasks
+                | BuiltInFiles
+                | BuiltInTasks
                 | AutoHide
                 | HideWhenMaximized
                 | HideMenuWhenMaximized
@@ -780,10 +896,11 @@ impl Desktop {
                 let _ = weak.update(cx, |d, cx| d.toggle_at(t, binding, cx));
             });
         let caption = match t {
-            ArkeFiles if value => "用 Arke 打开文件夹、回收站、文件位置和属性。",
-            ArkeFiles => "使用 Windows 资源管理器，Win + S 交给 Windows。",
-            ArgusTasks if value => "从顶栏、灵动岛和设置打开活动监视器。系统快捷键保持不变。",
-            ArgusTasks => "从顶栏、灵动岛和设置打开 Windows 任务管理器。",
+            BuiltInFiles if value => "用 Arke 打开文件夹、回收站、文件位置和属性。",
+            BuiltInFiles => "使用 Windows 资源管理器，Win + S 交给 Windows。",
+            BuiltInTasks if value => "从顶栏、灵动岛和设置打开 Argus，保留系统快捷键。",
+            BuiltInTasks => "从顶栏、灵动岛和设置打开 Windows 任务管理器。",
+            DesktopItems => "隐藏文件、文件夹和整理盒，保留小组件与原有布局。",
             HideMenuWhenMaximized => "仅隐藏窗口所在显示器的顶栏，窗口还原后重新显示。",
             HideBarsInFullscreen => "全屏和无边框游戏中同时隐藏灵动岛和桌面提醒，触碰边缘不唤出。",
             KeepIslandVisible => "仅在窗口最大化并隐藏顶栏时生效。",
@@ -850,7 +967,7 @@ impl Desktop {
             pages.first().copied().unwrap_or(self.page)
         };
         let expansion = settings_window::sidebar_expansion(!self.layout.sidebar_collapsed, w, cx);
-        let sidebar_width = 90. + ((width * 0.24).clamp(204., 240.) - 90.) * expansion;
+        let sidebar_width = 90. + ((width * 0.25).clamp(222., 254.) - 90.) * expansion;
         let collapsed = self.layout.sidebar_collapsed
             || (sidebar_width < 198. && !self.settings_input.focus_handle(cx).is_focused(w));
         let radius = glass::window_radius(w);
@@ -879,7 +996,13 @@ impl Desktop {
             } else {
                 rgba(0x00000018)
             })
-            .p(px(10.))
+            .bg(if theme::is_dark() {
+                rgba(0x4b50601c)
+            } else {
+                rgba(0xf4f7ff86)
+            })
+            .py(px(12.))
+            .px(px(10.))
             .flex()
             .flex_col()
             .gap(px(10.))
@@ -891,32 +1014,41 @@ impl Desktop {
                     d.child(self.account_link(cx))
                 })
         }
-        let mut links = div()
+        let links = PAGES.into_iter().filter(|(p, ..)| pages.contains(p));
+        let mut rows = vec![];
+        let mut selected = None;
+        let mut y = 0.;
+        let mut list = div()
             .id("categories")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .flex()
             .flex_col()
+            .pr(px(11.))
             .gap(px(2.));
-        for (p, icon, color, title, _) in PAGES {
-            if !pages.contains(&p) {
-                continue;
-            }
+        for (p, icon, color, title, _) in links {
             if q.is_empty() && matches!(p, Display | Apps | Page::Index) {
-                links = links.child(div().flex_none().h(px(7.)));
+                list = list.child(div().flex_none().h(px(9.)));
+                y += 11.;
             }
-            links = links.child(
+            if p == page {
+                selected = Some(rows.len());
+            }
+            rows.push(y);
+            y += 40.;
+            list = list.child(
                 div()
                     .id(("page", p as usize))
                     .cursor_pointer()
-                    .h(px(if height > 705. { 35. } else { 32. }))
+                    .h(px(38.))
                     .flex_none()
                     .flex()
                     .items_center()
-                    .gap(px(9.))
+                    .gap(px(11.))
                     .px(px(10.))
-                    .rounded(px(10.))
+                    .rounded(px(11.))
+                    .text_size(px(14.))
                     .when(collapsed, |d| {
                         d.justify_center()
                             .tooltip(move |_, cx| cx.new(|_| glass::Tip(title.to_owned())).into())
@@ -931,28 +1063,52 @@ impl Desktop {
                     .when(page != p, |d| d.hover(|s| s.bg(theme::wash())))
                     .on_click(cx.listener(move |d, _, w, cx| d.dispatch(Action::Page(p), w, cx)))
                     .child(visual::page_icon(p, icon, color, 23.))
-                    .when(!collapsed, |d| d.child(title)),
+                    .when(!collapsed, |d| d.child(div().truncate().child(title))),
             );
         }
-        side = side.child(links).when(!collapsed, |d| {
-            d.child(
+        let account_visible = !collapsed && height >= 680. && q.is_empty();
+        let available = height
+            - if collapsed {
+                68.
+            } else if account_visible {
+                229.
+            } else {
+                162.
+            };
+        let (scroll, drag) = settings_window::sidebar_scroll(&rows, selected, available, w);
+        side = side
+            .child(
                 div()
                     .flex()
-                    .items_center()
-                    .gap(px(9.))
-                    .px(px(6.))
-                    .py(px(6.))
-                    .child(picture(self.logo.clone(), 28.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("MAC Desktop"),
-                    )
-                    .child(cmd("退出", Action::Quit, cx)),
+                    .flex_col()
+                    .relative()
+                    .min_h_0()
+                    .flex_1()
+                    .child(list.track_scroll(&scroll))
+                    .child(desktop_kit::scrollbar::scrollbar(scroll, drag)),
             )
-        });
+            .when(!collapsed, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .h(px(40.))
+                        .items_center()
+                        .gap(px(9.))
+                        .px(px(7.))
+                        .child(picture(self.logo.clone(), 28.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("MAC Desktop"),
+                        )
+                        .child(cmd("退出", Action::Quit, cx)),
+                )
+            });
         let mut content = div()
             .rounded_r(px(radius))
             .bg(if theme::is_dark() {
@@ -1016,9 +1172,9 @@ impl Desktop {
             );
         content = content.child(bar);
         let key = if let Some(pane) = self.details.pane {
-            16 + pane as usize + self.details.revision.wrapping_mul(64)
+            PAGES.len() + pane as usize + self.details.revision.wrapping_mul(128)
         } else if page == Page::Index {
-            page as usize + self.browser.revision.wrapping_mul(64)
+            page as usize + self.browser.revision.wrapping_mul(128)
         } else {
             page as usize
         };
@@ -1032,8 +1188,8 @@ impl Desktop {
             .max_w(px(845.))
             .mx_auto()
             .overflow_y_scroll()
-            .gap(px(11.))
-            .pr(px(5.))
+            .gap(px(13.))
+            .pr(px(12.))
             .pb(px(12.));
         let body = if let Some(pane) = self.details.pane {
             self.detail_body(pane, w, body, cx)
@@ -1043,18 +1199,16 @@ impl Desktop {
                 "未找到匹配的设置，请尝试其他关键词。",
             ))
         } else {
-            self.page_content(page, body, cx)
+            self.page_content(page, body, w, cx)
         };
         let body = self.settings_scroll.wrap(body, key, true);
-        let pane = self.details.pane;
-        let key = pane.map_or(page as usize, |p| 16 + p as usize);
-        let t = motion::enter(("settings-arrive", key), 190, w, cx);
-        let remaining = 1. - motion::curve(t, 0.2, 0.8, 0.22, 1.);
-        content = content.child(
-            body.left(px(if pane.is_some() { 12. * remaining } else { 0. }))
-                .top(px(if pane.is_none() { 6. * remaining } else { 0. }))
-                .opacity(1. - 0.5 * remaining),
-        );
+        content = content.child(settings_window::animate_pane(
+            body,
+            page as usize,
+            self.details.pane.map(|p| p as usize),
+            w,
+            cx,
+        ));
         glass::window_surface(radius, active)
             .size_full()
             .flex()
@@ -1066,6 +1220,7 @@ impl Desktop {
         &self,
         page: Page,
         mut body: Stateful<Div>,
+        w: &mut Window,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         use Setting::*;
@@ -1073,7 +1228,21 @@ impl Desktop {
             Page::Index => return self.browse_index(body, cx),
             General => return self.general_page(body, cx),
             Page::Appearance => return self.appearance_page(body, cx),
+            Page::MenuBar => return self.menu_bar_page(body, cx),
+            Page::Notifications => return self.notifications_page(body, w, cx),
+            Page::Focus => return self.focus_page(body, cx),
+            Page::Backdrop => return self.backdrop_page(body, cx),
+            Page::Accessibility => return self.accessibility_page(body, cx),
             DeskPage => {
+                let corners_first = matches!(
+                    self.settings_input
+                        .read(cx)
+                        .text()
+                        .trim()
+                        .to_ascii_lowercase()
+                        .as_str(),
+                    "触发角" | "热角" | "屏幕角" | "hot corners"
+                );
                 let sizes = self.segments(
                     "dock-size",
                     [("小", 36), ("标准", 45), ("大", 56), ("特大", 64)],
@@ -1081,17 +1250,19 @@ impl Desktop {
                     cx,
                 );
                 body = body
+                    .when(corners_first,|body|body.child(self.hot_corners(cx)))
                     .child(section("桌面模式"))
                     .child(self.layout_samples(cx))
                     .child(
                         settings_group()
-                            .when(self.layout.mac_mode, |g| {
+                            .child(self.toggle_row(DesktopItems, cx))
+                            .when(!self.layout.experience.hide_desktop_items && self.layout.mac_mode, |g| {
                                 g.child(self.toggle_row(Stacked, cx)).child(row(
                                     "从右上角按列排列",
                                     cmd("重新排列", Action::Arrange, cx),
                                 ))
                             })
-                            .when(!self.layout.mac_mode, |g| {
+                            .when(!self.layout.experience.hide_desktop_items && !self.layout.mac_mode, |g| {
                                 g.child(self.toggle_row(Group, cx))
                             }),
                     )
@@ -1108,6 +1279,7 @@ impl Desktop {
                         settings_group()
                             .child(row("Dock 图标大小", sizes))
                             .child(self.toggle_row(ShowWindowCount, cx))
+                            .child(self.dock_preferences(cx))
                             .child(row(
                                 "文件夹堆栈",
                                 cmd("映射文件夹…", Action::MapFolder(None), cx),
@@ -1153,24 +1325,12 @@ impl Desktop {
                                 ))
                             }),
                     )
-                    .child(section("顶栏"))
                     .child(
                         settings_group()
-                            .child(self.toggle_row(HoverIsland, cx))
-                            .child(self.toggle_row(SpringIsland, cx))
-                            .child(self.toggle_row(PlayerLyrics, cx))
-                            .child(self.toggle_row(OnlineLyrics, cx))
-                            .child(div().px(px(15.)).py(px(7.)).child(sub("优先读取本地 LRC。开启在线查询后，仅将这两款播放器的歌名和歌手发送给对应平台，或在缺少歌词时发送给已开启的 LRCLIB。")))
-                            .child(row(
-                                "灵动岛动画速度",
-                                self.segments(
-                                    "island-speed",
-                                    [("关闭", 0), ("快速", 190), ("标准", 320), ("缓慢", 470)],
-                                    self.original.island_duration,
-                                    cx,
-                                ),
-                            )),
+                            .child(row("时钟和灵动岛",cmd("菜单栏…",Action::Page(Page::MenuBar),cx)))
+                            .child(row("最大化时的消息提醒",cmd("通知…",Action::Page(Page::Notifications),cx))),
                     )
+                    .when(!corners_first,|body|body.child(self.hot_corners(cx)))
                     .child(section("全局快捷键"))
                     .child(self.shortcuts_group(cx))
                     .child(section("Windows 桌面"))
@@ -1209,11 +1369,11 @@ impl Desktop {
                             .child(row(
                                 "桌面背景",
                                 div().flex().items_center().gap(px(8.)).child(sub(
-                                    if self.wallpaper_load.custom { "自定义图片" }
+                                    if self.wallpaper_load.custom { "自定义" }
                                     else if self.layout.wallpaper.is_some() { "自定义图片未载入，暂时跟随系统" }
                                     else { "跟随系统与动态壁纸" }
                                 ))
-                                    .when(self.layout.wallpaper.is_some(),|v|v.child(cmd("跟随系统",Action::Wallpaper(None),cx))),
+                                    .child(cmd("墙纸与小组件…",Action::Page(Page::Backdrop),cx)),
                             )),
                     )
                     .child(sub(
@@ -1295,6 +1455,10 @@ impl Desktop {
                             .child(self.slider("指针速度", Mouse, cx))
                             .child(self.slider("滚轮行数", Wheel, cx))
                             .child(self.slider("双击间隔", Double, cx))
+                            .child(self.system_row("swap", "使用右键作为主按钮", cx))
+                            .child(self.system_row("speedup", "增强指针精度", cx))
+                            .child(self.system_row("wheel", "滚动指针下方的非活动窗口", cx))
+                            .child(self.system_row("vanish", "键入时隐藏指针", cx))
                             .child(link("鼠标属性", "main.cpl", cx)),
                     )
                     .child(visual::input_heading(true))
@@ -1302,6 +1466,8 @@ impl Desktop {
                         settings_group()
                             .child(self.slider("重复速度", Speed, cx))
                             .child(self.slider("重复延迟", Delay, cx))
+                            .child(self.system_row("cues", "给菜单访问键加下划线", cx))
+                            .child(self.system_row("print", "按 Print Screen 打开截图工具", cx))
                             .child(link("语言和输入法", "ms-settings:regionlanguage", cx))
                             .child(link("触摸板", "ms-settings:devices-touchpad", cx)),
                     )

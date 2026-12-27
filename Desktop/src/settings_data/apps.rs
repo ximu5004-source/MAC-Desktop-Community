@@ -4,8 +4,7 @@ use std::path::Path;
 use windows::Win32::UI::Shell::*;
 pub(crate) mod login;
 
-const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved";
+use desktop_kit::startup::{APPROVED, RUN, decode as startup_state, set as set_startup};
 const NOTIFY: &str = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings";
 const PUSH: &str = r"Software\Microsoft\Windows\CurrentVersion\PushNotifications";
 
@@ -110,20 +109,15 @@ pub fn choose(ext: &str, protocol: bool) -> R<String> {
         )),
     }
 }
-fn startup_state(record: Option<&winreg::RegValue>) -> Option<bool> {
-    match record {
-        None => Some(true),
-        Some(v) if v.vtype == REG_BINARY && v.bytes.len() == 12 && v.bytes[1..4] == [0, 0, 0] => {
-            match v.bytes[0] {
-                2 => Some(true),
-                3 => Some(false),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
 fn startup_rows(s: &mut Sheet) {
+    if !shell::windows_tasks() {
+        s.head(
+            line("登录时启动", "按来源筛选，查看计划任务和应用包").button(
+                "在活动监视器中查看",
+                Op::Activity(shell::ActivityView::Startup),
+            ),
+        );
+    }
     s.system(
         Pane::Startup,
         "管理所有用户、应用包和由系统策略控制的启动项",
@@ -133,7 +127,6 @@ fn startup_rows(s: &mut Sheet) {
             if own && kind == "Run32" {
                 continue;
             }
-            let status = hive.open_subkey(format!(r"{APPROVED}\{kind}")).ok();
             let names = if kind == "StartupFolder" {
                 let dir = std::env::var_os(if own { "APPDATA" } else { "ProgramData" })
                     .map(std::path::PathBuf::from)
@@ -163,8 +156,7 @@ fn startup_rows(s: &mut Sheet) {
                     .collect()
             };
             for name in names {
-                let value = status.as_ref().and_then(|k| k.get_raw_value(&name).ok());
-                let state = startup_state(value.as_ref());
+                let state = desktop_kit::startup::state(&hive, kind, &name);
                 let detail = format!(
                     "{}   ·   {}",
                     if own { "当前账户" } else { "所有用户" },
@@ -185,37 +177,6 @@ fn startup_rows(s: &mut Sheet) {
 }
 pub fn startup(kind: &str, name: &str, on: bool) -> R<()> {
     set_startup(&cu(), kind, name, on)
-}
-fn set_startup(root: &RegKey, kind: &str, name: &str, on: bool) -> R<()> {
-    if !matches!(kind, "Run" | "StartupFolder") || name.is_empty() {
-        return Err("无法更改此启动项".into());
-    }
-    let k = root
-        .create_subkey(format!(r"{APPROVED}\{kind}"))
-        .map_err(err)?
-        .0;
-    let old = match k.get_raw_value(name) {
-        Ok(v) => Some(v),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(err(e)),
-    };
-    if startup_state(old.as_ref()).is_none() {
-        return Err("此启动项由系统管理".into());
-    }
-    let mut bytes = vec![0u8; 12];
-    bytes[0] = if on { 2 } else { 3 };
-    if !on {
-        let stamp = (chrono::Utc::now().timestamp_millis() + 11644473600000) * 10_000;
-        bytes[4..].copy_from_slice(&stamp.to_le_bytes());
-    }
-    k.set_raw_value(
-        name,
-        &winreg::RegValue {
-            bytes: bytes.into(),
-            vtype: REG_BINARY,
-        },
-    )
-    .map_err(err)
 }
 pub fn toast(on: bool) -> R<()> {
     cu().create_subkey(PUSH)

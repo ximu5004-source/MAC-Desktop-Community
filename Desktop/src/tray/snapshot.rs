@@ -63,7 +63,9 @@ fn decode(data: &[u8]) -> Option<art::Picture> {
     }
     let icon = art::png(data)?;
     icon.as_bytes(0)?
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .any(|p| p[3] > 0)
         .then_some(icon)
 }

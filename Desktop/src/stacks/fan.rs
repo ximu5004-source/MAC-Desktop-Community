@@ -77,7 +77,7 @@ impl Desktop {
                 .collect::<Vec<_>>()
         });
         let count = filter.as_ref().map_or(self.folder.len(), Vec::len);
-        let rows = count.max(1).min(LIMIT).min((available / PITCH) as usize);
+        let rows = count.clamp(1, LIMIT).min((available / PITCH) as usize);
         let height = rows as f32 * PITCH;
         let max_scroll = count.saturating_sub(rows) as f32;
         let now = Instant::now();

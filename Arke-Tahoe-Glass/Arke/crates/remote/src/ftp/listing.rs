@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! What an FTP server lists, read into [`Item`]s: MLSD's facts, and the two layouts of LIST that
 //! servers use (Unix's `ls -l` and the DOS-style one). A line that makes no sense is skipped, never
 //! an error: a folder with one odd line still lists.
@@ -89,6 +93,21 @@ fn unix_seconds(time: SystemTime) -> i64 {
         Ok(after) => whole(after),
         Err(before) => -whole(before.duration()),
     }
+}
+
+/// `time` as `MFMT` takes it, `YYYYMMDDHHMMSS` in UTC; `None` for a year that isn't four digits.
+pub(super) fn fact_time(time: SystemTime) -> Option<String> {
+    let seconds = unix_seconds(time);
+    let (year, month, day) = arke_core::time::civil_from_days(seconds.div_euclid(86_400));
+    let of_day = seconds.rem_euclid(86_400);
+    (1..=9999).contains(&year).then(|| {
+        format!(
+            "{year:04}{month:02}{day:02}{:02}{:02}{:02}",
+            of_day / 3600,
+            of_day / 60 % 60,
+            of_day % 60
+        )
+    })
 }
 
 /// Whether a listed time has hours and minutes: an old file's line gives only its day, which reads
@@ -626,5 +645,39 @@ mod tests {
         data.extend_from_slice(b"\r\nc");
         let all: Vec<&[u8]> = lines(&data).collect();
         assert_eq!(all, [&b"a"[..], &b"b"[..], &b"c"[..]]);
+    }
+
+    /// How long the lines of a folder of 20,000 files take to read. Run in release.
+    #[test]
+    #[ignore = "benchmark; run manually"]
+    #[expect(clippy::print_stdout, reason = "the result")]
+    fn list_speed() {
+        for (what, line) in [
+            (
+                "unix",
+                "-rw-r--r--   1 user group   12345 Dec 10 12:00 some file name.txt\r\n",
+            ),
+            (
+                "mlsd",
+                "type=file;size=12345;modify=20261210120000;UNIX.mode=0644; some file name.txt\r\n",
+            ),
+        ] {
+            let data = line.repeat(20_000);
+            let mut took: Vec<_> = (0..101)
+                .map(|_| {
+                    let started = std::time::Instant::now();
+                    let read = lines(data.as_bytes())
+                        .filter_map(|l| match what {
+                            "unix" => parse_list(l, now()),
+                            _ => parse_mlsd(l),
+                        })
+                        .count();
+                    assert_eq!(read, 20_000);
+                    started.elapsed()
+                })
+                .collect();
+            took.sort();
+            println!("{what}: median {:?}, best {:?}", took[50], took[0]);
+        }
     }
 }

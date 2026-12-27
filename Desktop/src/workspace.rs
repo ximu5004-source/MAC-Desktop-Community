@@ -5,7 +5,9 @@ pub(crate) struct WallpaperLoad {
     pub(crate) busy: bool,
     pub(crate) custom: bool,
     committed: bool,
-    next: Option<Option<String>>,
+    next: Option<backgrounds::Selection>,
+    pub(crate) picking: bool,
+    pub(crate) rotated: Option<Instant>,
 }
 #[derive(Clone)]
 pub enum Action {
@@ -14,8 +16,10 @@ pub enum Action {
     Panel(Panel),
     Page(Page),
     Open(String),
+    QuickLook(String),
+    FolderColor(String, Option<u8>),
     EmptyBin,
-    Arke,
+    FileManager,
     Search(String),
     Folder(String),
     CurrentFolder,
@@ -133,37 +137,58 @@ impl Desktop {
     // Decode at most one image at a time. A newer selection supersedes any
     // in-flight one, even when the previous file lives on a slow drive.
     pub(crate) fn load_wallpaper(&mut self, path: Option<String>, cx: &mut Context<Self>) {
+        self.select_background(backgrounds::Selection::Single(path), cx);
+    }
+    pub(crate) fn rotate_background(&mut self, now: Instant, cx: &mut Context<Self>) {
+        if !self.layout.album.rotating() || self.wallpaper_load.busy || self.wallpaper_load.picking
+        {
+            return;
+        }
+        let last = *self.wallpaper_load.rotated.get_or_insert(now);
+        if now.saturating_duration_since(last).as_secs() >= self.layout.album.seconds as u64 {
+            self.select_background(self.layout.next_photo(), cx);
+        }
+    }
+    pub(crate) fn select_background(
+        &mut self,
+        path: backgrounds::Selection,
+        cx: &mut Context<Self>,
+    ) {
         if self.wallpaper_load.busy {
             self.wallpaper_load.next = Some(path);
             return;
         }
         self.wallpaper_load.busy = true;
+        let advancing = matches!(&path, backgrounds::Selection::Next(..));
+        cx.emit(Redraw::Settings);
         let job = cx.background_spawn(async move {
             let start = Instant::now();
-            let image = match path.as_deref() {
-                Some(p) => art::read_wallpaper(p),
-                None => Some(art::system_wallpaper()),
-            };
+            let custom = path.is_custom();
+            let image = path.prepare();
             if diagnostics::Timing::enabled() || image.is_none() {
                 diagnostics::info(
                     "wallpaper.decode",
                     format_args!(
                         "custom={} ok={} elapsed_ms={}",
-                        path.is_some(),
+                        custom,
                         image.is_some(),
                         start.elapsed().as_millis()
                     ),
                 );
             }
-            (path, image)
+            image
         });
         cx.spawn(async move |weak, cx| {
-            let (path, image) = job.await;
+            let image = job.await;
             let _ = weak.update(cx, |d, cx| {
                 d.wallpaper_load.busy = false;
+                d.wallpaper_load.rotated = Some(Instant::now());
                 if let Some(next) = d.wallpaper_load.next.take() {
-                    d.load_wallpaper(next, cx);
-                } else if let Some(image) = image {
+                    d.select_background(next, cx);
+                } else if let Some((path, album, image)) = image {
+                    if let Some(a) = album {
+                        d.layout.album = a;
+                    }
                     let old = std::mem::replace(&mut d.wallpaper, image);
                     cx.drop_image(old, None);
                     d.wallpaper_load.committed = true;
@@ -172,7 +197,11 @@ impl Desktop {
                     d.save();
                     cx.notify();
                 } else {
-                    d.report("无法读取图片，请选择可用的 PNG 或 JPEG 文件");
+                    if advancing && d.layout.album.rotating() {
+                        d.layout.album.seconds = 0;
+                        d.save();
+                    }
+                    d.report("没有可读取的新图片。请选择 PNG、JPEG、BMP 或 WebP 文件");
                     cx.notify();
                 }
             });
@@ -267,12 +296,12 @@ impl Desktop {
             A::Keyboard(_) => "action.keyboard",
             A::Open(_) => "action.open",
             A::EmptyBin => "action.empty_bin",
-            A::Arke | A::Search(_) | A::Folder(_) | A::CurrentFolder
+            A::FileManager | A::Search(_) | A::Folder(_) | A::CurrentFolder
                 if self.layout.windows_files =>
             {
                 "action.explorer"
             }
-            A::Arke | A::Search(_) | A::Folder(_) | A::CurrentFolder => "action.arke",
+            A::FileManager | A::Search(_) | A::Folder(_) | A::CurrentFolder => "action.files",
             A::Device(_) => "action.device",
             A::TestDisplay | A::KeepDisplay(_) | A::Choose(_) => "action.display",
             A::Task(..) | A::CloseWindow(_) | A::QuitApp(_) => "action.window",
@@ -321,7 +350,7 @@ impl Desktop {
                 self.show(Panel::Settings, w, cx);
                 Ok(())
             }
-            A::Arke => {
+            A::FileManager => {
                 self.show(Panel::Home, w, cx);
                 shell::file_manager(None, None)
             }
@@ -406,7 +435,7 @@ impl Desktop {
             A::CloseWindow(task) => shell::close_window(&task),
             A::Open(p)
                 if !self.layout.windows_files
-                    && shell::is_arke(self.targets.get(&p).unwrap_or(&p)) =>
+                    && shell::is_manager(self.targets.get(&p).unwrap_or(&p)) =>
             {
                 self.show(Panel::Home, w, cx);
                 shell::file_manager(None, None)
@@ -417,6 +446,15 @@ impl Desktop {
                     || p.eq_ignore_ascii_case("::{26EE0668-A00A-44D7-9371-BEB064C98683}") =>
             {
                 self.show(Panel::Settings, w, cx);
+                Ok(())
+            }
+            A::FolderColor(path, tone) => {
+                self.assign_folder_color(&path, tone, cx);
+                Ok(())
+            }
+            A::QuickLook(path) => {
+                self.show(Panel::Home, w, cx);
+                self.quick_look(Some(&path), cx);
                 Ok(())
             }
             A::Open(p) => {
@@ -631,10 +669,25 @@ impl Desktop {
                 shell::reveal(&p)
             }
             A::ShellMenu(p) => {
-                let owner = self.main_handle;
-                Self::shell_dialog(cx, move || {
-                    native::context(owner, &p).map_err(|e| e.to_string())
-                });
+                let request = crate::menu_host::Request::capture(
+                    windows::Win32::Foundation::HWND(self.main_handle as _),
+                    vec![p.into()],
+                );
+                cx.spawn(async move |weak, cx| {
+                    let result = match request {
+                        Ok(request) => request.open().await,
+                        Err(e) => Err(e),
+                    };
+                    let _ = weak.update(cx, |d, cx| match result {
+                        Ok(true) => d.refresh_desktop_files(cx),
+                        Ok(false) => {}
+                        Err(e) => {
+                            d.report(e.to_string());
+                            cx.notify()
+                        }
+                    });
+                })
+                .detach();
                 Ok(())
             }
             A::CopyPath(p) => {
@@ -833,12 +886,20 @@ impl Desktop {
                 list
             }
             "文件" => vec![
-                item(self.layout.open_manager_label(), A::Arke),
+                item(self.layout.open_manager_label(), A::FileManager),
                 item("新建桌面文件夹", A::NewFolder),
                 item("搜索文件    F2", A::Panel(Panel::Search)),
                 item("下载项目", A::Folder(shell::downloads())),
             ],
+            "视图" | "桌面" if self.layout.experience.hide_desktop_items => vec![
+                item("显示桌面项目", A::Toggle(Toggle::DesktopItems)),
+                item("编辑小组件…", A::Panel(Panel::Widgets)),
+                item("刷新桌面    F5", A::Refresh),
+                item("桌面与 Dock", A::Page(Page::Desktop)),
+                item("显示器设置", A::Page(Page::Display)),
+            ],
             "视图" | "桌面" if self.layout.mac_mode => vec![
+                item("隐藏桌面项目", A::Toggle(Toggle::DesktopItems)),
                 item("新建文件夹", A::NewFolder),
                 item(
                     if self.layout.stacked {
@@ -855,6 +916,7 @@ impl Desktop {
                 item("显示器设置", A::Page(Page::Display)),
             ],
             "视图" | "桌面" => vec![
+                item("隐藏桌面项目", A::Toggle(Toggle::DesktopItems)),
                 item("编辑小组件…", A::Panel(Panel::Widgets)),
                 item(
                     if self.layout.grouped {
@@ -890,8 +952,8 @@ impl Desktop {
                 item("打开回收站", A::Open(shell::RECYCLE_BIN.into())),
                 item("清空回收站…", A::EmptyBin),
             ],
-            "Arke" => vec![
-                item(self.layout.open_manager_label(), A::Arke),
+            "文件管理器" => vec![
+                item(self.layout.open_manager_label(), A::FileManager),
                 item("搜索文件", A::Panel(Panel::Search)),
                 item("下载", A::Open(shell::downloads())),
             ],
@@ -917,15 +979,8 @@ impl Desktop {
                 item("关于本机", A::Page(Page::General)),
                 item("导出诊断日志…", A::ExportLogs),
                 item("启动台    F1", A::Panel(Panel::Launch)),
-                item(
-                    if self.layout.windows_files {
-                        "搜索文件    F2"
-                    } else {
-                        "Arke 搜索    F2"
-                    },
-                    A::Panel(Panel::Search),
-                ),
-                item(self.layout.open_manager_label(), A::Arke),
+                item("搜索文件    F2", A::Panel(Panel::Search)),
+                item(self.layout.open_manager_label(), A::FileManager),
                 item(
                     self.layout.monitor_name(),
                     A::Open(self.layout.monitor_target().into()),
@@ -971,8 +1026,14 @@ impl Desktop {
         }
         let path = p.to_owned();
         let mut items = vec![item("打开", A::Open(path.clone()))];
+        if Path::new(p).is_absolute() {
+            items.push(item("快速查看", A::QuickLook(path.clone())));
+        }
         if Path::new(p).is_absolute() && Path::new(p).parent().is_some() {
             items.push(item("打开文件所在的位置", A::Reveal(path.clone())));
+        }
+        if self.board_directory(p) {
+            items.push(item("文件夹颜色", A::FolderColor(path.clone(), None)));
         }
         let targets = self.tasks_for(p);
         let target = self.dock_target(p);
@@ -1057,7 +1118,10 @@ impl Desktop {
             );
         }
         items.push(item("复制路径", A::CopyPath(path.clone())));
-        if !self.layout.windows_files && Path::new(p).is_absolute() && shell::arke().is_some() {
+        if !self.layout.windows_files
+            && Path::new(p).is_absolute()
+            && shell::manager_exe().is_some()
+        {
             items.push(item("属性", A::Properties(path.clone())));
             items.push(item("Windows 属性…", A::WindowsProperties(path.clone())));
         } else {
@@ -1108,6 +1172,10 @@ impl Desktop {
                 );
                 continue;
             }
+            if let Action::FolderColor(path, _) = a {
+                node = node.child(self.folder_palette(path, cx));
+                continue;
+            }
             let action = a.clone();
             node = node.child(
                 div()
@@ -1155,8 +1223,11 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         self.selection.positions.insert(e.path.clone(), pos);
-        let art = if self.layout.mac_mode && self.board_directory(&e.path) {
-            picture(self.folder_icon.clone(), 58.)
+        let art = if self.board_directory(&e.path) {
+            picture(
+                self.layout.folder_image(&e.path),
+                if self.layout.mac_mode { 58. } else { 48. },
+            )
         } else {
             self.art(&e.path, if self.layout.mac_mode { 56. } else { 48. })
         };
@@ -1265,6 +1336,8 @@ impl Desktop {
             .on_click(cx.listener(move |d, ev: &ClickEvent, w, cx| {
                 if ev.click_count() >= 2 && !d.moving {
                     d.dispatch(Action::Open(path.clone()), w, cx)
+                } else if !d.moving {
+                    d.focus_selected_files(w, cx);
                 }
             }))
             .on_mouse_down(
@@ -1292,6 +1365,8 @@ impl Desktop {
     pub fn board(&mut self, w: &Window, cx: &Context<Self>) -> AnyElement {
         self.selection.positions.clear();
         let board = div()
+            .track_focus(&self.file_keys)
+            .on_key_down(cx.listener(Self::file_key))
             .absolute()
             .inset_0()
             .on_mouse_down(
@@ -1301,6 +1376,12 @@ impl Desktop {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|d, e: &MouseDownEvent, w, cx| {
+                    if d.layout.experience.hide_desktop_items {
+                        if d.panel != Panel::Home {
+                            d.show(Panel::Home, w, cx);
+                        }
+                        return;
+                    }
                     let icon_height = if d.layout.mac_mode { 98. } else { 85. };
                     let cells = d
                         .selection
@@ -1318,7 +1399,9 @@ impl Desktop {
                     }
                 }),
             );
-        let board = if self.layout.mac_mode {
+        let board = if self.layout.experience.hide_desktop_items {
+            board
+        } else if self.layout.mac_mode {
             self.mac_icons(board, w, cx)
         } else {
             self.organizer(board, w, cx)
@@ -1410,7 +1493,7 @@ impl Render for Desktop {
         // behind it. The first exit frame restores them for the crossfade.
         let paint_desktop = paper && !self.launch_covers_desktop();
         if (paint_desktop || matches!(self.panel, Panel::Tray | Panel::TrayManager))
-            && !self.layout.quiet_badges
+            && !self.layout.paused()
             && self.attention.animating()
         {
             w.on_next_frame(|w, _| w.refresh());

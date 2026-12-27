@@ -14,7 +14,7 @@ pub(super) const ROW_PADDING: f32 = 8.;
 pub(super) const PREVIEW_WIDTH: f32 = 76.;
 pub(super) const PREVIEW_GAP: f32 = 10.;
 pub(super) const ROW_GAP: f32 = 4.;
-pub(super) const SIDE_DEFAULT: f32 = 248.;
+pub(super) const SIDE_DEFAULT: f32 = 310.;
 pub(super) const SIDE_MIN: f32 = 200.;
 pub(super) const SIDE_MAX: f32 = 440.;
 /// Space between the device list and the detail card.
@@ -295,7 +295,7 @@ fn device_row<E: Styled>(row: E, p: Palette, height: Pixels) -> E {
         .gap(px(PREVIEW_GAP))
         .border_1()
         .border_color(gpui_kit::gpui::transparent_black())
-        .rounded(px(6.))
+        .rounded(px(12.))
 }
 
 impl Desktop {
@@ -1189,7 +1189,7 @@ impl Desktop {
                     .h(selected_height)
                     .border_1()
                     .border_color(p.stroke)
-                    .rounded(px(6.))
+                    .rounded(px(12.))
                     .bg(p.layer_strong)
                     .child(
                         div()
@@ -1263,11 +1263,16 @@ impl Desktop {
                         .child(device.title.clone()),
                 )
                 .children(Self::shown_model(device, &nameless).map(|model| {
+                    let name = SharedString::from(model.to_owned());
                     div()
+                        .id(("device-model", index))
                         .text_size(theme::font(12.))
                         .text_color(p.muted)
                         .truncate()
-                        .child(model.to_owned())
+                        .child(name.clone())
+                        .tooltip(move |window, cx| {
+                            widgets::wrapping_tooltip(name.clone(), px(360.), window, cx)
+                        })
                 }))
                 .child(
                     div()
@@ -1324,7 +1329,7 @@ impl Desktop {
                         .flex_shrink_0()
                         .mt(place.gap)
                         .h(place.height)
-                        .rounded(px(6.))
+                        .rounded(px(12.))
                         .bg(p.accent.opacity(0.08)),
                 );
                 continue;

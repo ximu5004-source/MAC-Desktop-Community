@@ -6,8 +6,7 @@ fn quit_label(label: &str, name: &str) -> bool {
         .split('\t')
         .next()
         .unwrap_or("")
-        .replace('&', "")
-        .replace('…', "");
+        .replace(['&', '…'], "");
     let label = label.trim().trim_end_matches("...");
     [
         "退出应用",

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Buttons drawn with the pane's look that other views use too: the ghost icon buttons, the
 //! window's caption buttons and the bars' vertical divider.
 
@@ -12,7 +16,7 @@ use crate::chrome::ChromeExt as _;
 use crate::theme;
 use crate::workspace::TooltipBelowExt as _;
 
-pub(in crate::explorer) fn vertical_divider() -> impl IntoElement {
+pub(crate) fn vertical_divider() -> impl IntoElement {
     div()
         .w(px(1.))
         .h(theme::s_16())
@@ -124,11 +128,6 @@ fn ghost_button_inked(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let tip = SharedString::from(tip.to_string());
-    let (icon, turn) = match (id, icon) {
-        ("back" | "rail-back", Icon::ArrowLeft) => (Icon::ChevronRight, std::f32::consts::PI),
-        ("forward" | "rail-forward", Icon::ArrowRight) => (Icon::ChevronRight, 0.),
-        _ => (icon, turn),
-    };
     crate::components::IconButton::new(id, icon, tip.clone())
         .disabled(!enabled)
         .turn(turn)
@@ -137,6 +136,7 @@ fn ghost_button_inked(
         .when(enabled, |d| d.toolbar_button(id, on_click))
         .tooltip_below(tip)
 }
+
 
 /// Leading window controls. The native window areas retain system resizing,
 /// snap layouts, and the screen-reader actions use the same window commands.

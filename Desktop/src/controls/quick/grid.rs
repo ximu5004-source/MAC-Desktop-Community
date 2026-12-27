@@ -18,6 +18,7 @@ pub(super) enum Control {
     Launchpad,
     Island,
     Search,
+    Quiet,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -53,13 +54,14 @@ impl Control {
         Self::Brightness,
         Self::Volume,
     ];
-    const EXTRAS: [Self; 6] = [
+    const EXTRAS: [Self; 7] = [
         Self::Mute,
         Self::Notifications,
         Self::Tray,
         Self::Launchpad,
         Self::Island,
         Self::Search,
+        Self::Quiet,
     ];
 
     pub(super) fn all() -> impl Iterator<Item = Self> {
@@ -84,11 +86,14 @@ impl Control {
             Self::Launchpad => "launchpad",
             Self::Island => "island",
             Self::Search => "search",
+            Self::Quiet => "focus",
         }
     }
     pub(super) fn slot(self) -> Slot {
         let size = match self {
-            Self::Wifi | Self::Bluetooth | Self::Hotspot | Self::Night => Size::Medium,
+            Self::Wifi | Self::Bluetooth | Self::Hotspot | Self::Night | Self::Quiet => {
+                Size::Medium
+            }
             Self::Brightness | Self::Volume => Size::Wide,
             Self::Media => Size::Large,
             _ => Size::Small,
@@ -109,6 +114,7 @@ impl Control {
                 | Self::Hdr
                 | Self::Mic
                 | Self::Mute
+                | Self::Quiet
         )
     }
 }

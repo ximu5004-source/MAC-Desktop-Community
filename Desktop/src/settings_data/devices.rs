@@ -131,27 +131,38 @@ pub fn read(p: Pane, s: &mut Sheet) -> R<()> {
         Environment => environment(s)?,
         Processes => {
             let mut rows = inventory::processes()?;
-            rows.sort_by_key(|r| std::cmp::Reverse(r.2));
+            rows.sort_by_key(|r| std::cmp::Reverse(r.bytes));
             let tasks = shell::tasks();
             s.note = format!(
                 "{} 个进程  ·  按内存工作集排序，条形长度以占用最多的进程为准",
                 rows.len()
             );
             s.head(line("内存", system::memory()));
-            if shell::windows_tasks() {
+            let native = shell::windows_tasks();
+            if native {
                 s.head(
                     line("Windows 任务管理器", "查看性能图表、服务和进程")
                         .button("打开任务管理器", Op::External(p.route().into())),
                 );
             } else {
+                use shell::ActivityView::*;
                 s.head(
-                    line("活动监视器", "Argus  ·  查看进程和性能曲线")
-                        .button("打开 Argus", Op::External(shell::ARGUS.into())),
+                    line("Argus", "选择要查看的内容")
+                        .button("进程", Op::Activity(Tasks))
+                        .button("性能", Op::Activity(Performance))
+                        .button("服务", Op::Activity(Services))
+                        .button("历史", Op::Activity(History)),
                 );
                 s.system(p, "性能图表、服务和进程的高级管理");
             }
-            let peak = rows.first().map_or(0, |r| r.2);
-            for (name, pid, bytes) in rows {
+            let peak = rows.first().map_or(0, |r| r.bytes);
+            for inventory::ProcessInfo {
+                name,
+                pid,
+                bytes,
+                created,
+            } in rows
+            {
                 let memory = if bytes == 0 {
                     "不可用".to_owned()
                 } else {
@@ -160,6 +171,16 @@ pub fn read(p: Pane, s: &mut Sheet) -> R<()> {
                 let mut row = line(name, format!("PID {pid}   ·   {memory}"));
                 if peak > 0 && bytes > 0 {
                     row = row.marked(Indicator::Fraction(bytes as f32 / peak as f32));
+                }
+                if created != 0 {
+                    // FILETIME is a count of 100ns ticks since 1601.
+                    let unix = (created / 10_000_000) as i64 - 11_644_473_600;
+                    if let Some(start) = chrono::DateTime::from_timestamp(unix, 0) {
+                        row.value.push_str(&format!(
+                            "   ·   启动于 {}",
+                            start.with_timezone(&chrono::Local).format("%m/%d %H:%M")
+                        ));
+                    }
                 }
                 if let Some(t) = tasks.iter().find(|t| t.pid == pid) {
                     row.value.push_str(&format!("   ·   {}", t.title));

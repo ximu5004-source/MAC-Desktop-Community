@@ -245,9 +245,14 @@ pub(crate) fn running(target: &str) -> bool {
     .is_some()
 }
 
-/// Running processes as (executable name, process ID, current working set bytes).
-/// A working set of zero means Windows did not provide the process counters during enumeration.
-pub fn processes() -> Result<Vec<(String, u32, u64)>, String> {
+#[derive(Ord, PartialOrd, PartialEq, Eq)]
+pub struct ProcessInfo {
+    pub name: String,
+    pub pid: u32,
+    pub bytes: u64,
+    pub created: u64,
+}
+pub fn processes() -> Result<Vec<ProcessInfo>, String> {
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }
         .map_err(|error| format!("CreateToolhelp32Snapshot: {error}"))?;
     let _snapshot = OwnedHandle(snapshot);
@@ -266,11 +271,14 @@ pub fn processes() -> Result<Vec<(String, u32, u64)>, String> {
     loop {
         let name = decode_wide(&entry.szExeFile);
         if !name.is_empty() {
-            rows.push((
+            let pid = entry.th32ProcessID;
+            let (bytes, created) = process_stats(pid);
+            rows.push(ProcessInfo {
                 name,
-                entry.th32ProcessID,
-                working_set_bytes(entry.th32ProcessID),
-            ));
+                pid,
+                bytes,
+                created,
+            });
         }
 
         entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
@@ -329,8 +337,11 @@ fn device_property(
 
     let bytes = &buffer[..(actual as usize).min(buffer.len())];
     let wide = bytes
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(u16::from_le_bytes)
         .collect::<Vec<_>>();
     let value = decode_wide(&wide).trim().to_owned();
     (!value.is_empty()).then_some(value)
@@ -384,11 +395,27 @@ fn append_fonts(root: winreg::HKEY, rows: &mut Vec<(String, String)>) {
     }
 }
 
-fn working_set_bytes(pid: u32) -> u64 {
-    let Ok(process) = (unsafe { OpenProcess(PROCESS_QUERY_INFORMATION, false, pid) }) else {
-        return 0;
+fn process_stats(pid: u32) -> (u64, u64) {
+    use windows::Win32::{
+        Foundation::FILETIME,
+        System::Threading::{GetProcessTimes, PROCESS_QUERY_LIMITED_INFORMATION},
+    };
+    let Ok(process) = (unsafe {
+        OpenProcess(PROCESS_QUERY_INFORMATION, false, pid)
+            .or_else(|_| OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid))
+    }) else {
+        return (0, 0);
     };
     let _process = OwnedHandle(process);
+    let [mut birth, mut exit, mut kernel, mut user] = [FILETIME::default(); 4];
+    let created =
+        if unsafe { GetProcessTimes(process, &mut birth, &mut exit, &mut kernel, &mut user) }
+            .is_ok()
+        {
+            ((birth.dwHighDateTime as u64) << 32) | birth.dwLowDateTime as u64
+        } else {
+            0
+        };
     let mut counters = PROCESS_MEMORY_COUNTERS_EX {
         cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
         ..Default::default()
@@ -402,9 +429,9 @@ fn working_set_bytes(pid: u32) -> u64 {
     }
     .is_ok()
     {
-        counters.WorkingSetSize as u64
+        (counters.WorkingSetSize as u64, created)
     } else {
-        0
+        (0, created)
     }
 }
 
@@ -453,6 +480,18 @@ fn sorted_dedup<T: Ord>(mut rows: Vec<T>) -> Vec<T> {
 #[cfg(test)]
 mod tests {
     use super::{decode_wide, device_detail, sorted_dedup};
+
+    #[test]
+    fn settings_capture_a_stable_process_identity() {
+        let pid = std::process::id();
+        let me = super::processes()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.pid == pid)
+            .unwrap();
+        assert!(me.created > 0);
+        assert_eq!(me.created, super::process_stats(pid).1);
+    }
 
     #[test]
     fn wide_strings_stop_at_the_first_nul() {

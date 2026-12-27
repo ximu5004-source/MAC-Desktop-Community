@@ -154,7 +154,12 @@ fn raster(icon: HICON) -> Option<Picture> {
         let _ = DeleteObject(bitmap.into());
         let (mut black, white) = samples?;
         let mut visible = false;
-        for (p, w) in black.chunks_exact_mut(4).zip(white.chunks_exact(4)) {
+        for (p, w) in black
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(white.as_chunks::<4>().0)
+        {
             let alpha = 255 - w[0].saturating_sub(p[0]);
             p[3] = alpha;
             if alpha > 0 {

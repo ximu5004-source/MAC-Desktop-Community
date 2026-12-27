@@ -27,7 +27,7 @@ use windows::{
             WindowsAndMessaging::*,
         },
     },
-    core::{HSTRING, Interface, Ref, Result, implement},
+    core::{Interface, Ref, Result, implement},
 };
 
 const TARGET: u32 = WM_APP + 271;
@@ -70,7 +70,7 @@ impl IDropTarget_Impl for Editor_Impl {
         _: &POINTL,
         effect: *mut DROPEFFECT,
     ) -> Result<()> {
-        let expected = file();
+        let expected = PathBuf::from(desktop_kit::shell::native_path(file()));
         let mut path = [0u16; 1024];
         unsafe {
             *effect = DROPEFFECT_NONE;
@@ -161,7 +161,8 @@ pub(super) fn run(frame: HWND) {
             assert!(!raw.is_null());
             let target = IDropTarget::from_raw(raw);
             let item: IShellItem =
-                SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None).unwrap();
+                SHCreateItemFromParsingName(&desktop_kit::shell::parsing_name(&path), None)
+                    .unwrap();
             let data: IDataObject = item.BindToHandler(None, &BHID_DataObject).unwrap();
             let before = message(COUNT);
             // The visible EDIT is at (10, 10) with a 650 x 38 client area.

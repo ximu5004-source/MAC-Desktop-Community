@@ -1,9 +1,11 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The title row above the panes, and the first row of each pane.
 //!
-//! The folder name sits on the leading drag area and the active pane owns the search
-//! field. Its position stays stable when switching panes or opening a split.
-//! - The search field is anchored to the trailing edge. A long query grows
-//!   toward the title, within the measured space between toolbar controls.
+//! The navigation region and document title lead the search field. The active pane supplies
+//! its query. The field expands toward the folder title and stays clear of the window controls.
 //! - While it has focus, the pane it searches is outlined.
 //! - It holds the conditions as tokens before the text, and the scope on its right.
 //! - Every empty part of the row (between controls, above and below them) drags the window; a
@@ -38,6 +40,7 @@ use rust_i18n::t;
 
 use super::layout::{self, SearchBox};
 use super::scope::Scope;
+use super::toolbar::ToolbarKeys;
 use super::{Explorer, ExplorerEvent, FocusFilter, GoUp};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -160,8 +163,7 @@ fn path_min_split() -> gpui::Pixels {
     crate::theme::scaled_px(64.)
 }
 
-/// Where the title row and the part of it between its buttons were at the last layout. The
-/// window keeps one, since whichever pane is active draws the row.
+/// Available width between the title bar controls, shared by the panes.
 #[derive(Clone, Default)]
 pub(crate) struct TitleLayout {
     middle: Rc<Cell<Bounds<Pixels>>>,
@@ -210,7 +212,7 @@ fn measure(cell: &Rc<Cell<Bounds<Pixels>>>) -> AnyElement {
     canvas(
         move |b, window, _| {
             if cell.replace(b) != b {
-                window.refresh();
+                crate::redraw::after_this_frame(window);
             }
         },
         |_, (), _, _| {},
@@ -236,7 +238,7 @@ impl Explorer {
             return SearchBox::Typing;
         }
         SearchBox::Idle {
-            text: !self.query.is_empty() || self.search.mode || self.search.waiting.is_some(),
+            text: !self.query.is_empty() || self.searching() || self.search.waiting.is_some(),
         }
     }
 
@@ -311,11 +313,6 @@ impl Explorer {
                 }
             }
             None => target,
-        };
-        let width = if room > px(0.) {
-            width.min(room)
-        } else {
-            width
         };
         self.top_row.last = Some((state, width));
         width
@@ -544,7 +541,7 @@ impl Explorer {
         self.row_fold.row = Some(fold);
         // A path bar squeezed narrow (as laid out on the last frame) keeps only the current
         // folder.
-        let slot = self.path_bar.slot.get();
+        let slot = self.path_bar.room();
         let compact = fold.squeezed && slot > px(0.) && slot < path_compact_below();
         // Tabs in the title bar: the path box doubles as the search box, in the same slot.
         let search = self.path_shows_search(window, cx);
@@ -599,7 +596,7 @@ impl Explorer {
                     .track_focus(&self.toolbar.focus)
                     .on_key_down(cx.listener(Self::toolbar_key))
                     .on_click(move |event, window, cx| {
-                        Self::toolbar_press(&this, event, window, cx);
+                        ToolbarKeys::press(&this, |pane| &pane.toolbar, event, window, cx);
                     })
             })
             .flex()
@@ -676,7 +673,7 @@ impl Explorer {
             .pr(theme::s_12())
             .child(up)
             .child(div().flex().flex_1().min_w(path_min()).h_full().child(path))
-            .children(search.map(|field| crate::components::tahoe::search_slot(window, field)))
+            .children(search.map(|input| crate::components::tahoe::search_slot(window, input)))
             .children(overlays);
         match nav {
             // Laid out as the pane bar lays out the group and its row, so the path box is where
@@ -700,7 +697,7 @@ impl Explorer {
     pub(super) const fn search_held(&self) -> bool {
         !self.query.is_empty()
             || !self.filter_terms.is_empty()
-            || self.search.mode
+            || self.searching()
             || self.search.waiting.is_some()
     }
 

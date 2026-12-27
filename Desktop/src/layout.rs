@@ -3,6 +3,9 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Layout {
+    pub experience: crate::experience::Experience,
+    #[serde(skip_serializing_if = "crate::corners::disabled")]
+    pub corners: [crate::corners::Binding; 4],
     pub stacks: BTreeMap<String, crate::stacks::Options>,
     pub launch_folders: BTreeMap<String, crate::favorites::Folder>,
     pub organizer: crate::organizer::Data,
@@ -30,11 +33,15 @@ pub struct Layout {
     pub dark: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accent: Option<u32>,
+    pub folder_tone: u8,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub folder_tones: BTreeMap<String, u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub glass_tint: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quick_controls: Option<Vec<String>>,
     pub wallpaper: Option<String>,
+    pub album: crate::backgrounds::Album,
     pub desktop_display: Option<String>,
     pub positions: BTreeMap<String, [f32; 2]>,
     pub dock_size: u32,
@@ -62,6 +69,7 @@ pub struct Layout {
     pub tray_pins: Option<Vec<String>>,
     pub sidebar_collapsed: bool,
     pub quiet_badges: bool,
+    pub focus: crate::focus::Focus,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -91,14 +99,14 @@ impl Layout {
         if self.windows_task_manager {
             "Windows 任务管理器"
         } else {
-            "活动监视器 · Argus"
+            "Argus"
         }
     }
     pub fn monitor_target(&self) -> &'static str {
         if self.windows_task_manager {
             "taskmgr.exe"
         } else {
-            crate::shell::ARGUS
+            crate::shell::ACTIVITY
         }
     }
     pub fn close_explorer_at_login(&self) -> bool {
@@ -437,12 +445,14 @@ mod tests {
 
     #[test]
     fn replacing_folder_keeps_its_position_and_stack_options() {
-        let mut layout = Layout::default();
-        layout.pinned = vec![
-            "C:\\Apps\\First".to_owned(),
-            "C:\\Apps\\Old".to_owned(),
-            "C:\\Apps\\Last".to_owned(),
-        ];
+        let mut layout = Layout {
+            pinned: vec![
+                "C:\\Apps\\First".to_owned(),
+                "C:\\Apps\\Old".to_owned(),
+                "C:\\Apps\\Last".to_owned(),
+            ],
+            ..Layout::default()
+        };
         layout.stacks.insert(
             "C:\\Apps\\Old".to_owned(),
             crate::stacks::Options {
@@ -467,12 +477,14 @@ mod tests {
 
     #[test]
     fn unpin_removes_all_case_insensitive_pin_and_stack_entries() {
-        let mut layout = Layout::default();
-        layout.pinned = vec![
-            "C:\\Apps\\Tools".to_owned(),
-            "c:\\apps\\TOOLS".to_owned(),
-            "C:\\Apps\\Other".to_owned(),
-        ];
+        let mut layout = Layout {
+            pinned: vec![
+                "C:\\Apps\\Tools".to_owned(),
+                "c:\\apps\\TOOLS".to_owned(),
+                "C:\\Apps\\Other".to_owned(),
+            ],
+            ..Layout::default()
+        };
         layout
             .stacks
             .insert("C:\\Apps\\Tools".to_owned(), Default::default());
@@ -595,8 +607,10 @@ mod tests {
     fn restore_folders_keeps_temporarily_unavailable_pins_and_existing_options() {
         let unavailable = "Z:\\Unavailable\\Folder".to_owned();
         let configured = "Y:\\Unavailable\\Configured".to_owned();
-        let mut layout = Layout::default();
-        layout.pinned = vec![unavailable.clone(), configured.clone()];
+        let mut layout = Layout {
+            pinned: vec![unavailable.clone(), configured.clone()],
+            ..Layout::default()
+        };
         layout.stacks.insert(
             configured.clone(),
             crate::stacks::Options {

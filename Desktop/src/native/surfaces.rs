@@ -297,12 +297,14 @@ enum Role {
     Board,
     Menu,
     Dock,
+    Island,
 }
 impl Role {
     fn accepts(self, monitor: isize, request: Redraw) -> bool {
         match (self, request) {
             (Self::Board, Redraw::Board(target)) => target == monitor,
-            (Self::Menu, Redraw::Menu) => true,
+            (Self::Menu, Redraw::Menu) | (Self::Island, Redraw::Island) => true,
+            (Self::Menu | Self::Island, Redraw::Chrome(id)) => id == monitor,
             (Self::Dock, Redraw::Dock(target)) => target.is_none_or(|id| id == monitor),
             _ => false,
         }
@@ -312,6 +314,7 @@ impl Role {
         match self {
             Self::Board => "MAC Desktop Board",
             Self::Menu => "MAC Desktop Menu",
+            Self::Island => "MAC Desktop Island",
             Self::Dock => "MAC Desktop Dock",
         }
     }
@@ -320,6 +323,17 @@ impl Role {
         match self {
             Self::Board => area,
             Self::Menu => Bounds::new(area.origin, size(area.size.width, px(MENU_HEIGHT))),
+            Self::Island => {
+                // Keep the center fixed even as the notification or media caption grows.
+                let width = area.size.width.min(px(820.));
+                Bounds::new(
+                    point(
+                        area.origin.x + (area.size.width - width) * 0.5,
+                        area.origin.y,
+                    ),
+                    size(width, px(MENU_HEIGHT)),
+                )
+            }
             Self::Dock => {
                 let width = area.size.width;
                 let height = area.size.height.min(px(330.));
@@ -355,12 +369,16 @@ pub(super) fn create(model: &Entity<Desktop>, cx: &mut App) -> bool {
                 screen.left, screen.top, screen.width, screen.height, screen.dpi, screen.primary
             ),
         );
-        for role in [Role::Board, Role::Menu, Role::Dock] {
+        for role in [Role::Board, Role::Menu, Role::Island, Role::Dock] {
             let area = role.area(screen);
             let board = role == Role::Board;
             let state = model.clone();
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(area)),
+                #[cfg(test)]
+                display_id: (crate::display::EXTRA_SCREEN.get() != Some(&screen))
+                    .then(|| screen.id()),
+                #[cfg(not(test))]
                 display_id: Some(screen.id()),
                 window_background: WindowBackgroundAppearance::Transparent,
                 kind: if board {
@@ -475,8 +493,92 @@ fn at_bottom(screen: Screen, bottom: i32, cursor: POINT) -> bool {
     screen.contains(cursor.x, cursor.y) && cursor.y < bottom && cursor.y >= bottom - 3
 }
 
+fn corner_keys() -> (bool, u8) {
+    let held = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(key.0 as i32) < 0 };
+    let busy = [
+        VK_LBUTTON,
+        VK_RBUTTON,
+        VK_MBUTTON,
+        VK_XBUTTON1,
+        VK_XBUTTON2,
+        VK_LWIN,
+        VK_RWIN,
+    ]
+    .into_iter()
+    .any(held);
+    let keys = u8::from(held(VK_CONTROL))
+        | (u8::from(held(VK_MENU)) << 1)
+        | (u8::from(held(VK_SHIFT)) << 2);
+    (busy, keys)
+}
+fn watch_corners(
+    gate: &mut crate::corners::Dwell,
+    screen: Screen,
+    cursor: POINT,
+    weak: &WeakEntity<Surface>,
+    cx: &mut AsyncApp,
+) {
+    let Some(index) = crate::corners::which(screen, cursor.x, cursor.y, 2) else {
+        gate.moved(crate::corners::which(screen, cursor.x, cursor.y, 12));
+        return;
+    };
+    let Ok((binding, busy)) = weak.read_with(cx, |view, cx| {
+        let d = view.state.read(cx);
+        (
+            d.layout.corners[index],
+            d.panel != Panel::Home || d.menu.is_some() || d.previews.is_some() || d.trial.is_some(),
+        )
+    }) else {
+        return;
+    };
+    if binding.target == crate::corners::Target::Off {
+        gate.moved(None);
+        return;
+    }
+    let (pressed, keys) = corner_keys();
+    let blocked = pressed || busy || !super::fullscreen::hot_corner_allowed(screen.handle);
+    let Some(panel) = gate
+        .tick(index, binding, blocked, keys, Instant::now())
+        .and_then(|v| v.panel())
+    else {
+        return;
+    };
+    if super::fullscreen::pointer_reserved(cursor) {
+        return;
+    }
+    let _ = weak.update(cx, |view, cx| {
+        view.state.update(cx, |d, cx| {
+            super::sync_fullscreen(d, cx);
+            if super::fullscreen::hot_corner_allowed(screen.handle)
+                && cursor_screen(&d.monitors) == Some(screen)
+            {
+                super::forward(Action::Panel(panel), cx);
+            }
+        });
+    });
+}
+
+// The first reveal can recover a Dock that Explorer demoted. Calling
+// SetWindowPos for a topmost Dock would also move it above capture overlays.
+fn retain_dock_layer(h: HWND) {
+    if unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 } & WS_EX_TOPMOST.0 == 0 {
+        unsafe {
+            let _ = SetWindowPos(
+                h,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER,
+            );
+        }
+    }
+}
+
 fn observe_edge(raw: isize, screen: Screen, cx: &mut Context<Surface>) {
     cx.spawn(async move |weak, cx| {
+        let mut corners = crate::corners::Dwell::default();
         let mut was_at_edge = false;
         let mut near = false;
         loop {
@@ -486,11 +588,12 @@ fn observe_edge(raw: isize, screen: Screen, cx: &mut Context<Surface>) {
             let h = HWND(raw as _);
             let mut cursor = POINT::default();
             let mut bounds = RECT::default();
+            let located = unsafe { GetCursorPos(&mut cursor) }.is_ok();
             let edge = unsafe {
                 if !IsWindow(Some(h)).as_bool() {
                     break;
                 }
-                GetCursorPos(&mut cursor).is_ok()
+                located
                     && screen.contains(cursor.x, cursor.y)
                     && GetWindowRect(h, &mut bounds).is_ok()
                     && at_bottom(screen, bounds.bottom, cursor)
@@ -498,8 +601,16 @@ fn observe_edge(raw: isize, screen: Screen, cx: &mut Context<Surface>) {
             if weak.upgrade().is_none() {
                 break;
             }
-            near = screen.contains(cursor.x, cursor.y) && cursor.y >= bounds.bottom - 96;
-            if screen.contains(cursor.x, cursor.y) && super::track_board_selection(cursor) {
+            if located {
+                watch_corners(&mut corners, screen, cursor, &weak, cx);
+            } else {
+                corners.moved(None);
+            }
+            near = located && screen.contains(cursor.x, cursor.y) && cursor.y >= bounds.bottom - 96;
+            if located
+                && screen.contains(cursor.x, cursor.y)
+                && super::track_board_selection(cursor)
+            {
                 // Clicking back into the same app after a non-activating
                 // desktop click doesn't generate a foreground-change event.
                 let _ = weak.update(cx, |view, cx| {
@@ -512,27 +623,20 @@ fn observe_edge(raw: isize, screen: Screen, cx: &mut Context<Surface>) {
                 });
             }
             if edge != was_at_edge {
+                // A blocked gesture must leave the edge before it can reveal
+                // the Dock. A picker releasing capture isn't a new gesture.
+                let reveal = edge && !super::fullscreen::pointer_reserved(cursor);
                 if weak
                     .update(cx, |view, cx| {
-                        if edge {
-                            // Check the new foreground window before raising the Dock between ticks.
+                        if reveal {
+                            // Recheck the foreground between visibility updates.
                             view.state.update(cx, |d, cx| {
                                 super::sync_fullscreen(d, cx);
                             });
                         }
-                        view.edge = edge && super::fullscreen::edge_allowed(screen.handle);
+                        view.edge = reveal && super::fullscreen::edge_allowed(screen.handle);
                         if view.edge {
-                            unsafe {
-                                let _ = SetWindowPos(
-                                    h,
-                                    Some(HWND_TOPMOST),
-                                    0,
-                                    0,
-                                    0,
-                                    0,
-                                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER,
-                                );
-                            }
+                            retain_dock_layer(h);
                         }
                         cx.notify();
                     })
@@ -583,7 +687,7 @@ impl Render for Surface {
         workload::count(self.role, self.screen.primary);
         match self.role {
             Role::Board => crate::diagnostics::View::Board,
-            Role::Menu => crate::diagnostics::View::Bar,
+            Role::Menu | Role::Island => crate::diagnostics::View::Bar,
             Role::Dock => crate::diagnostics::View::Dock,
         }
         .record(self.screen.primary);
@@ -608,7 +712,7 @@ impl Render for Surface {
                             d.update_widget_focus(Some(false), cx);
                         }
                         popover::target(screen);
-                        if role != Role::Menu && d.status_open() {
+                        if role == Role::Board && d.status_open() {
                             d.clear_status();
                             d.sync_layer();
                             cx.notify();
@@ -641,8 +745,12 @@ impl Render for Surface {
                             }))
                             .on_mouse_up(
                                 MouseButton::Left,
-                                cx.listener(|d, _, _, cx| {
+                                cx.listener(|d, _, w, cx| {
+                                    let marquee = d.selection.selecting();
                                     if d.finish_move() {
+                                        if marquee {
+                                            d.focus_selected_files(w, cx);
+                                        }
                                         d.refresh_board(cx);
                                     }
                                 }),
@@ -671,10 +779,10 @@ impl Render for Surface {
                     };
                     frame.child(glass::finish()).into_any_element()
                 }
-                Role::Menu => {
+                Role::Menu | Role::Island => {
                     let mode = super::fullscreen::menu_mode(screen.handle);
                     frame
-                        .child(self.menu.render(d, mode, w, cx))
+                        .child(self.menu.render(d, screen.handle, mode, role, w, cx))
                         .into_any_element()
                 }
                 Role::Dock if !super::fullscreen::edge_allowed(screen.handle) => {

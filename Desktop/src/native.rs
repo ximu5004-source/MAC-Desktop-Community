@@ -11,6 +11,7 @@ pub fn watch_preview(window: &Window) {
 }
 mod fullscreen;
 mod fullscreen_notices;
+pub(crate) use fullscreen_notices::{IslandMessage, MessageFrame, demo_frame};
 mod game;
 mod notice_strip;
 pub use fullscreen::sync_fullscreen;
@@ -38,10 +39,9 @@ use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
         Storage::FileSystem::*,
-        System::Com::CoTaskMemFree,
         UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
-    core::{HSTRING, PCSTR, w},
+    core::{HSTRING, w},
 };
 thread_local! {
     static TASKS_CHANGED: Cell<bool> = const { Cell::new(false) };
@@ -71,7 +71,7 @@ fn win_routes(layout: &Layout) -> (bool, bool, bool) {
         !layout.keep_input_switcher,
     )
 }
-const SHORTCUTS: &[u8] = b"LFCSNQ";
+use desktop_kit::DESKTOP_HOTKEYS as SHORTCUTS;
 fn sync_shortcuts(enabled: bool) {
     SHORTCUTS_ENABLED.set(enabled);
     let h = HWND(OVERLAY.get() as _);
@@ -315,49 +315,6 @@ pub fn drives() -> Vec<DriveSpace> {
     }
     list
 }
-pub fn context(owner: isize, path: &str) -> windows::core::Result<()> {
-    unsafe {
-        let h = HWND(owner as _);
-        let mut pidl = std::ptr::null_mut();
-        SHParseDisplayName(&HSTRING::from(path), None, &mut pidl, 0, None)?;
-        let mut child = std::ptr::null_mut();
-        let result = SHBindToParent::<IShellFolder>(pidl, Some(&mut child))
-            .and_then(|parent| parent.GetUIObjectOf::<IContextMenu>(h, &[child], None));
-        CoTaskMemFree(Some(pidl.cast()));
-        let context = result?;
-        let mut p = POINT::default();
-        GetCursorPos(&mut p)?;
-        let menu = CreatePopupMenu()?;
-        let result = context
-            .QueryContextMenu(menu, 0, 1, 0x7fff, CMF_NORMAL)
-            .ok()
-            .and_then(|_| {
-                let cmd = TrackPopupMenu(
-                    menu,
-                    TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                    p.x,
-                    p.y,
-                    None,
-                    h,
-                    None,
-                )
-                .0;
-                if cmd > 0 {
-                    let info = CMINVOKECOMMANDINFO {
-                        cbSize: size_of::<CMINVOKECOMMANDINFO>() as _,
-                        hwnd: h,
-                        lpVerb: PCSTR((cmd - 1) as usize as _),
-                        nShow: SW_SHOWNORMAL.0,
-                        ..Default::default()
-                    };
-                    context.InvokeCommand(&info)?;
-                }
-                Ok(())
-            });
-        let _ = DestroyMenu(menu);
-        result
-    }
-}
 pub fn open_notifications() {
     unsafe {
         for (key, flags) in [
@@ -544,7 +501,11 @@ fn raise(raw: isize, menu: bool) {
         let flags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOOWNERZORDER;
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, flags | SWP_SHOWWINDOW);
         if !menu {
-            for name in [w!("MAC Desktop Dock"), w!("MAC Desktop Menu")] {
+            for name in [
+                w!("MAC Desktop Dock"),
+                w!("MAC Desktop Menu"),
+                w!("MAC Desktop Island"),
+            ] {
                 for strip in shell_visibility::matching_by_title(name) {
                     let _ = SetWindowPos(
                         strip,

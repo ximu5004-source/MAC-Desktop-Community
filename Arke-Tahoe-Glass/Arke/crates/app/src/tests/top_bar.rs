@@ -1,4 +1,8 @@
-//! The title row and the pane rows: the search box stays at the end of the title row and
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
+//! The title row and the pane rows: the search box sits centered in the window's title row and
 //! searches the active pane (each pane keeps its own query); every pane's first row holds Up, its
 //! path bar, the folder's or the selection's buttons, and the view buttons; what a pane is
 //! filtered by is the search box's (its tokens and scope). The item count and the selection's
@@ -403,8 +407,9 @@ fn a_click_in_the_preview_pane_leaves_the_search_box(cx: &mut TestAppContext) {
     cx.dispatch_action(FocusFilter);
     settle(cx);
     assert!(searching(cx, &view));
-    let preview = bounds(cx, "preview-pane").center();
-    press(cx, preview);
+    // The trailing search flyout covers the upper part of this preview.
+    let preview = bounds(cx, "preview-pane");
+    press(cx, point(preview.center().x, preview.bottom() - theme::s_32()));
     assert!(!searching(cx, &view));
 }
 
@@ -526,7 +531,7 @@ fn conditions_are_tokens_in_the_search_box(cx: &mut TestAppContext) {
 #[gpui::test]
 fn conditions_collapse_to_a_count_in_a_narrow_box(cx: &mut TestAppContext) {
     use arke_core::index_query::Facet;
-    for (width, counted) in [(1600., false), (700., true)] {
+    for (width, counted) in [(1600., false), (520., true)] {
         let (_ws, view, cx) = open_deep(cx, width);
         cx.dispatch_action(FocusFilter);
         view.update_in(cx, |v, window, cx| {
@@ -675,11 +680,9 @@ fn a_click_in_the_shared_preview_leaves_the_search_box(cx: &mut TestAppContext) 
     let active = ws.update(cx, |ws, _| ws.active_view().clone());
     assert_eq!(active, right);
     assert!(searching(cx, &active));
+    // The trailing search flyout covers the upper part of this preview.
     let preview = bounds(cx, "shared-preview");
-    // The search panel opens over the top of the trailing preview.
-    let exposed = point(preview.center().x, preview.bottom() - theme::s_32());
-    assert!(exposed.y > bounds(cx, "search-panel").bottom());
-    press(cx, exposed);
+    press(cx, point(preview.center().x, preview.bottom() - theme::s_32()));
     assert!(!searching(cx, &active));
 }
 
@@ -738,6 +741,7 @@ fn a_hidden_sidebar_puts_caption_buttons_at_the_title_row_start(cx: &mut TestApp
                 |settings| {
                     settings.tab_layout = crate::settings::TabLayout::Horizontal;
                     settings.tab_strip_place = crate::settings::TabStripPlace::TitleBar;
+                    settings.recycle_pinned = false;
                     settings.hidden_sections = vec![
                         crate::settings::SidebarSection::Home,
                         crate::settings::SidebarSection::Favorites,
@@ -1181,21 +1185,21 @@ fn the_folded_toggles_take_access_keys(cx: &mut TestAppContext) {
     let (sync, compare) = menu(cx);
     assert_eq!(
         sync,
-        Some(('N', t!("compare.sync_tip").into_owned())),
+        Some(('Y', t!("compare.sync_tip").into_owned())),
         "{width} px"
     );
     assert_eq!(compare, Some(('M', t!("compare.compare_tip").into_owned())));
-    cx.simulate_keystrokes("n");
+    cx.simulate_keystrokes("y");
     settle(cx);
     assert!(
         right.update(cx, |v, _| v.context_menu.open.is_none()),
-        "N runs it"
+        "Y runs it"
     );
     assert!(right.update(cx, |v, _| v.pane.synced), "synchronized");
 
     rust_i18n::set_locale("zh-TW");
     let (sync, compare) = menu(cx);
-    assert_eq!(sync, Some(('N', "同步瀏覽(N)".to_owned())));
+    assert_eq!(sync, Some(('Y', "同步瀏覽(Y)".to_owned())));
     assert_eq!(compare, Some(('M', "比較資料夾(M)".to_owned())));
     cx.simulate_keystrokes("m");
     settle(cx);
@@ -1379,6 +1383,56 @@ fn the_pane_row_keeps_up_with_a_resize(cx: &mut TestAppContext) {
             "{width} px: settled on the first frames"
         );
     }
+}
+
+/// #2129: going up selects the folder left, which swaps the row's info for the selection's
+/// buttons and takes room from the path bar. The levels of a long path fold for the room of that
+/// very frame, not the frame before, so the first frame draws what the settled row does.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
+fn the_path_settles_in_the_frame_the_row_changes(cx: &mut TestAppContext) {
+    let (_ws, view, cx) = open_deep(cx, 1600.);
+    for width in (700..=1600_u16).rev().step_by(30) {
+        cx.simulate_resize(size(px(f32::from(width)), px(650.)));
+        settle(cx);
+        view.update(cx, |v, cx| {
+            v.selection.clear();
+            cx.notify();
+        });
+        settle(cx);
+        // The selection appears: one frame, as the platform draws it.
+        view.update(cx, |v, cx| {
+            if let Some(entry) = v.view().and_then(|entries| entries.first().cloned()) {
+                v.selection.select_name(entry.name);
+            }
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let first = crumbs_drawn(cx);
+        settle(cx);
+        assert_eq!(
+            crumbs_drawn(cx),
+            first,
+            "{width} px: the path drew what it settles on in the first frame"
+        );
+    }
+}
+
+/// The breadcrumbs as drawn now: where each level and the "…" are.
+fn crumbs_drawn(cx: &mut VisualTestContext) -> Vec<(&'static str, Option<Bounds<Pixels>>)> {
+    const PIECES: [&str; 7] = [
+        "crumb-0",
+        "crumb-1",
+        "crumb-2",
+        "crumb-3",
+        "crumb-4",
+        "crumb-5",
+        "crumb-more",
+    ];
+    PIECES
+        .into_iter()
+        .map(|id| (id, cx.debug_bounds(id)))
+        .collect()
 }
 
 /// #388, #528: the selection's buttons moved into "⋯" are still in reach from the keyboard: F6 to
@@ -1571,6 +1625,35 @@ fn hover_for_tooltip(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(800));
     settle(cx);
+}
+
+/// What something was just dropped on says nothing until the pointer comes back to it.
+#[gpui::test]
+fn no_tooltip_where_something_was_dropped(cx: &mut TestAppContext) {
+    let (_ws, _view, cx) = open_deep(cx, 1200.);
+    let blank = bounds(cx, "path-blank");
+    let at = point(blank.center().x, blank.top() + px(4.));
+    let away = point(px(600.), px(500.));
+    cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::FileDrop(gpui::FileDropEvent::Entered {
+                position: at,
+                paths: gpui::ExternalPaths(vec![std::path::PathBuf::from("a.txt")].into()),
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            gpui::PlatformInput::FileDrop(gpui::FileDropEvent::Submit { position: at }),
+            cx,
+        );
+    });
+    settle(cx);
+    hover_for_tooltip(cx, at + point(px(1.), px(0.)));
+    assert!(cx.debug_bounds("tooltip-card").is_none(), "just dropped");
+    cx.simulate_mouse_move(away, None, Modifiers::none());
+    settle(cx);
+    hover_for_tooltip(cx, at + point(px(10.), px(0.)));
+    assert!(cx.debug_bounds("tooltip-card").is_some(), "back again");
 }
 
 /// #246: a tooltip at the mouse starts below the pointer's arrow, not at its tip, so the arrow
@@ -1779,4 +1862,89 @@ fn the_column_view_side_of_a_split_has_no_shared_preview(cx: &mut TestAppContext
             .is_some(),
         "back in the details view, the shared preview is back"
     );
+}
+
+/// #2385: a selection keeps "New folder" in the pane row, in every view and in both panes of a
+/// split, and it creates in the folder shown.
+#[gpui::test]
+fn a_selection_keeps_the_new_folder_button(cx: &mut TestAppContext) {
+    use crate::explorer::ViewMode;
+    let fs = FakeFs::new();
+    fs.insert_many(DEEP, 3);
+    fs.insert_many(OTHER, 2);
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell) as _, DEEP);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(DEEP));
+    cx.simulate_resize(size(px(2400.), px(650.)));
+    for mode in [
+        ViewMode::Details,
+        ViewMode::List,
+        ViewMode::Icons,
+        ViewMode::Columns,
+        ViewMode::Photos,
+    ] {
+        view.update(cx, |v, cx| v.pick_view_mode(mode, cx));
+        settle(cx);
+        select_one(cx, &view);
+        assert!(cx.debug_bounds("sel-delete").is_some(), "{mode:?}");
+        assert!(
+            bounds(cx, "new-folder").right() <= bounds(cx, "sel-open").left(),
+            "{mode:?}: before the selection's buttons"
+        );
+    }
+    let at = bounds(cx, "new-folder").center();
+    press(cx, at);
+    // Made on a thread of its own.
+    wait_shell_in(cx, "the folder is made", || !shell.ops().is_empty());
+    assert!(
+        matches!(
+            shell.ops().as_slice(),
+            [FileOp::NewFolder { parent, .. }] if parent.as_path() == std::path::Path::new(DEEP)
+        ),
+        "{:?}",
+        shell.ops()
+    );
+
+    view.update(cx, |v, cx| v.pick_view_mode(ViewMode::Details, cx));
+    let right = split(&ws, &view, cx);
+    // The right pane, whose selectors are the ones found, has Copy to/Move to after it.
+    select(cx, &view, false);
+    select_one(cx, &right);
+    let new_folder = bounds(cx, "new-folder");
+    assert!(new_folder.left() > px(1200.), "{new_folder:?}");
+    assert!(new_folder.right() <= bounds(cx, "sel-copy-peer").left());
+}
+
+/// #2385: with no room, "New folder" goes into "⋯" before any of the selection's buttons, and the
+/// menu "⋯" opens offers it.
+#[gpui::test]
+fn the_new_folder_button_folds_first_and_is_in_the_menu(cx: &mut TestAppContext) {
+    let (_ws, view, cx) = open_deep(cx, 2200.);
+    let mut folded_alone = false;
+    for width in (400..=2200_u16).rev().step_by(10) {
+        cx.simulate_resize(size(px(f32::from(width)), px(650.)));
+        settle(cx);
+        select_one(cx, &view);
+        let new_folder = cx.debug_bounds("new-folder").is_some();
+        let open = cx.debug_bounds("sel-open").is_some();
+        assert!(!new_folder || open, "{width} px: New folder goes first");
+        if !new_folder {
+            folded_alone = true;
+            break;
+        }
+    }
+    assert!(folded_alone, "some width folds it");
+    let more = bounds(cx, "sel-more").center();
+    press(cx, more);
+    let labels = view
+        .update(cx, |v, _| {
+            v.context_menu
+                .open
+                .as_ref()
+                .map(crate::explorer::ContextMenuForTest::labels)
+        })
+        .expect("⋯ opens the selection's menu");
+    let new_folder = t!("ctx.new_folder").into_owned();
+    assert!(labels.contains(&new_folder), "{labels:?}");
 }

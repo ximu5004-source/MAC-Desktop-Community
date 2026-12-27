@@ -223,7 +223,7 @@ pub(super) fn reflow(slot: usize, src: usize, dst: usize) -> usize {
 
 impl Desktop {
     pub(crate) fn close_launch(&mut self, w: &Window, cx: &mut Context<Self>) -> bool {
-        if cx.reduce_motion() {
+        if crate::motion::reduced(cx) {
             return false;
         }
         if self.launch.closing.is_some() {

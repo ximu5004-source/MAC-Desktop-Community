@@ -1,8 +1,17 @@
-# MAC Desktop 1.0.0
+# MAC Desktop 1.1.0
 
 Windows 11 x64 上的 Rust 桌面环境。用 Dock 管理窗口，在启动台整理应用，从顶栏打开控制中心、日历和待办事项。
 
-[![MAC Desktop 动态演示，点击查看60 秒交互演示](Motion/Flow.webp)](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/download/v1.0.0/MAC-Desktop-1.0.0-Flow.mp4)
+- 桌面选中文件或文件夹后，按空格快速查看。多选可用方向键切换，Ctrl + Enter 查看缩略图索引。支持静态 SVG、PDF 和带 PDF 兼容内容的 Illustrator 画板。
+- 在「桌面与 Dock」分别控制顶栏、Dock 和灵动岛。开启最大化隐藏顶栏后，灵动岛可以独立保留在屏幕中央，窗口最大化和还原时工作区大小保持不变。录屏时右击桌面即可临时隐藏文件与整理盒。
+- 启动台和 Dock 的文件管理器、启动台、设置图标恢复 1.0.0 的样式。桌面文件夹支持八种颜色，可在「外观」中修改默认值，或右击文件夹单独设置。
+- 「通用」分别设置 Arke 文件管理器和 Argus 活动监视器。进入 Arke 的「视图选项」可以显示普通隐藏项和受保护的系统文件夹。
+
+详见[使用说明](docs/guide.md)、[构建步骤](#从源码构建)和[双屏及组件验证记录](docs/verification.md)。
+
+## 1.0.0 交互演示与历史下载
+
+[![MAC Desktop 动态演示，点击查看 60 秒交互演示](Motion/Flow.webp)](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/download/v1.0.0/MAC-Desktop-1.0.0-Flow.mp4)
 
 **[观看完整视频](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/download/v1.0.0/MAC-Desktop-1.0.0-Flow.mp4)**　·　[安装版 EXE](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/download/v1.0.0/MAC-Desktop-1.0.0-Windows-x64-Setup.exe)　·　[便携版 ZIP](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/download/v1.0.0/MAC-Desktop-1.0.0-Windows-x64-Portable.zip)　·　[发布说明与校验值](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/tag/v1.0.0)
 
@@ -20,18 +29,17 @@ Windows 11 x64 上的 Rust 桌面环境。用 Dock 管理窗口，在启动台�
 
 ## 项目与许可
 
-JONA 为 [Koimsurai/Arke](https://github.com/Koimsurai/Arke) 0.14.0 定制 Tahoe 风格界面、工具栏、导航和玻璃效果。桌面还引用了 Arke 的 UI、图标库和 Windows 窗框代码。活动监视器基于 [Ray-lea/Argus](https://github.com/Ray-lea/Argus) 0.9.1，调整了窗口控件和布局。
+桌面和 DesktopKit 使用 Rust。文件管理组件基于 [Arke v0.15.1](https://github.com/Koimsurai/Arke/releases/tag/v0.15.1)，任务管理组件基于 [Argus v0.9.2](https://github.com/Ray-lea/Argus/releases/tag/v0.9.2)，均按需在独立进程中运行。项目提供源码和本机测试构建方法。第三方名称和标志的使用要求见 [Arke 标志说明](Arke-Tahoe-Glass/Arke/TRADEMARK.md)。
 
-MAC Desktop、原创演示视频及配乐统一采用 [GNU Affero General Public License v3.0](LICENSE)（AGPL-3.0-only）。第三方项目和图标沿用各自许可，具体范围见[授权说明](LICENSING.md)和[源码出处](UPSTREAM.md)。
+项目保留根目录 [AGPL](LICENSE)。JONA 在 Desktop 和 DesktopKit 中可独立授权的原创代码适用 [Desktop/LICENSE](Desktop/LICENSE)。上游组件、素材及运行库沿用各自声明。请参阅[授权范围](LICENSING.md)和[源码出处](UPSTREAM.md)。
 
 ## 安装与退出
 
 Windows 安装包未经代码签名。建议首次使用从便携版的 **预览启动台.cmd** 开始。正式运行会按个人设置管理任务栏与桌面图标。点击顶栏头像菜单退出，或在启用全局快捷键时按 **Ctrl + Alt + Q** 恢复原桌面。
 
-
 启动前先退出原版 MAC UI 和其他版本的 MAC Desktop。运行 `*-Setup.exe` 后，从开始菜单打开 MAC Desktop。使用便携版时，完整解压 `*-Portable.zip`，保留同一目录中的 `mac-desktop.exe`、`arke.exe` 和 `argus.exe`，双击 `mac-desktop.exe` 启动。
 
-- **设置 → 通用 → 默认工具** 提供 Arke 文件管理器和 Argus 任务管理器两个独立开关。关闭后，相应入口改用 Windows 原生工具。详见 [preview.28 默认工具与启动台验证](Desktop/验证记录-preview.28.md)。
+- **设置 → 通用 → 默认工具** 提供 Arke 文件管理器和 Argus 任务管理器两个独立开关。关闭后，相应入口改用 Windows 原生工具。参阅[本版组件验证记录](docs/verification.md)。
 - 顶栏右侧的小箭头可展开系统托盘。右击箭头查看图标总数、管理固定项或 **重新读取隐藏图标**。详见 [preview.27 托盘验证](Desktop/验证记录-preview.27.md)。
 - 右击 Dock 空白处或按 **Ctrl + Alt + S** 打开设置。在 **外观** 中预览液态玻璃并调整主题、强调色和不透明度。Dock 保持默认玻璃效果。详见 [preview.26 控制中心与双屏验证](Desktop/验证记录-preview.26.md)。
 - 顶栏和 **设置 → 网络与蓝牙** 共用无线设备列表，可加入个人 Wi-Fi、搜索和配对蓝牙设备、连接和断开支持直接控制的耳机。详见 [preview.25 连接与玻璃验证](Desktop/验证记录-preview.25.md)。
@@ -39,9 +47,11 @@ Windows 安装包未经代码签名。建议首次使用从便携版的 **预览
 - 双击 **预览启动台.cmd** 即可在窗口中试用，预览配置存入 `%LOCALAPPDATA%\MAC Desktop\Preview`。也可手动设置 `MAC_DESKTOP_PROFILE` 后运行 `.\mac-desktop.exe --preview --launchpad`。
 - 反馈问题时，在顶栏头像菜单点 **导出诊断日志**，附上选中的 .log 文件、故障时间和操作步骤。桌面无法启动时，双击程序旁的 **导出诊断日志.cmd**。
 
-打开顶栏 **控制中心 → 编辑控制** 可调整卡片顺序、尺寸和显示项目。点击 **完成** 保存，按 Esc 放弃本次修改。使用多个显示器时，在亮度上方选择屏幕编号。控制中心和设置窗口可以分别查看不同屏幕的亮度与 HDR。更多操作见[使用说明](试用版/使用说明.md)和 [Windows 设置清单](试用版/Windows设置清单.html)。
+打开顶栏 **控制中心 → 编辑控制** 可调整卡片顺序、尺寸和显示项目。点击 **完成** 保存，按 Esc 放弃本次修改。使用多个显示器时，在亮度上方选择屏幕编号。控制中心和设置窗口可以分别查看不同屏幕的亮度与 HDR。更多操作见[使用说明](docs/guide.md)。当前版本的 Windows 设置清单随本机生成的完整包提供。
 
-1.0.0 构建通过 423 项常规测试，另有 52 项默认跳过。已用便携包验证启动台、控制中心和设置的启动、响应与退出。未验证所有外设、实体双屏组合与覆盖安装。
+## 快速验证
+
+建议先在便携预览中核对启动台和设置，退出后再启动完整桌面。文件和任务管理器需要与主程序放在同一目录。自动化验证范围见 [1.1.0 验证记录](docs/verification.md)。
 
 ## 排查问题
 
@@ -80,46 +90,39 @@ preview.12 将顶栏工作区预留限制在注册成功后。同一任务栏会
 
 ## 从源码构建
 
-在 Windows 上安装 Rustup、Visual Studio C++ 生成工具和 Windows SDK。项目使用 Rust 1.100.0 和 x64 MSVC 工具链。在仓库根目录的 PowerShell 7 中逐项执行以下命令。
+需要 Windows 11 x64、PowerShell 7.2 以上、Rust 1.100.0 的 MSVC 工具链、Visual Studio C++ 生成工具、Windows SDK 与 Node.js。构建完整安装包还需要 NSIS 3 及其 COPYING。请保留两个独立程序各自的 Cargo.lock。
+
+在仓库根目录执行以下命令检查桌面。交互测试使用隔离的 Windows 桌面和临时配置。
 
 ```powershell
-Push-Location -LiteralPath .\Arke-Tahoe-Glass\Arke
-cargo build --locked --profile release-fast --bin arke --target-dir ..\..\build-arke
-Pop-Location
-
-Push-Location -LiteralPath .\Argus
-$env:ARGUS_BUILD_METADATA = 'macdesktop.24'
-cargo build --locked --profile quick -p argus-service --bins --target-dir ..\build-argus
-cargo build --locked --profile quick -p argus --bin argus --target-dir ..\build-argus
-Remove-Item Env:\ARGUS_BUILD_METADATA
-Pop-Location
-
-Push-Location -LiteralPath .\Desktop
-cargo build --locked --profile dist --bin mac-desktop
-cargo test --locked --profile dist --bin mac-desktop -- --test-threads=1
-Pop-Location
+cargo test --locked --workspace --features visual-tests
+.\tools\Test-Desktop.ps1 -Scenario Island,QuickLook,Launcher,Settings,Workload,Radios,Render
 ```
 
-构建产物分别位于 `build-arke\release-fast\arke.exe`、`build-argus\quick\argus.exe` 和 `Desktop\target\dist\mac-desktop.exe`。分发时将三个程序放在同一目录，并保留[许可证和归属说明](试用版/licenses)与 [Argus 说明](Argus/SOURCE.md)。
-
-## 生成 Windows 发布包
-
-在仓库根目录使用 PowerShell 7 和支持 Unicode 的 NSIS 3。先按上文构建 Arke 和 Argus，或通过 `-ArkeExe` 和 `-ArgusExe` 分别传入已验证的可执行文件。若 makensis 不在 PATH 中，可通过 `-MakeNsis` 指定路径。
+### 生成 Windows 试用包
 
 ```powershell
-./Desktop/installer/Build-Release.ps1 -OutputRoot ./发布
+.\Desktop\installer\Build-Release.ps1 -MakeNsis "C:\Program Files (x86)\NSIS\makensis.exe"
 ```
 
-脚本从 Desktop/Cargo.toml 获取版本，构建并测试桌面主程序，生成安装包、便携 ZIP 和 SHA256SUMS.txt。输出目录为 `<OutputRoot>/v<版本>`。已存在的版本不会覆盖。更新版本时请同步修改 Desktop/Cargo.lock 中的 mac-desktop 条目。打包脚本不签名，也不会发布到远程。
+脚本会编译随附的 Arke 和 Argus、构建并测试桌面、核对三个程序的架构和版本，生成使用说明、Windows 设置清单和第三方声明。安装版、便携版及 SHA256SUMS.txt 位于 `发布\v1.1.0`。脚本拒绝覆盖已有版本。需要并行保留两份构建时，用 `-OutputRoot` 指定另一目录。
+
+也可先运行 `.\Desktop\installer\Build-Components.ps1`，再将同一源码版本构建的两个程序路径通过 `-ArkeExe` 和 `-ArgusExe` 传给打包脚本。完整解压便携版后，用以下命令检查实际程序的启动、还原、页面切换和搜索。
+
+```powershell
+.\tools\Test-Desktop.ps1 -Scenario Package -PackageDirectory "D:\Test\MAC Desktop"
+```
 
 ## 源码目录
 
-| 目录 | 内容 |
+| 路径 | 内容 |
 | --- | --- |
-| `Desktop` | Rust 桌面主程序、资源和测试 |
-| `Argus` | 活动监视器、配色与窗口定制，详见 [来源与许可](Argus/SOURCE.md) |
-| `Arke-Tahoe-Glass/Arke` | 随桌面分发的文件管理器和共用图标库 |
-| `Arke` | 主程序引用的 UI 库、核心组件和 GPUI 修改版本 |
-| `MAC-UI` | 主程序直接使用的 Rust 模块、图标及其来源说明 |
+| Desktop、DesktopKit | 桌面、快速查看、控制中心、设置和界面组件 |
+| Runtime | Windows 运行库及补丁 |
+| Arke-Tahoe-Glass/Arke | 桌面使用的 Arke 文件管理器 |
+| Argus | 活动监视器、原生窗口和界面 |
+| MAC-UI | 原始图形和来源记录 |
+| Arke | 早期版本存档，不参与构建 |
+| tools、Desktop/installer | 验证、生成清单和打包 |
 
-项目使用相对路径引用本地依赖，构建时请保留以上目录结构。
+本仓库中的 1.0.0 演示与发布包对应原版本。历史试用记录和示例保留在各自目录。

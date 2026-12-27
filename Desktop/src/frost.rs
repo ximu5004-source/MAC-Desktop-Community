@@ -1,41 +1,18 @@
 //! Clipped host backdrop blur for desktop panels and the settings window.
-use std::cell::RefCell;
+use desktop_kit::backdrop::{BLUR_PROPERTY as SIGMA, Host};
 use windows::{
-    Foundation::{IPropertyValue, PropertyValue},
-    Graphics::Effects::{
-        IGraphicsEffect, IGraphicsEffect_Impl, IGraphicsEffectSource, IGraphicsEffectSource_Impl,
-    },
-    System::{DispatcherQueue, DispatcherQueueController},
     UI::Composition::{
-        CompositionBackdropBrush, CompositionEffectBrush, CompositionEffectSourceParameter,
-        CompositionLinearGradientBrush, CompositionRoundedRectangleGeometry, Compositor,
-        ContainerVisual, Desktop::DesktopWindowTarget, SpriteVisual,
+        CompositionEffectBrush, CompositionLinearGradientBrush,
+        CompositionRoundedRectangleGeometry, Compositor, SpriteVisual,
     },
-    Win32::{
-        Foundation::{E_INVALIDARG, E_NOTIMPL, E_POINTER, HWND},
-        Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute},
-        System::WinRT::{
-            Composition::ICompositorDesktopInterop,
-            CreateDispatcherQueueController, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT,
-            DispatcherQueueOptions,
-            Graphics::Direct2D::{
-                GRAPHICS_EFFECT_PROPERTY_MAPPING, GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT,
-                IGraphicsEffectD2D1Interop, IGraphicsEffectD2D1Interop_Impl,
-            },
-        },
-    },
+    Win32::Foundation::HWND,
 };
-use windows_collections::IIterable;
-use windows_core::{GUID, HSTRING, Interface, PCWSTR, Result, implement};
+use windows_core::{HSTRING, Result};
 use windows_numerics::{Vector2, Vector3};
 
-const SIGMA: &str = "Frost.BlurAmount";
 pub(super) const DEFAULT_BLUR: f32 = 20.;
 pub(super) const RIM_RATIO: f32 = 4.5 / DEFAULT_BLUR;
 
-thread_local! {
-    static QUEUE: RefCell<Option<DispatcherQueueController>> = const { RefCell::new(None) };
-}
 /// A rounded area in physical client pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Region {
@@ -51,136 +28,6 @@ pub struct Region {
     pub radius: f32,
     /// Intersection with the scroll viewport, in physical client coordinates.
     pub clip: Option<[f32; 4]>,
-}
-
-enum Filter {
-    Blur(f32),
-    Saturate(f32),
-    AlphaMask(IGraphicsEffectSource),
-}
-
-#[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
-struct Effect {
-    source: IGraphicsEffectSource,
-    filter: Filter,
-}
-impl IGraphicsEffect_Impl for Effect_Impl {
-    fn Name(&self) -> Result<HSTRING> {
-        Ok(match self.filter {
-            Filter::Blur(_) => "Frost",
-            Filter::Saturate(_) => "Colour",
-            Filter::AlphaMask(_) => "",
-        }
-        .into())
-    }
-    fn SetName(&self, _name: &HSTRING) -> Result<()> {
-        Err(E_NOTIMPL.into())
-    }
-}
-impl IGraphicsEffectSource_Impl for Effect_Impl {}
-impl IGraphicsEffectD2D1Interop_Impl for Effect_Impl {
-    fn GetEffectId(&self) -> Result<GUID> {
-        Ok(GUID::from_u128(match self.filter {
-            Filter::Blur(_) => 0x1feb6d69_2fe6_4ac9_8c58_1d7f93e7a6a5,
-            Filter::Saturate(_) => 0x5cb2d9cf_327d_459f_a0ce_40c0b2086bf7,
-            Filter::AlphaMask(_) => 0xc80ecff0_3fd5_4f05_8328_c5d1724b4f0a,
-        }))
-    }
-    fn GetNamedPropertyMapping(
-        &self,
-        name: &PCWSTR,
-        index: *mut u32,
-        mapping: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING,
-    ) -> Result<()> {
-        if name.is_null() || index.is_null() || mapping.is_null() {
-            return Err(E_POINTER.into());
-        }
-        // SAFETY: the compositor passes a terminated name and two writable slots.
-        unsafe {
-            if !matches!(self.filter, Filter::Blur(_))
-                || name.as_wide() != windows_core::w!("BlurAmount").as_wide()
-            {
-                return Err(E_INVALIDARG.into());
-            }
-            *index = 0;
-            *mapping = GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT;
-        }
-        Ok(())
-    }
-    fn GetPropertyCount(&self) -> Result<u32> {
-        Ok(match self.filter {
-            Filter::Blur(_) => 3,
-            Filter::Saturate(_) => 1,
-            Filter::AlphaMask(_) => 0,
-        })
-    }
-    fn GetProperty(&self, index: u32) -> Result<IPropertyValue> {
-        match (&self.filter, index) {
-            (Filter::Blur(amount) | Filter::Saturate(amount), 0) => {
-                PropertyValue::CreateSingle(*amount)?.cast()
-            }
-            (Filter::Blur(_), 1 | 2) => PropertyValue::CreateUInt32(1)?.cast(),
-            _ => Err(E_INVALIDARG.into()),
-        }
-    }
-    fn GetSource(&self, index: u32) -> Result<IGraphicsEffectSource> {
-        match (index, &self.filter) {
-            (0, _) => Ok(self.source.clone()),
-            (1, Filter::AlphaMask(mask)) => Ok(mask.clone()),
-            _ => Err(E_INVALIDARG.into()),
-        }
-    }
-    fn GetSourceCount(&self) -> Result<u32> {
-        Ok(if matches!(self.filter, Filter::AlphaMask(_)) {
-            2
-        } else {
-            1
-        })
-    }
-}
-
-fn brush(
-    compositor: &Compositor,
-    backdrop: &CompositionBackdropBrush,
-    blur: f32,
-    chroma: Option<f32>,
-    feathered: bool,
-) -> Result<CompositionEffectBrush> {
-    let desktop = CompositionEffectSourceParameter::Create(&"Desktop".into())?;
-    let mut effect: IGraphicsEffect = Effect {
-        source: desktop.cast()?,
-        filter: Filter::Blur(blur),
-    }
-    .into();
-    if let Some(amount) = chroma {
-        effect = Effect {
-            source: effect.cast()?,
-            filter: Filter::Saturate(amount),
-        }
-        .into();
-    }
-    // Apply both gradients to the blurred pixels in one effect graph.
-    // Composition does not accept an EffectBrush as a MaskBrush.Mask.
-    if feathered {
-        for name in ["Horizontal", "Vertical"] {
-            let mask = CompositionEffectSourceParameter::Create(&name.into())?;
-            effect = Effect {
-                source: effect.cast()?,
-                filter: Filter::AlphaMask(mask.cast()?),
-            }
-            .into();
-        }
-    }
-    // Keep the simple, static blur as a fallback on older composition hosts.
-    let factory = if chroma.is_some() {
-        let properties: IIterable<HSTRING> = vec![HSTRING::from(SIGMA)].into();
-        compositor.CreateEffectFactoryWithProperties(&effect, &properties)?
-    } else {
-        compositor.CreateEffectFactory(&effect)?
-    };
-    let brush = factory.CreateBrush()?;
-    brush.SetSourceParameter(&"Desktop".into(), backdrop)?;
-    Ok(brush)
 }
 
 impl Region {
@@ -365,9 +212,7 @@ impl Backdrop {
 
 /// One composition target behind the client rendering of a single window.
 pub struct NativeFrost {
-    compositor: Compositor,
-    target: DesktopWindowTarget,
-    root: ContainerVisual,
+    host: Host,
     center: CompositionEffectBrush,
     rim: Option<CompositionEffectBrush>,
     sigma: Option<f32>,
@@ -381,90 +226,36 @@ pub struct NativeFrost {
 
 impl Drop for NativeFrost {
     fn drop(&mut self) {
-        let _ = self.target.Close();
         self.layers.clear();
         self.backdrop.take();
         let _ = self.center.Close();
         if let Some(edge) = self.rim.take() {
             let _ = edge.Close();
         }
-        let _ = self.root.Close();
-        let _ = self.compositor.Close();
     }
-}
-
-fn ensure_dispatcher_queue() -> Result<()> {
-    if DispatcherQueue::GetForCurrentThread().is_ok() {
-        return Ok(());
-    }
-    QUEUE.with(|slot| -> Result<()> {
-        if slot.borrow().is_none() {
-            // SAFETY: the controller belongs to this thread and is kept in thread-local storage.
-            let queue = unsafe {
-                CreateDispatcherQueueController(DispatcherQueueOptions {
-                    dwSize: std::mem::size_of::<DispatcherQueueOptions>() as u32,
-                    threadType: DQTYPE_THREAD_CURRENT,
-                    apartmentType: DQTAT_COM_NONE,
-                })?
-            };
-            *slot.borrow_mut() = Some(queue);
-        }
-        Ok(())
-    })
-}
-
-fn enable_host_backdrop(hwnd: HWND) -> Result<()> {
-    let enabled = 1i32;
-    // SAFETY: DWM reads the BOOL during the call.
-    unsafe {
-        DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_USE_HOSTBACKDROPBRUSH,
-            &enabled as *const _ as _,
-            std::mem::size_of_val(&enabled) as u32,
-        )?;
-    }
-    Ok(())
 }
 
 impl NativeFrost {
     /// Bind the background composition target to a live GPUI window on its UI thread.
     pub fn create(hwnd: HWND, scale: f32) -> Result<Self> {
-        ensure_dispatcher_queue()?;
-        enable_host_backdrop(hwnd)?;
-        let compositor = Compositor::new()?;
-        let backdrop = compositor.CreateHostBackdropBrush()?;
-        let sigma = DEFAULT_BLUR * scale;
-        let (center, rim, sigma) = match brush(&compositor, &backdrop, sigma, Some(1.38), false) {
-            Ok(main) => (
-                main,
-                brush(&compositor, &backdrop, sigma * RIM_RATIO, Some(1.56), false).ok(),
-                Some(sigma),
-            ),
+        let host = Host::attach(hwnd)?;
+        let pixels = DEFAULT_BLUR * scale;
+        let (center, rim, sigma) = match host.material(pixels, Some(1.38), false) {
+            Ok(primary) => {
+                let edge = host.material(pixels * RIM_RATIO, Some(1.56), false).ok();
+                (primary, edge, Some(pixels))
+            }
             Err(e) => {
                 crate::diagnostics::win_error("glass.effect_fallback", &e);
-                (
-                    brush(&compositor, &backdrop, sigma, None, false)?,
-                    None,
-                    None,
-                )
+                (host.material(pixels, None, false)?, None, None)
             }
         };
         crate::diagnostics::info(
             "glass.effect",
             format_args!("diffused_rim={}", rim.is_some()),
         );
-        // SAFETY: the caller owns the live HWND on this thread.
-        let target = unsafe {
-            compositor
-                .cast::<ICompositorDesktopInterop>()?
-                .CreateDesktopWindowTarget(hwnd, false)?
-        };
-        let root = compositor.CreateContainerVisual()?;
-        let state = Self {
-            compositor,
-            target,
-            root,
+        Ok(Self {
+            host,
             center,
             rim,
             sigma,
@@ -474,9 +265,7 @@ impl NativeFrost {
             backdrop_failed: false,
             #[cfg(test)]
             created: 0,
-        };
-        state.target.SetRoot(&state.root)?;
-        Ok(state)
+        })
     }
 
     /// Update both parts of the lens without replacing the live target, clips
@@ -506,28 +295,25 @@ impl NativeFrost {
     fn update_backdrop(&mut self, region: Option<Region>) -> Result<()> {
         let Some(region) = region else {
             if let Some(field) = self.backdrop.take() {
-                self.root.Children()?.Remove(&field.sprite)?;
+                self.host.stack.Children()?.Remove(&field.sprite)?;
             }
             return Ok(());
         };
         if let Some(field) = &mut self.backdrop {
-            return field.place(&self.compositor, region, self.scale);
+            return field.place(&self.host.scene, region, self.scale);
         }
-        let desktop = self.center.GetSourceParameter(&"Desktop".into())?.cast()?;
         let mut field = Backdrop {
-            sprite: self.compositor.CreateSpriteVisual()?,
-            brush: brush(
-                &self.compositor,
-                &desktop,
+            sprite: self.host.scene.CreateSpriteVisual()?,
+            brush: self.host.material(
                 self.sigma.unwrap_or(DEFAULT_BLUR * self.scale),
                 Some(1.38),
                 true,
             )?,
             region: None,
         };
-        field.place(&self.compositor, region, self.scale)?;
+        field.place(&self.host.scene, region, self.scale)?;
         field.sprite.SetBrush(&field.brush)?;
-        self.root.Children()?.InsertAtBottom(&field.sprite)?;
+        self.host.stack.Children()?.InsertAtBottom(&field.sprite)?;
         self.backdrop = Some(field);
         Ok(())
     }
@@ -563,7 +349,7 @@ impl NativeFrost {
             count += 1;
         }
         if self.layers.len() > count {
-            let children = self.root.Children()?;
+            let children = self.host.stack.Children()?;
             for layer in self.layers.drain(count..) {
                 children.Remove(&layer.sprite)?;
             }
@@ -583,9 +369,9 @@ impl NativeFrost {
             }
             return layer.place(region);
         }
-        let sprite = self.compositor.CreateSpriteVisual()?;
-        let clip = self.compositor.CreateRoundedRectangleGeometry()?;
-        sprite.SetClip(&self.compositor.CreateGeometricClipWithGeometry(&clip)?)?;
+        let sprite = self.host.scene.CreateSpriteVisual()?;
+        let clip = self.host.scene.CreateRoundedRectangleGeometry()?;
+        sprite.SetClip(&self.host.scene.CreateGeometricClipWithGeometry(&clip)?)?;
         sprite.SetBrush(brush)?;
         let mut layer = Layer {
             sprite,
@@ -594,7 +380,7 @@ impl NativeFrost {
             previous: None,
         };
         layer.place(region)?;
-        self.root.Children()?.InsertAtTop(&layer.sprite)?;
+        self.host.stack.Children()?.InsertAtTop(&layer.sprite)?;
         self.layers.push(layer);
         #[cfg(test)]
         {
@@ -636,7 +422,7 @@ mod tests {
     #[ignore = "needs Windows Composition on a live Windows 11 session"]
     fn live_glass_layer_reuse() {
         use windows::Win32::{System::WinRT::*, UI::WindowsAndMessaging::*};
-        use windows_core::w;
+        use windows_core::{Interface, w};
         unsafe { RoInitialize(RO_INIT_SINGLETHREADED) }.unwrap();
         let hwnd = unsafe {
             CreateWindowExW(
@@ -704,7 +490,7 @@ mod tests {
                 0
             );
         }
-        assert_eq!(backend.root.Children().unwrap().Count().unwrap(), 25);
+        assert_eq!(backend.host.stack.Children().unwrap().Count().unwrap(), 25);
         // A stationary open popup must respond to the slider without a
         // geometry change, window recreation or an extra pair of sprites.
         for blur in [7., 12., 36., DEFAULT_BLUR] {
@@ -768,7 +554,7 @@ mod tests {
         drop((sprite, horizontal, vertical));
         backend.paint_with_backdrop(&regions, None).unwrap();
         assert!(backend.backdrop.is_none());
-        assert_eq!(backend.root.Children().unwrap().Count().unwrap(), 24);
+        assert_eq!(backend.host.stack.Children().unwrap().Count().unwrap(), 24);
         let original = regions[0];
         regions[0] = original
             .clipped([0., original.top + 18., 500., 720.])
@@ -787,9 +573,7 @@ mod tests {
         let rim = backend.rim.is_some();
         drop(backend);
         unsafe { DestroyWindow(hwnd) }.unwrap();
-        QUEUE.with_borrow_mut(|x| {
-            x.take();
-        });
+        desktop_kit::backdrop::release_dispatcher();
         unsafe { RoUninitialize() };
         assert!(rim, "Composition used the fallback");
     }

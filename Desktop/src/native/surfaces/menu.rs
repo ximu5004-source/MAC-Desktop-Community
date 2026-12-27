@@ -1,13 +1,12 @@
-//! The menu has its own clock on each display. Keep the capsule at a fixed
-//! position while the two ends move. Never resize the desktop for each frame.
+//! Each monitor owns two independent, non-activating windows. A menu fade never
+//! moves or resizes the island, and the hidden strip has no input region.
 use super::*;
 use crate::native::fullscreen::MenuMode;
 use std::cell::RefCell;
 
 #[derive(Default)]
 pub(super) struct Presentation {
-    sides: Fade,
-    island: Fade,
+    opacity: Fade,
     region: Rc<RefCell<Option<Mask>>>,
 }
 
@@ -57,18 +56,41 @@ impl Presentation {
     pub(super) fn render(
         &mut self,
         desktop: &mut Desktop,
+        monitor: isize,
         mode: MenuMode,
+        role: Role,
         window: &mut Window,
         cx: &Context<Desktop>,
     ) -> AnyElement {
         let now = Instant::now();
-        let hidden = mode != MenuMode::Visible;
+        let island = role == Role::Island;
+        let visible = match mode {
+            MenuMode::Visible => true,
+            MenuMode::Maximized => island && !desktop.layout.hide_island_with_menu,
+            MenuMode::Fullscreen => false,
+        };
         let reduced = mode == MenuMode::Fullscreen || desktop.attention.reduced();
-        let sides = self.sides.update(!hidden, reduced, now);
-        let keep =
-            !hidden || (mode == MenuMode::Maximized && !desktop.layout.hide_island_with_menu);
-        let cap = self.island.update(keep, reduced, now);
-        if mode == MenuMode::Fullscreen {
+        let alpha = self.opacity.update(visible, reduced, now);
+        let expanded = island
+            && desktop.panel == Panel::Island
+            && crate::native::overlay_screen().is_none_or(|s| s.handle == monitor);
+        let message = if island && !expanded && mode != MenuMode::Fullscreen {
+            desktop.island_message(monitor, window)
+        } else {
+            None
+        };
+        let cap = if island && !expanded {
+            alpha.max(message.map_or(0., |m| m.progress))
+        } else {
+            0.
+        };
+        let sides = if island { 0. } else { alpha };
+        if self.opacity.start.is_some()
+            || (sides > 0. && !desktop.layout.paused() && desktop.attention.animating())
+        {
+            window.on_next_frame(|w, _| w.refresh());
+        }
+        if cap <= 0. && sides <= 0. {
             let empty = Mask::default();
             if self.region.borrow().as_ref() != Some(&empty)
                 && shell::hwnd(window).is_some_and(|h| empty.apply(h))
@@ -77,20 +99,14 @@ impl Presentation {
             }
             return div().into_any_element();
         }
-        if self.sides.start.is_some()
-            || self.island.start.is_some()
-            || (!hidden && !desktop.layout.quiet_badges && desktop.attention.animating())
-        {
-            window.on_next_frame(|w, _| w.refresh());
-        }
 
         let region = self.region.clone();
         let measured = desktop.island_cap_width();
-        let draw_cap = cap > 0. && desktop.panel != Panel::Island;
+        let draw_cap = cap > 0.;
         div()
             .absolute()
             .inset_0()
-            .child(desktop.menu_frame(sides, cap, cx))
+            .child(desktop.menu_frame(sides, cap, message, cx))
             // This canvas runs after the capsule has measured its exact width.
             // Keep side controls out of the input region once they disappear.
             .child(

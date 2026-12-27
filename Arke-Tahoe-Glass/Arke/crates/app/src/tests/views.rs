@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for icon sizes (`explorer/icons.rs`) and the Details view tree
 //! (`explorer/tree.rs`).
 
@@ -93,12 +97,19 @@ fn icon_sizes_by_keys_and_ctrl_wheel(cx: &mut TestAppContext) {
     );
     ctrl_wheel(cx, &view, 1.);
     assert_eq!(icons_of(&view, cx), (ViewMode::Icons, IconSize::LARGEST));
-    // Wheel down past small icons lands in Details, and up again comes back to small icons.
+    // Wheel down past small icons lands in List, then Details, and up again comes back through
+    // List to small icons (#2128).
     cx.simulate_keystrokes("ctrl-shift-3");
     ctrl_wheel(cx, &view, -2.);
     assert_eq!(icons_of(&view, cx), (ViewMode::Icons, IconSize::SMALL));
     ctrl_wheel(cx, &view, -1.);
+    assert_eq!(view.update(cx, |v, _| v.view_mode), ViewMode::List);
+    ctrl_wheel(cx, &view, -1.);
     assert_eq!(view.update(cx, |v, _| v.view_mode), ViewMode::Details);
+    ctrl_wheel(cx, &view, -1.);
+    assert_eq!(view.update(cx, |v, _| v.view_mode), ViewMode::Details);
+    ctrl_wheel(cx, &view, 1.);
+    assert_eq!(view.update(cx, |v, _| v.view_mode), ViewMode::List);
     ctrl_wheel(cx, &view, 1.);
     assert_eq!(icons_of(&view, cx), (ViewMode::Icons, IconSize::SMALL));
     // Touchpads send small precise amounts; they add up to a step.
@@ -175,7 +186,7 @@ fn touchpad_pinch_sizes_the_icons(cx: &mut TestAppContext) {
     pinch(cx, &view, Ended, 0.);
     let (mode, shrunk) = icons_of(&view, cx);
     assert!(
-        mode == ViewMode::Details || shrunk < grown,
+        mode != ViewMode::Icons || shrunk < grown,
         "pinching in shrinks them"
     );
 }
@@ -227,6 +238,50 @@ fn view_options_flyout(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("home escape");
     assert!(!view.update(cx, |v, _| v.view_options.is_open()));
     assert_eq!(view.update(cx, |v, _| v.selection.len()), 1);
+}
+
+/// Click the actual switches. Ordinary hidden folders must remain visible
+/// after protected items have been hidden again.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn view_options_separate_system_folders_from_regular_hidden_entries(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\scope", vec![
+        dir("Public"),
+        Entry::new("Private", EntryKind::Dir, 0, None, 0x12),
+        Entry::new("$Recycle.Bin", EntryKind::Dir, 0, None, 0x16),
+    ]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\scope");
+    wait_until(cx, &view, "load", loaded(r"C:\scope"));
+    cx.simulate_resize(gpui::size(px(1060.), px(690.)));
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let button = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id} is missing"));
+        assert!(button.bottom() <= px(690.), "{id} is below the window: {button:?}");
+        cx.simulate_click(button.center(), Modifiers::none());
+        cx.run_until_parked();
+    };
+    click(cx, "view-options");
+    for (id, flags, expected) in [
+        ("vo-show-protected", (true, true), 3usize),
+        ("vo-show-protected", (true, false), 2),
+        ("vo-show-hidden", (false, false), 1),
+        ("vo-show-hidden", (true, false), 2),
+        ("vo-show-protected", (true, true), 3),
+        ("vo-show-hidden", (false, false), 1),
+    ] {
+        click(cx, id);
+        let actual = cx.update(|_, cx| {
+            let store = SettingsStore::global(cx);
+            let settings = &store.read(cx).settings;
+            (settings.show_hidden, settings.show_protected)
+        });
+        assert_eq!(actual, flags, "{id}");
+        wait_until(cx, &view, "updated folder visibility", |v| {
+            v.view().is_some_and(|items| items.len() == expected)
+        });
+    }
 }
 
 /// Thumbnails are decoded at a size that matches the icon size.
@@ -806,15 +861,16 @@ fn tree_folder_menu_creates_inside_nested_folders(cx: &mut TestAppContext) {
     wait_until(cx, &view, "alpha listed", |v| view_names(v).len() == 5);
 
     // alpha\inner, collapsed: the group sits right under Open, as at the top of VS Code's menu,
-    // with "New file…" and "New folder…" in "New" (#190).
+    // with "New folder…" itself and "New file…" and it in "New" (#190).
     right_click(&view, cx, Some(1));
     let labels = menu_labels(&view, cx).unwrap();
     assert_eq!(
-        labels[..5],
+        labels[..6],
         [
             tr("menu.open"),
             tr("menu.open_in_new_tab"),
             "—".into(),
+            tr("menu.new_folder"),
             format!("{} ›", tr("menu.new")),
             tr("menu.search_in_folder"),
         ]
@@ -1085,6 +1141,33 @@ fn rename_box_shows_the_name_in_every_view(cx: &mut TestAppContext) {
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
     }
+}
+
+/// On the photo wall too, over a tile that cuts off everything else at its edge (#2773).
+#[gpui::test]
+fn the_rename_box_on_the_photo_wall_shows_a_long_name_whole(cx: &mut TestAppContext) {
+    let long = format!("{}.txt", "quarterly report draft ".repeat(5).trim_end());
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\w", vec![file(&long, 1), file("zz.txt", 1)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\w");
+    wait_until(cx, &view, "load", loaded(r"C:\w"));
+    view.update(cx, |v, cx| v.pick_view_mode(ViewMode::Photos, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("home f2");
+    for _ in 0..3 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    let rows = view.update(cx, |v, cx| {
+        v.renaming
+            .as_ref()
+            .map_or(0, |r| r.input.read(cx).rows_drawn())
+    });
+    assert!(rows > 2, "a 118-character name on {rows} rows");
+    let tile = cx.debug_bounds("photo-0").expect("the tile");
+    let shown = cx.debug_bounds("rename-box").expect("the box");
+    assert!(shown.size.width >= tile.size.width - px(16.), "{shown:?}");
+    assert!(shown.bottom() > tile.bottom(), "{shown:?} in {tile:?}");
 }
 
 /// Under an icon the rename box shows a long name whole, on as many lines as it takes, and grows

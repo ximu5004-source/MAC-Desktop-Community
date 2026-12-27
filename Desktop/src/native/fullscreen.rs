@@ -26,9 +26,12 @@ type Screens = BTreeMap<isize, Mode>;
 struct Visibility {
     detected: Screens,
     keep_bars: bool,
-    // Only a native maximize may change the monitor's work area. A player
-    // covered by another app can also obstruct the Dock, but needs no resize.
+    // AppBar ownership depends only on the menu preference. Unlike an AppBar,
+    // the overlay never changes the work area on a native maximize or restore.
+    overlay: bool,
+    // Which monitors currently retract the overlaid menu.
     released: BTreeSet<isize>,
+    maximized: BTreeSet<isize>,
 }
 
 impl Visibility {
@@ -36,6 +39,10 @@ impl Visibility {
         self.detected
             .get(&id)
             .filter(|&&mode| !self.keep_bars || mode == Mode::Maximized)
+    }
+
+    fn accepts_messages(&self, id: isize) -> bool {
+        self.maximized.contains(&id) && !is_fullscreen(self.detected.get(&id))
     }
 
     fn menu(&self, id: isize) -> MenuMode {
@@ -62,7 +69,7 @@ pub(super) enum MenuMode {
 }
 
 thread_local! {
-    static SCREENS: RefCell<Visibility> = const { RefCell::new(Visibility { detected: BTreeMap::new(), keep_bars: false, released: BTreeSet::new() }) };
+    static SCREENS: RefCell<Visibility> = const { RefCell::new(Visibility { detected: BTreeMap::new(), keep_bars: false, overlay: false, released: BTreeSet::new(), maximized: BTreeSet::new() }) };
 }
 
 fn covers_work(frame: RECT, work: RECT, scale: f32) -> bool {
@@ -76,8 +83,15 @@ fn covers_work(frame: RECT, work: RECT, scale: f32) -> bool {
 fn is_fullscreen(mode: Option<&Mode>) -> bool {
     matches!(mode, Some(Mode::Fullscreen | Mode::Game))
 }
+pub(super) fn hot_corner_allowed(monitor: isize) -> bool {
+    // Keep game corners inert even when a user elects to leave both bars visible.
+    SCREENS.with_borrow(|s| !is_fullscreen(s.detected.get(&monitor)))
+}
 pub(super) fn edge_allowed(monitor: isize) -> bool {
     SCREENS.with_borrow(|screens| !is_fullscreen(screens.mode(monitor)))
+}
+pub(super) fn accepts_messages(monitor: isize) -> bool {
+    SCREENS.with_borrow(|state| state.accepts_messages(monitor))
 }
 pub(super) fn menu_mode(monitor: isize) -> MenuMode {
     SCREENS.with_borrow(|screens| screens.menu(monitor))
@@ -92,6 +106,9 @@ pub(crate) fn island_allowed(monitor: isize, hide_with_menu: bool) -> bool {
         MenuMode::Maximized => !hide_with_menu,
         MenuMode::Fullscreen => false,
     }
+}
+pub(super) fn reserves_work_area() -> bool {
+    SCREENS.with_borrow(|screens| !screens.overlay)
 }
 pub(crate) fn space_released(monitor: isize) -> bool {
     SCREENS.with_borrow(|screens| screens.released.contains(&monitor))
@@ -181,6 +198,8 @@ impl Observed {
         Visibility {
             detected: self.screens,
             keep_bars: settings.keep_bars_in_fullscreen,
+            overlay: !settings.keep_menu_when_maximized,
+            maximized: self.maximized.clone(),
             released: if settings.keep_menu_when_maximized {
                 BTreeSet::new()
             } else {
@@ -202,12 +221,111 @@ fn work_for_window(outer: RECT, info: &MONITORINFO, scale: f32, released_zoomed:
     work
 }
 
-fn pixpin_overlay(path: &str, style: u32, extended: u32, zoomed: bool) -> bool {
-    path.rsplit(['\\', '/'])
-        .next()
-        .is_some_and(|name| name.eq_ignore_ascii_case("PixPin.exe"))
-        && (extended & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) != 0
-            || (!zoomed && (style & WS_CAPTION.0 == 0 || extended & WS_EX_TOPMOST.0 != 0)))
+fn capture_overlay(path: &str, style: u32, extended: u32, zoomed: bool) -> bool {
+    path.rsplit(['\\', '/']).next().is_some_and(|name| {
+        [
+            "PixPin.exe",
+            "Snipaste.exe",
+            "ScreenClippingHost.exe",
+            "SnippingTool.exe",
+            "PowerToys.ColorPickerUI.exe",
+            "PowerToys.ColorPicker.exe",
+            "ScreenColorPicker.exe",
+            "JustColorPicker.exe",
+            "jcpicker.exe",
+            "PicPick.exe",
+            "Pixie.exe",
+            "ColorPix.exe",
+            "ShareX.ScreenCapture.exe",
+            "ColorPickerUI.exe",
+            "ShareX.exe",
+            "ScreenX.exe",
+            "FaststoneCapture.exe",
+            "FSCapture.exe",
+            "ScreenToGif.exe",
+            "Flameshot.exe",
+            "QQScreenCapture.exe",
+        ]
+        .iter()
+        .any(|exe| name.eq_ignore_ascii_case(exe))
+    }) && (extended & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) != 0
+        || (!zoomed && (style & WS_CAPTION.0 == 0 || extended & WS_EX_TOPMOST.0 != 0)))
+}
+
+// Called on entry into an edge or once after a corner dwell, never on every
+// mouse move. Don't raise a Shell window while another app owns a drag or a
+// picker is deciding where the next click goes.
+pub(super) fn pointer_reserved(cursor: POINT) -> bool {
+    pointer_reserved_for(cursor, std::process::id())
+}
+
+fn pointer_reserved_for(cursor: POINT, owner: u32) -> bool {
+    let mut gui = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        if GetGUIThreadInfo(0, &mut gui).is_ok() {
+            for h in [gui.hwndCapture, gui.hwndMoveSize, gui.hwndMenuOwner] {
+                if foreign_window(h, owner) {
+                    return true;
+                }
+            }
+        }
+        let top = GetAncestor(WindowFromPoint(cursor), GA_ROOT);
+        let active = GetForegroundWindow();
+        reserved_tool(top, owner, true) || (active != top && reserved_tool(active, owner, false))
+    }
+}
+
+fn foreign_window(h: HWND, owner: u32) -> bool {
+    let mut pid = 0;
+    !h.is_invalid() && unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) } != 0 && pid != owner
+}
+
+fn reserved_tool(h: HWND, owner: u32, under_pointer: bool) -> bool {
+    if !foreign_window(h, owner) {
+        return false;
+    }
+    let mut info = WINDOWINFO {
+        cbSize: size_of::<WINDOWINFO>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetWindowInfo(h, &mut info) }.is_err() {
+        return false;
+    }
+    let style = info.dwStyle.0;
+    let extended = info.dwExStyle.0;
+    if under_pointer
+        && extended & WS_EX_TOPMOST.0 != 0
+        && extended & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) != 0
+    {
+        return true;
+    }
+    if style & WS_CAPTION.0 != 0
+        && extended & (WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) == 0
+    {
+        return false;
+    }
+    shell::window_executable(h).is_some_and(|p| {
+        capture_overlay(
+            &p.to_string_lossy(),
+            style,
+            extended,
+            style & WS_MAXIMIZE.0 != 0,
+        )
+    })
+}
+
+#[cfg(test)]
+pub(super) fn check_capture_tool(tool: HWND, point: POINT) {
+    let here = unsafe { GetAncestor(WindowFromPoint(point), GA_ROOT) };
+    assert_eq!(here, tool, "test overlay must cover the edge");
+    assert!(!reserved_tool(tool, std::process::id(), true));
+    // The test tool shares this process. Supply a different owner to exercise
+    // the same path as a picker in another process on this private desktop.
+    assert!(reserved_tool(tool, u32::MAX, true));
+    assert!(pointer_reserved_for(point, u32::MAX));
 }
 
 fn covers(frame: RECT, monitor: RECT) -> bool {
@@ -300,7 +418,7 @@ fn inspect(
             .map(|t| t.path.as_str())
             .or_else(|| path.as_deref().and_then(std::path::Path::to_str))
             .unwrap_or_default();
-        if pixpin_overlay(path, style, extended, zoomed) {
+        if capture_overlay(path, style, extended, zoomed) {
             return;
         }
         if !fills_work {
@@ -344,7 +462,21 @@ fn dock_changed(before: Option<&Mode>, after: Option<&Mode>, hide_maximized: boo
         || is_fullscreen(before) != is_fullscreen(after)
 }
 
+#[cfg(test)]
+thread_local! {
+    static WORK_AREA_CHANGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn work_area_changes() -> usize {
+    WORK_AREA_CHANGES.get()
+}
+
 fn update_reservations(changed: &[display::Screen]) {
+    // A private test desktop must never register AppBars in Explorer. Count
+    // proposed reservations at the same boundary as the real shell instead.
+    #[cfg(test)]
+    WORK_AREA_CHANGES.set(work_area_changes() + changed.len());
     if changed.is_empty() || cfg!(test) {
         return;
     }
@@ -432,7 +564,9 @@ pub fn sync_fullscreen(desktop: &mut Desktop, cx: &mut Context<Desktop>) {
         return;
     }
     let mut menu_changed = false;
+    let change_reservation = SCREENS.with_borrow(|before| before.overlay != screens.overlay);
     let mut reservations = Vec::new();
+    let mut affected = Vec::new();
     for monitor in monitors {
         let s = monitor.screen;
         let mode = screens.mode(s.handle);
@@ -440,11 +574,12 @@ pub fn sync_fullscreen(desktop: &mut Desktop, cx: &mut Context<Desktop>) {
         let menu = screens.menu(s.handle);
         let hide_menu = menu != MenuMode::Visible;
         let release = screens.released.contains(&s.handle);
-        if space_released(s.handle) != release {
+        if change_reservation {
             reservations.push(s);
         }
         if menu_mode(s.handle) != menu {
             menu_changed = true;
+            affected.push(s.handle);
         } else if previous.as_ref() == mode {
             continue;
         }
@@ -464,6 +599,13 @@ pub fn sync_fullscreen(desktop: &mut Desktop, cx: &mut Context<Desktop>) {
         );
     }
     SCREENS.replace(screens);
+    let previous = desktop.island_messages.len();
+    desktop
+        .island_messages
+        .retain(|id, _| accepts_messages(*id));
+    if desktop.island_messages.len() != previous {
+        desktop.refresh_island_messages(cx);
+    }
     update_reservations(&reservations);
     if menu_changed {
         desktop
@@ -484,8 +626,9 @@ pub fn sync_fullscreen(desktop: &mut Desktop, cx: &mut Context<Desktop>) {
             desktop.sync_layer();
             cx.notify();
         }
-        // Resume any live tray animation on the strip that just reappeared.
-        cx.emit(Redraw::Menu);
+        for id in affected {
+            cx.emit(Redraw::Chrome(id));
+        }
     }
 }
 
@@ -515,6 +658,33 @@ mod tests {
     }
 
     #[test]
+    fn maximize_restore_cycles_never_request_another_work_area() {
+        for keep in [true, false] {
+            let settings = crate::layout::Layout {
+                keep_menu_when_maximized: keep,
+                ..Default::default()
+            };
+            SCREENS.replace(super::Observed::default().visibility(&settings));
+            for n in 0..10000 {
+                let mut observation = super::Observed::default();
+                let active = (n % 2) + 1;
+                if n % 3 != 0 {
+                    observation.maximized.insert(active);
+                    observation.record(active, Some(Mode::Maximized));
+                }
+                let next = observation.visibility(&settings);
+                assert_eq!(SCREENS.with_borrow(|s| s.overlay), next.overlay);
+                SCREENS.replace(next);
+                assert_eq!(super::reserves_work_area(), keep);
+                assert_eq!(super::menu_hidden(active), !keep && n % 3 != 0);
+                assert!(super::island_allowed(active, false));
+                assert!(!super::menu_hidden(3 - active));
+            }
+        }
+        super::reset();
+    }
+
+    #[test]
     fn native_maximize_releases_only_its_menu_and_never_changes_dock_preferences() {
         for keep_menu in [false, true] {
             for keep_full in [false, true] {
@@ -531,6 +701,9 @@ mod tests {
                     ..Default::default()
                 };
                 let vis = seen.visibility(&settings);
+                assert!(vis.accepts_messages(1));
+                assert!(!vis.accepts_messages(2));
+                assert!(!vis.accepts_messages(3));
                 assert_eq!(vis.menu_hidden(1), !keep_menu);
                 assert_eq!(vis.menu_hidden(2), !keep_full);
                 assert!(!vis.menu_hidden(3));
@@ -631,13 +804,35 @@ mod tests {
     use super::{Frame, Mode, RECT, SCREENS, covers, covers_work, dock_obstructed, edge_allowed};
     #[test]
     fn capture_overlay_does_not_hide_dock_or_disable_game_detection() {
-        use super::{WS_CAPTION, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, pixpin_overlay};
+        use super::{WS_CAPTION, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, capture_overlay};
         let path = r"C:\Apps\PixPin.exe";
-        assert!(pixpin_overlay(path, WS_POPUP.0, 0, false));
-        assert!(pixpin_overlay(path, WS_CAPTION.0, WS_EX_TOOLWINDOW.0, true));
-        assert!(pixpin_overlay(path, WS_CAPTION.0, WS_EX_TOPMOST.0, false));
-        assert!(!pixpin_overlay(path, WS_CAPTION.0, 0, true));
-        assert!(!pixpin_overlay(r"C:\Apps\Game.exe", WS_POPUP.0, 0, false));
+        for name in [
+            "SNIPASTE.EXE",
+            "ShareX.exe",
+            "PowerToys.ColorPickerUI.exe",
+            "PowerToys.ColorPicker.exe",
+            "ScreenColorPicker.exe",
+            "JustColorPicker.exe",
+            "jcpicker.exe",
+            "PicPick.exe",
+            "Pixie.exe",
+            "ColorPix.exe",
+            "ShareX.ScreenCapture.exe",
+            "SnippingTool.exe",
+        ] {
+            assert!(capture_overlay(name, WS_POPUP.0, WS_EX_TOPMOST.0, false));
+            assert!(!capture_overlay(name, WS_CAPTION.0, 0, true));
+        }
+        assert!(capture_overlay(path, WS_POPUP.0, 0, false));
+        assert!(capture_overlay(
+            path,
+            WS_CAPTION.0,
+            WS_EX_TOOLWINDOW.0,
+            true
+        ));
+        assert!(capture_overlay(path, WS_CAPTION.0, WS_EX_TOPMOST.0, false));
+        assert!(!capture_overlay(path, WS_CAPTION.0, 0, true));
+        assert!(!capture_overlay(r"C:\Apps\Game.exe", WS_POPUP.0, 0, false));
     }
     #[test]
     fn identify_native_and_custom_maximized_windows_without_matching_split_windows() {

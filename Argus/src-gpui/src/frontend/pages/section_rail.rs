@@ -7,12 +7,14 @@ use crate::frontend::widgets::Tone;
 use argus_view_logic::section_search;
 use gpui_kit::base::ElementExt;
 
-const MIN_RAIL: f32 = 180.;
+const MIN_RAIL: f32 = 196.;
+const NAV_HEIGHT: f32 = 40.;
+const NAV_SPACING: f32 = 3.;
 const NAV_LEFT: f32 = 14.;
 const NAV_RIGHT: f32 = 12.;
 const NAV_GAP: f32 = 10.;
 const DOT: f32 = 6.;
-const GAP: f32 = 32.;
+const GAP: f32 = 26.;
 /// The column of cards beside the list: this wide while the page has the
 /// room, then wider by half of the room beyond, up to `WIDEST`.
 const CONTENT: f32 = 780.;
@@ -22,7 +24,7 @@ const WIDEST: f32 = 960.;
 const NARROW: f32 = 900.;
 
 /// The room the cards of a section keep between them.
-const CARD_GAP: f32 = 4.;
+const CARD_GAP: f32 = 8.;
 /// A card's unfolding: its height on the Fluent move curve, the cards after
 /// the first a little later each, up to `FOLD_STAGGER_MOST`; folding away is
 /// quicker and all at once.
@@ -373,6 +375,14 @@ impl SectionRail {
         if self.picked || container.size.height <= px(0.) {
             return;
         }
+        // The sections shown changed in this frame (a search began, changed
+        // or ended): their bounds and the scroll range are still the last
+        // layout's, so the mark is placed in the next frame. Folding cards
+        // draw more frames anyway; under reduced motion nothing else would.
+        if self.relaid {
+            window.request_animation_frame();
+            return;
+        }
         let h = f32::from(container.size.height);
         let y = -f32::from(handle.offset().y);
         let max = f32::from(handle.max_offset().y);
@@ -463,6 +473,21 @@ impl Desktop {
             }));
         self.overlay.inputs.insert(key, input.clone());
         input
+    }
+
+    /// Whether the search on `page` finds `terms`, by themselves: a card whose
+    /// parts are folded away shows them when the search is for one of them.
+    pub(in crate::frontend) fn section_search_finds(
+        &self,
+        page: &'static str,
+        terms: &[String],
+        cx: &App,
+    ) -> bool {
+        let Some(input) = self.overlay.inputs.get(section_search_key(page).as_str()) else {
+            return false;
+        };
+        let tokens = section_search::parse_query(&input.read(cx).value());
+        !tokens.is_empty() && section_search::card_matches(&tokens, "", terms)
     }
 
     /// Whether the active page's section search box currently has keyboard focus.
@@ -584,32 +609,26 @@ impl Desktop {
         let focused = state.focus_handle(cx).is_focused(window);
         let placeholder: SharedString = label("settings.search.placeholder").into();
         let hover = p.control_hover;
-        let (border, background) = if filled {
+        let (border, background) = if focused {
+            (p.accent, p.layer_strong)
+        } else if filled {
             (
                 p.accent.opacity(0.55),
                 theme::mix(p.control_face, p.accent, 0.09),
             )
-        } else if focused {
-            (p.stroke, p.layer_strong)
         } else {
             (p.stroke, p.control_face)
-        };
-        let edge = if focused {
-            Some(px(2.))
-        } else {
-            filled.then_some(px(1.))
         };
         let face = div()
             .relative()
             .size_full()
             .flex()
             .items_center()
-            .rounded(px(4.))
+            .rounded(px(12.))
             .border_1()
             .border_color(border)
             .bg(background)
             .when(!filled && !focused, |d| d.hover(move |s| s.bg(hover)))
-            .when(edge.is_none(), |d| d.child(widgets::control_edge(&p)))
             .when(empty, |d| {
                 d.child(widgets::placeholder(
                     placeholder.clone(),
@@ -635,11 +654,8 @@ impl Desktop {
             .id(anchor.clone())
             .relative()
             .w_full()
-            .h(px(32.))
+            .h(px(36.))
             .child(face)
-            .when_some(edge, |d, width| {
-                d.child(widgets::accent_edge(p.accent, width))
-            })
             .when(test, |d| {
                 d.child(
                     canvas(
@@ -933,6 +949,7 @@ impl Desktop {
             .flex_shrink_0()
         });
 
+        let stretch = bounce::Stretch::inside();
         let body = div()
             .id(SharedString::from(format!("{page}-content")))
             .size_full()
@@ -952,16 +969,25 @@ impl Desktop {
                 MouseButton::Left,
                 cx.listener(move |this, _, _, _| rail(this).picked = false),
             )
-            .child(scrollbar::scrollbar(
-                SharedString::from(format!("{page}-scrollbar")),
-                &scroll,
-                p.dark,
-            ));
+            .child(
+                scrollbar::scrollbar(
+                    SharedString::from(format!("{page}-scrollbar")),
+                    &scroll,
+                    p.dark,
+                )
+                .stretch(stretch.clone()),
+            );
+        let body = bounce::bouncing(
+            SharedString::from(format!("{page}-bounce")),
+            &scroll,
+            body,
+            &stretch,
+        );
 
         let mark = gpui_kit::base::motion::transition(
             format!("{page}-nav-mark"),
-            selected as f32 * 38.,
-            theme::fluent(250, theme::ease_move),
+            selected as f32 * (NAV_HEIGHT + NAV_SPACING),
+            theme::transition_slow(cx),
             window,
             cx,
         );
@@ -970,28 +996,16 @@ impl Desktop {
                 .relative()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
+                .gap(px(NAV_SPACING))
                 .child(
                     div()
                         .absolute()
                         .left_0()
                         .right_0()
                         .top(px(mark))
-                        .h(px(36.))
-                        .rounded(px(6.))
-                        .border_1()
-                        .border_color(p.stroke)
-                        .bg(p.layer_strong)
-                        .child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .top(px(8.))
-                                .w(px(3.))
-                                .h(px(18.))
-                                .rounded(px(2.))
-                                .bg(p.accent),
-                        ),
+                        .h(px(NAV_HEIGHT))
+                        .rounded(px(11.))
+                        .bg(p.accent.opacity(0.12)),
                 )
                 .children(rail_entries.into_iter().enumerate().map(
                     |(index, (entry, match_count))| {
@@ -999,20 +1013,26 @@ impl Desktop {
                         let control = SharedString::from(format!("{page}-nav-{}", entry.key));
                         gpui_kit::base::Button::new(control.clone())
                             .relative()
-                            .h(px(36.))
+                            .h(px(NAV_HEIGHT))
                             .pl(px(NAV_LEFT))
                             .pr(px(NAV_RIGHT))
                             .gap(px(NAV_GAP))
                             .line_height(theme::line_height())
                             .justify_start()
-                            .rounded(px(6.))
-                            .text_color(if current { p.ink } else { p.muted })
+                            .rounded(px(11.))
+                            .text_color(if current { p.on_accent } else { p.ink })
+                            .when(current, |b| b.bg(p.accent))
                             .when(!current, |b| {
                                 b.hover(move |s| s.bg(p.hover).text_color(p.ink))
                             })
                             .role(Role::Tab)
                             .accessibility_label(entry.name.clone())
-                            .child(self.moving_icon(&control, entry.icon, None, None))
+                            .child(self.moving_icon(
+                                &control,
+                                entry.icon,
+                                Some(if current { p.on_accent } else { p.muted }),
+                                Some(px(17.)),
+                            ))
                             // Only an entry that changes under the pointer draws again for it.
                             .when(!current, |b| b.child(self.icon_probe(&control)))
                             .child(
@@ -1027,12 +1047,18 @@ impl Desktop {
                                         .ml_auto()
                                         .flex_shrink_0()
                                         .text_size(theme::font(11.))
-                                        .text_color(if current { p.muted } else { p.faint })
+                                        .text_color(if current { p.on_accent } else { p.muted })
                                         .child(match_count.to_string()),
                                 )
                             })
                             .when(!filtering && entry.dot == Some(true), |b| {
-                                b.child(div().ml_auto().size(px(DOT)).rounded_full().bg(p.accent))
+                                b.child(
+                                    div().ml_auto().size(px(DOT)).rounded_full().bg(if current {
+                                        p.on_accent
+                                    } else {
+                                        p.accent
+                                    }),
+                                )
                             })
                             // Where tests take hold of it.
                             .when(test, |b| {

@@ -76,6 +76,7 @@ impl Control {
             Self::Launchpad => "启动台",
             Self::Island => "灵动岛",
             Self::Search => "搜索",
+            Self::Quiet => "勿扰模式",
         }
     }
 
@@ -98,6 +99,7 @@ impl Control {
             Self::Launchpad => "\u{e71d}",
             Self::Island => "\u{e916}",
             Self::Search => "\u{e721}",
+            Self::Quiet => "\u{e7ed}",
         }
     }
     fn toggle(self) -> Option<Toggle> {
@@ -110,6 +112,7 @@ impl Control {
             Self::Dark => Dark,
             Self::Night => Night,
             Self::Mute => Mute,
+            Self::Quiet => Quiet,
             _ => return None,
         })
     }
@@ -119,6 +122,7 @@ fn active_color(t: Toggle) -> Rgba {
     match t {
         Mic | Mute => rgb(0xe04436),
         Night => rgb(0xe77a05),
+        Quiet => rgb(0x6955d5),
         Dark => rgb(0x232331),
         _ => rgb(0x087af8),
     }
@@ -219,7 +223,9 @@ impl Desktop {
                 v.cursor_pointer()
                     .hover(|h| h.opacity(0.77))
                     .on_click(cx.listener(move |d, _, w, cx| {
-                        if let Some(panel) = details {
+                        if t == Quiet {
+                            d.dispatch(Action::Page(Page::Focus), w, cx)
+                        } else if let Some(panel) = details {
                             d.show(panel, w, cx)
                         } else {
                             d.toggle_at(t, binding, cx)

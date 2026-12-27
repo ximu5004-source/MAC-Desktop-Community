@@ -1,4 +1,4 @@
-系统	专注	专注设置	AAA_SettingsPageFocus	专注助手 专注配置 专注启用 专注时段 专注隐藏徽章 专注隐藏闪烁 专注免打扰 专注禁止通知	ms-settings:quiethours	-
+系统	专注	专注设置	AAA_SettingsPageFocus	专注助手 专注配置 专注启用 专注时段 专注隐藏徽章 专注隐藏闪烁 专注免打扰 专注禁止通知	ms-settings:quiethours	local.focus
 系统	云电脑	云电脑设置	AAA_SettingsPageCloudPC	端口和配件: 桌面 应用窗口 虚拟桌面 port and accessories desktop app window virtual desktop	ms-settings:about	-
 系统	共享体验	分享面板上的促销应用	AAA_SystemSettings_SharedExperiences_SharePromotionalApps	建议的应用 共享应用 推荐的应用 管理建议的应用 共享 surface 应用 共享中的应用推荐 用于共享的建议应用	ms-settings:crossdevice	-
 系统	共享体验	就近共享设置	AAA_SettingsPageSharedExperiences	共享体验设置 airdrop 设置 共享本地文件 本地文件共享 附近的设备 共享文档 共享文件 文档共享设置	ms-settings:crossdevice	-
@@ -190,7 +190,7 @@
 系统	远程桌面	选择可远程访问这台电脑的用户	AAA_SystemSettings_RemoteDesktop_UsersLink	远程桌面设置 远程桌面用户账户 用户账户 remote desktop settings remote desktop user accounts user accounts	ms-settings:remotedesktop	-
 系统	通知	允许通知播放声音	AAA_SystemSettings_Notifications_AllowNotificationSound	通知声音 静音通知 通知音量 notification sound mute notifications notification volume	ms-settings:notifications	-
 系统	通知	启用或关闭应用通知	AAA_SystemSettings_Notifications_ShowAppNotifications-3	公告 应用 通知设置 announcement announcements apps notification settings	ms-settings:notifications	pane.ms-settings:notifications
-系统	通知	在工作时间筛选通知	AAA_SystemSettings_QuietMoments_On_ContextAwareNotifications_Enabled	通知设置 优先级通知 智能筛选	ms-settings:notifications	-
+系统	通知	在工作时间筛选通知	AAA_SystemSettings_QuietMoments_On_ContextAwareNotifications_Enabled	通知设置 优先级通知 智能筛选	ms-settings:notifications	local.focus
 系统	通知	在锁屏界面上显示通知	AAA_SystemSettings_Notifications_ToastsAboveLock	锁屏界面通知 通知设置 锁屏界面设置 lock screen notifications notification settings lock screen settings	ms-settings:notifications	-
 系统	通知	在锁屏界面上显示重要通知	AAA_SystemSettings_Notifications_CriticalToastsAboveLock	通知设置 锁屏界面设置 关键通知 高优先级通知 优先通知 在锁屏界面上显示提醒和 VoIP 来电 notification settings lock screen settings critical notifications high priority notifications priority notifications show reminders and incoming VoIP calls on the lock screen	ms-settings:notifications	-
 系统	通知	复制屏幕时隐藏通知	AAA_SystemSettings_Notifications_HideNotificationsWhenDuplicated	通知设置 投影设置 屏幕镜像设置 notification settings projection settings screen mirroring settings	ms-settings:notifications	-
@@ -199,9 +199,9 @@
 系统	通知	显示“欢迎使用 Windows”通知	AAA_SystemSettings_Notifications_SignInSuggestionsEnabled	通知设置 关闭建议 新增功能 新增内容 notification settings turn off suggestions whats new what's new	ms-settings:notifications	-
 系统	通知	显示设置以启用 Windows 提示和建议	AAA_SettingsGroupNotificationsTips	设置通知；通知设置	ms-settings:notifications	-
 系统	通知	显示通知可扩展面板	AAA_SettingsNotificationsExpandable	设置通知 通知设置	ms-settings:notifications	-
-系统	通知	显示通知铃声图标	AAA_SystemSettings_DesktopTaskbar_ShowNotificationIcon	dnd 图标；通知图标；“请勿打扰”图标	ms-settings:notifications	-
+系统	通知	显示通知铃声图标	AAA_SystemSettings_DesktopTaskbar_ShowNotificationIcon	dnd 图标；通知图标；“请勿打扰”图标	ms-settings:notifications	local.bar
 系统	通知	更改屏幕指示器的位置	AAA_SystemSettings_Notifications_OnScreenConfirmatorPosition	音量；亮度；硬件键；确认器；取消静音；静音；音量弹出窗口；虚拟桌面弹出窗口；飞行模式弹出窗口；亮度弹出窗口	ms-settings:notifications	-
-系统	通知	请勿打扰自动规则	AAA_SystemSettings_QuietMoments_Group	免打扰时间自动规则 专注助手设置 免打扰时间设置 请勿打扰设置 专注助手自动规则	ms-settings:notifications	-
+系统	通知	请勿打扰自动规则	AAA_SystemSettings_QuietMoments_Group	免打扰时间自动规则 专注助手设置 免打扰时间设置 请勿打扰设置 专注助手自动规则	ms-settings:notifications	local.focus
 系统	通知	选择显示通知的应用	AAA_SettingsGroupNotificationsAppList	公告 通知 应用通知 应用通知设置 announcement announcements notification app notifications app notification settings	ms-settings:notifications	pane.ms-settings:notifications
 系统	通知	通知和操作	AAA_SettingsPageAppsNotifications	通知和操作设置 通知设置 通知设置 操作设置 通知和操作设置 横幅 通知横幅 通话中心 提示 弹出窗口 弹出窗口 提示框 提醒 获取通知 停止通知 通知配置	ms-settings:notifications	pane.ms-settings:notifications
 系统	高级设置	PowerShell 开发人员设置	AAA_Settings_DeveloperMode_PowerShellSettingsGroup	powershell 设置 开发人员模式设置 powershell settings developer mode settings	ms-settings:developers	-
@@ -392,9 +392,9 @@
 个性化	任务栏	控制任务栏上“任务视图”按钮的可见性	AAA_SystemSettings_DesktopTaskbar_TaskView	日程表 切换	ms-settings:taskbar	switch.taskview
 个性化	任务栏	控制任务栏上“小组件”按钮的可见性	AAA_SystemSettings_DesktopTaskbar_Da	任务栏小组件 小组件设置 任务栏上的小组件	ms-settings:taskbar	switch.widgets
 个性化	任务栏	控制任务栏上的“显示桌面”按钮的可见性	AAA_SystemSettings_DesktopTaskbar_Sd	显示桌面任务栏	ms-settings:taskbar	switch.desktop
-个性化	任务栏	任务栏大小选项	AAA_SystemSettings_DesktopTaskbar_TaskbarSize	小任务栏 任务栏设置	ms-settings:taskbar	-
+个性化	任务栏	任务栏大小选项	AAA_SystemSettings_DesktopTaskbar_TaskbarSize	小任务栏 任务栏设置	ms-settings:taskbar	local.dock
 个性化	任务栏	任务栏对齐标记自动隐藏多个显示器	AAA_SystemSettings_Taskbar_Behaviors	行为	ms-settings:taskbar	-
-个性化	任务栏	任务栏设置	AAA_SettingsPageTaskbar	任务栏 个性化任务栏 个性化设置 task bar personalize taskbar personalization settings	ms-settings:taskbar	-
+个性化	任务栏	任务栏设置	AAA_SettingsPageTaskbar	任务栏 个性化任务栏 个性化设置 task bar personalize taskbar personalization settings	ms-settings:taskbar	local.dock
 个性化	任务栏	任务栏预览模式选项	AAA_SystemSettings_DesktopTaskbar_PreviewMode	缩略图 列表 悬停预览	ms-settings:taskbar	-
 个性化	任务栏	使用虚拟助手在任务栏上显示共享按钮	AAA_SystemSettings_DesktopTaskbar_VirtualAssistantsToggle	窗口 预览 任务栏设置 浮出控件 缩略图 Copilot	ms-settings:taskbar	-
 个性化	任务栏	在适用时悬停时显示搜索	AAA_SystemSettings_DesktopTaskbar_SearchOnHover	搜索突出显示悬停，搜索悬停，悬停图像，任务栏图像，任务栏图片	ms-settings:taskbar	-
@@ -412,15 +412,15 @@
 个性化	任务栏	控制任务栏在屏幕上的位置	AAA_SystemSettings_DesktopTaskbar_Lo	任务栏布置 任务栏位置 左侧任务栏 右侧任务栏 顶部任务栏 底部任务栏 任务栏显示位置 任务栏侧边 移动任务栏 垂直任务栏 水平任务栏 任务栏展示位置 重新定位任务栏 停靠任务栏 任务栏边缘 任务栏方向	ms-settings:taskbar	-
 个性化	任务栏	控制任务栏的对齐方式	AAA_SystemSettings_DesktopTaskbar_Al	任务栏对齐方式, 左侧任务栏, 居中任务栏, 居中任务栏, 居中按钮, 按钮位置	ms-settings:taskbar	-
 个性化	任务栏	显示任务栏上的闪烁	AAA_SystemSettings_DesktopTaskbar_Flashing-3	任务栏设置 taskbar settings	ms-settings:taskbar	-
-个性化	任务栏	显示或隐藏显示在任务栏上的按钮	AAA_SystemSettings_Taskbar_Items	任务栏项	ms-settings:taskbar	-
-个性化	任务栏	显示或隐藏显示在任务栏角落的图标	AAA_SystemSettings_Taskbar_Systray	sys 托盘 系统托盘	ms-settings:taskbar	-
+个性化	任务栏	显示或隐藏显示在任务栏上的按钮	AAA_SystemSettings_Taskbar_Items	任务栏项	ms-settings:taskbar	local.bar
+个性化	任务栏	显示或隐藏显示在任务栏角落的图标	AAA_SystemSettings_Taskbar_Systray	sys 托盘 系统托盘	ms-settings:taskbar	local.bar
 个性化	任务栏	显示或隐藏显示在系统托盘溢出菜单中的图标	AAA_SystemSettings_Taskbar_SystrayOverflow	sys 托盘	ms-settings:taskbar	-
 个性化	任务栏	用于在任务栏上对类似窗口进行分组的选项	AAA_SystemSettings_DesktopTaskbar_GroupingMode-2	合并 按钮 任务栏设置 combine button buttons taskbar settings	ms-settings:taskbar	-
-个性化	任务栏	自动隐藏任务栏	AAA_SystemSettings_Taskbar_Autohide	自动隐藏 任务栏设置 自动隐藏任务栏 隐藏任务栏	ms-settings:taskbar	-
+个性化	任务栏	自动隐藏任务栏	AAA_SystemSettings_Taskbar_Autohide	自动隐藏 任务栏设置 自动隐藏任务栏 隐藏任务栏	ms-settings:taskbar	local.dock
 个性化	任务栏	自定义类似窗口的分组方式	AAA_SystemSettings_Taskbar_MultiMonTaskbarMode	合并 按钮 窗口 任务栏设置 combine button buttons windowing taskbar settings	ms-settings:taskbar	-
 个性化	任务栏	通过切换开关在任务栏上控制搜索的可见性	AAA_SystemSettings_DesktopTaskbar_SearchIcon	搜索框；搜索图标；搜索任务栏	ms-settings:taskbar	-
 个性化	任务栏	通过组合框控制任务栏上搜索的可见性	AAA_SystemSettings_DesktopTaskbar_Search	搜索框 搜索图标 搜索任务栏	ms-settings:taskbar	-
-个性化	任务栏	首选图标大小和任务栏按钮大小的选项	AAA_SystemSettings_DesktopTaskbar_IconSizePreference-2	任务栏小图标；动态任务栏图标；按钮；任务栏设置	ms-settings:taskbar	-
+个性化	任务栏	首选图标大小和任务栏按钮大小的选项	AAA_SystemSettings_DesktopTaskbar_IconSizePreference-2	任务栏小图标；动态任务栏图标；按钮；任务栏设置	ms-settings:taskbar	local.dock
 个性化	字体	下载所有语言的字体	AAA_SystemSettings_Personalize_Font_DownloadAll	获取所有字体；添加字体；添加字体；安装字体；	ms-settings:fonts	-
 个性化	字体	字体设置	AAA_SettingsPageFonts	字体 类型 truetype opentype 字体预览 字体设置 添加字体 安装字体 个性化设置 可用字体 字体安装 卸载字体 字体卸载 查看字体 字体视图 管理字体 字体管理 安装 .ttf 文件 安装 .otf 文件 安装 ttf 文件 安装 otf 文件 安装 TrueType 字体 安装 opentype 字体 fount type truetype opentype font preview fonts settings add fonts add a font install fonts install a font personalization settings available fonts fonts available fonts install uninstall fonts fonts uninstall view fonts fonts view manage fonts font management install .ttf file install .otf file install ttf file install otf file install TrueType font install opentype font	ms-settings:fonts	pane.ms-settings:fonts
 个性化	字体	调整 ClearType 文本	AAA_SystemSettings_Personalize_Font_ClearTypeTuner	调谐器；视觉；反别名；清除类型；字体；	ms-settings:fonts	-
@@ -448,11 +448,11 @@
 个性化	文本输入	更改触摸键盘大小	AAA_SystemSettings_Personalize_TouchKeyboard_Keyboard_Scale	键盘大小调整 触摸键盘大小调整 小型键盘 大型键盘 大型键盘 小型触摸键盘 大型触摸键盘 大型触摸键盘	ms-settings:personalization-textinput	-
 个性化	文本输入	更改触摸键盘大小，键背景可见性	AAA_SettingsGroupPersonalizeTextInputTouchKeyboard-3	键盘调整大小 触摸键盘调整大小 小键盘 大键盘 大键盘 小触摸键盘 大触摸键盘 大触摸键盘 透明键盘 键标签大小	ms-settings:personalization-textinput	-
 个性化	背景	将贴纸贴在背景上	AAA_SystemSettings_Personalize_Background_Stickers	填充 桌面背景 电脑背景 背景图片设置 fill desktop background pc background background picture settings 编辑贴纸	ms-settings:personalization-background	-
-个性化	背景	背景图像设置	AAA_SettingsPageBackground	Windows 聚焦；桌面聚焦；聚焦；聚光；壁纸设置；桌面壁纸；桌面背景设置；个性化桌面；个性化背景；个性化设置；图片；图片背景；图像；	ms-settings:personalization-background	-
+个性化	背景	背景图像设置	AAA_SettingsPageBackground	Windows 聚焦；桌面聚焦；聚焦；聚光；壁纸设置；桌面壁纸；桌面背景设置；个性化桌面；个性化背景；个性化设置；图片；图片背景；图像；	ms-settings:personalization-background	local.album
 个性化	背景	视差背景	AAA_SystemSettings_WallpaperMotion_Enabled	壁纸运动设置 壁纸运动效果设置 启用壁纸运动背景效果 背景设置	ms-settings:personalization-background	-
 个性化	背景	选择合适的图片尺寸	AAA_SystemSettings_Personalize_Background_ChooseFit	填充 桌面背景 电脑背景 背景图片设置 为桌面图像选择适配方式 背景适配 桌面适配	ms-settings:personalization-background	-
-个性化	背景	选择桌面背景	AAA_SystemSettings_Personalize_Background_ChooseBackground	幻灯片放映 壁纸 桌面壁纸 电脑背景 计算机背景 照片 图像 相册 背景幻灯片放映纯色 slideshow wallpaper desktop wallpaper pc background computer background photo image album slide show background slideshow solid color	ms-settings:personalization-background	-
-个性化	背景	随机选择背景幻灯片图片顺序	AAA_SystemSettings_Personalize_Background_SlideshowShuffle	幻灯片随机播放 幻灯片背景 背景图像	ms-settings:personalization-background	-
+个性化	背景	选择桌面背景	AAA_SystemSettings_Personalize_Background_ChooseBackground	幻灯片放映 壁纸 桌面壁纸 电脑背景 计算机背景 照片 图像 相册 背景幻灯片放映纯色 slideshow wallpaper desktop wallpaper pc background computer background photo image album slide show background slideshow solid color	ms-settings:personalization-background	local.album
+个性化	背景	随机选择背景幻灯片图片顺序	AAA_SystemSettings_Personalize_Background_SlideshowShuffle	幻灯片随机播放 幻灯片背景 背景图像	ms-settings:personalization-background	local.album
 个性化	设备使用情况	Windows 用户意图设置	AAA_SettingsPageUserIntent	自定义设备；自定义电脑；自定义计算机；我如何使用我的设备；我如何使用我的电脑；我如何使用我的计算机；个性化建议；设备意图；设备使用情况；电脑意图；计算机意图；自定义工具；基于我如何使用电脑的建议；游戏；家庭；创造力；创造性工作；学校作业；学校；娱乐；商业	ms-settings:deviceusage	-
 个性化	锁屏界面	启用锁屏界面小组件建议	AAA_SettingsGroupLockScreenWidgetsRecommendations	发现小组件设置 发现小组件设置 推荐小组件设置 推荐小组件设置 建议小组件设置 建议小组件设置	ms-settings:lockscreen	-
 个性化	锁屏界面	在“锁屏”中包含“本机照片”文件夹	AAA_SystemSettings_Personalize_LockScreenSlideshowIncludeCameraRoll	个性化设置 锁屏界面设置 幻灯片放映	ms-settings:lockscreen	-
@@ -476,9 +476,9 @@
 个性化	颜色	对“开始”菜单、任务栏和通知中心应用颜色	AAA_SystemSettings_Personalize_Color_ColorPrevalence	颜色设置 “开始”菜单颜色 任务栏颜色 通知中心颜色 将颜色应用于“开始”菜单、任务栏和通知中心 color settings color start color taskbar color action center apply color to start taskbar and action center	ms-settings:personalization-colors	switch.accent
 个性化	颜色	从我的背景自动选取一种主题色	AAA_SystemSettings_Personalize_Color_AccentColorMode	个性化设置 背景设置 颜色设置 主题色设置 个性化颜色 personalization settings background settings colors settings color settings accent color settings personalize color	ms-settings:personalization-colors	-
 个性化	颜色	将颜色应用到标题栏	AAA_SystemSettings_Personalize_Color_ColorPrevalenceTitleBar	颜色设置 标题栏颜色 color settings color title bar	ms-settings:personalization-colors	-
-个性化	颜色	浅色主题设置	AAA_SettingsPageColors	个性化设置 白色主题 打开浅色主题 打开浅色模式 关闭浅色主题 关闭浅色模式 浅色模式 personalization settings white theme turn on light theme turn on light mode turn off light theme turn off light mode light mode	ms-settings:personalization-colors	-
-个性化	颜色	选择你的主题色	AAA_SettingsGroupPersonalizeColorChoose	颜色 主题 外观 外观设置 颜色设置 主题色设置 选择我的主题色 colors theme appearances appearance settings color settings accent settings choose my accent color	ms-settings:personalization-colors	-
-个性化	颜色	颜色设置	AAA_SettingsPageColors-2	选择颜色 选择模式	ms-settings:personalization-colors	-
+个性化	颜色	浅色主题设置	AAA_SettingsPageColors	个性化设置 白色主题 打开浅色主题 打开浅色模式 关闭浅色主题 关闭浅色模式 浅色模式 personalization settings white theme turn on light theme turn on light mode turn off light theme turn off light mode light mode	ms-settings:personalization-colors	local.look
+个性化	颜色	选择你的主题色	AAA_SettingsGroupPersonalizeColorChoose	颜色 主题 外观 外观设置 颜色设置 主题色设置 选择我的主题色 colors theme appearances appearance settings color settings accent settings choose my accent color	ms-settings:personalization-colors	local.look
+个性化	颜色	颜色设置	AAA_SettingsPageColors-2	选择颜色 选择模式	ms-settings:personalization-colors	local.look
 应用	AI组件	AI 组件	AAA_SettingsPageAIComponents-2	移除 AI 组件	-	-
 应用	可选功能	可选功能	AAA_SettingsPageOptionalFeatures	安装程序；卸载程序；安装功能；卸载功能；修改功能	ms-settings:optionalfeatures	-
 应用	可选功能	查看可选功能历史记录	AAA_SystemSettings_Optional_Features_History_V2	功能 可选功能	ms-settings:optionalfeatures	-
@@ -567,7 +567,7 @@
 时间和语言	拼写	“键入”设置	AAA_SettingsPageTimeRegionSpelling	键盘 键盘设置 键入 拼写错误 拼写错误	ms-settings:typing	-
 时间和语言	拼写	占位符	AAA_SystemSettings_SmartText_TextPredictionEnabled	占位符	ms-settings:typing	-
 时间和语言	日期和时间	同步来自时间服务器的日期和时间	AAA_SystemSettings_DateTime_ForceSync	时钟 日期 时间 时间同步 clock clocks dates times time synchronization	ms-settings:dateandtime	-
-时间和语言	日期和时间	在系统托盘时钟中显示秒数	AAA_SystemSettings_DesktopTaskbar_SecondsInSystrayClock	系统托盘时钟 隐藏秒数	ms-settings:dateandtime	-
+时间和语言	日期和时间	在系统托盘时钟中显示秒数	AAA_SystemSettings_DesktopTaskbar_SecondsInSystrayClock	系统托盘时钟 隐藏秒数	ms-settings:dateandtime	local.bar
 时间和语言	日期和时间	在通知中心显示时间	AAA_SystemSettings_DesktopTaskbar_ClockInNotificationCenter	大时钟 通知中心时钟 在通知中心隐藏时钟 隐藏通知中心时钟	ms-settings:dateandtime	-
 时间和语言	日期和时间	打开或关闭夏令时	AAA_SystemSettings_DateTime_IsAutomaticDSTAdjustEnabled	时间 调整 dst 设置 times adjust dst settings	ms-settings:dateandtime	-
 时间和语言	日期和时间	日期和时间设置	AAA_SettingsPageTimeRegionDateTime	日期 时间 区域 日期和时间设置 更改日期 更改时区 时区设置 调整日期 dates times zone zones date and time settings change date change time zone time zone settings adjust date	ms-settings:dateandtime	pane.timedate.cpl
@@ -681,7 +681,7 @@
 辅助功能	视觉效果	将“开始”菜单、任务栏和通知中心设置为透明	AAA_SystemSettings_Personalize_Color_EnableTransparency	不透明度 不透明 外观 外观设置 透明度设置 将“开始”菜单、任务栏和通知中心设置为透明 opacity opaque appearances appearance settings transparency settings make start taskbar and action center transparent	ms-settings:easeofaccess-visualeffects	switch.transparent
 辅助功能	视觉效果	透明效果	AAA_SystemSettings_Personalize_Color_EnableTransparency-2	不透明度 不透明 不透明性 降低透明度 去除透明度 看透 半透明度设置 半透明 透明度设置 透明 opacity opaque opaqueness reduce transparency remove transparency see through see-through seethrough translucency settings translucent transparency settings transparent	ms-settings:easeofaccess-visualeffects	switch.transparent
 辅助功能	视觉效果	以最大化方式打开应用	AAA_SystemSettings_Accessibility_MaximizeWindows	最大化窗口；打开时最大化；打开时最大化；全屏应用；全屏应用；启动时最大化；启动时最大化；新窗口大小；默认窗口大小；始终最大化；始终最大化；应用窗口大小；以全屏方式打开应用；始终全屏	ms-settings:easeofaccess-visualeffects	-
-辅助功能	视觉效果	视觉效果	AAA_SettingsPageEaseOfAccessVisualEffects	调整字号 调整文本大小 大字体 大字号 大文本大小 较大字体 较大字体 较大文本大小 更改文本大小 放大文本 字体设置 字号 难以阅读 难以看清 增大字体 增加字号 增加文本大小 大文本 更大的文本 放大文本 增大一切内容 增大字体 增大字号 更易于阅读 更易于阅读 增大内容 放大文本	ms-settings:easeofaccess-visualeffects	-
+辅助功能	视觉效果	视觉效果	AAA_SettingsPageEaseOfAccessVisualEffects	调整字号 调整文本大小 大字体 大字号 大文本大小 较大字体 较大字体 较大文本大小 更改文本大小 放大文本 字体设置 字号 难以阅读 难以看清 增大字体 增加字号 增加文本大小 大文本 更大的文本 放大文本 增大一切内容 增大字体 增大字号 更易于阅读 更易于阅读 增大内容 放大文本	ms-settings:easeofaccess-visualeffects	local.access
 辅助功能	视觉效果	通知超时后	AAA_SystemSettings_Accessibility_NotificationDuration	警报 警报设置 横幅 横幅设置 更大的超时 增加超时 更长的超时 通知设置 显示通知 超时 toast toast 设置	ms-settings:easeofaccess-visualeffects	-
 辅助功能	讲述人	“讲述人”主页	AAA_SystemSettings_Accessibility_Narrator_LaunchNarratorHomeLink	主页 “讲述人”的新内容 “讲述人”的新内容 “讲述人”的新内容 新内容 快速入门 “讲述人”手册 “讲述人”指南 隐藏“讲述人”	ms-settings:easeofaccess-narrator	-
 辅助功能	讲述人	“讲述人”启动时显示“讲述人”主页	AAA_SystemSettings_Accessibility_Narrator_IsNarratorHomeAutoStartEnabled	不显示“讲述人”主页 不显示“讲述人”窗口 去除“讲述人”主页 停止显示“讲述人”窗口 停止显示“讲述人”主页 don't show Narrator Home don't show Narrator window get rid of Narrator Home stop showing Narrator window stop showing Narrator Home	ms-settings:easeofaccess-narrator	-
@@ -1100,4 +1100,8 @@ Windows 更新	Windows预览体验计划	Windows 预览体验计划	AAA_Settings
 控制面板	默认程序	设置默认程序	Classic_{A8E9221B-E02C-4816-8735-B872126611DB}		ms-settings:defaultapps	-
 控制面板	默认程序	默认程序	Classic_{17cd9488-1228-4b2f-88ce-4298e93e0966}		ms-settings:defaultapps	pane.ms-settings:defaultapps
 控制面板	鼠标	更改鼠标指针显示或速度	Classic_{6AE88B06-50B2-46B0-93EA-4B5C73D3A0B5}		main.cpl	-
+系统	窗口管理	拖动时显示窗口内容	Desktop_windows_DragFullWindows	移动窗口 拖动 显示窗口内容 drag full windows	ms-settings:multitasking	switch.dragwindow
+辅助功能	视觉效果	菜单动画	Desktop_effects_MenuAnimation	Windows 系统菜单动画 menu animation	ms-settings:easeofaccess-visualeffects	switch.menumotion
+辅助功能	视觉效果	工具提示动画	Desktop_effects_ToolTipAnimation	Windows 工具提示动画 气泡 浮动提示 tooltip animation	ms-settings:easeofaccess-visualeffects	switch.tipmotion
+辅助功能	视觉效果	窗口阴影	Desktop_effects_WindowShadow	Windows 窗口和菜单阴影 视觉效果 drop shadow	ms-settings:easeofaccess-visualeffects	switch.shadow
 控制面板	鼠标	更改鼠标指针移动时的外观	Classic_{0DF721FA-F921-4416-A491-1924F212C705}		main.cpl	-

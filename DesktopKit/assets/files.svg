@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<defs>
+<clipPath id="tile"><path d="M68 0h120q68 0 68 68v120q0 68-68 68H68Q0 256 0 188V68Q0 0 68 0Z"/></clipPath>
+<linearGradient id="back" x2="0%" y2="100%"><stop offset="0%" stop-color="#ffac62"/><stop offset="50%" stop-color="#e67725"/><stop offset="100%" stop-color="#ae3925"/></linearGradient>
+<linearGradient id="front" x2="0%" y2="100%"><stop offset="0%" stop-color="#ffba6b"/><stop offset="50%" stop-color="#f48131"/><stop offset="100%" stop-color="#e8462a"/></linearGradient>
+<linearGradient id="plate" x2="0%" y2="100%"><stop offset="0%" stop-color="#fffcf8"/><stop offset="50%" stop-color="#ffeee4"/><stop offset="100%" stop-color="#ead8cf"/></linearGradient>
+
+</defs>
+<g clip-path="url(#tile)">
+<rect width="256" height="256" fill="url(#plate)"/>
+<g transform="translate(22 26) scale(.83)">
+<path d="M6 53Q6 29 27 29H91Q101 29 112 41L128 57H229Q250 57 250 79V204Q250 228 227 228H29Q6 228 6 204Z" fill="url(#back)" stroke="#144188" stroke-opacity=".2" stroke-width="2"/>
+<rect x="18" y="73" width="220" height="77" rx="13" fill="#d4edff"/>
+<rect x="15" y="84" width="226" height="77" rx="10" fill="#ffffff"/>
+<path d="M5 112Q5 94 24 94H232Q251 94 251 112L248 205Q247 229 226 229H30Q9 229 8 205Z" fill="url(#front)" stroke="#356692" stroke-opacity=".26" stroke-width="2"/>
+<path d="M7 115Q7 96 24 96H232Q249 96 249 115" stroke="#ffffff" stroke-opacity=".56" stroke-width="4" fill="none"/>
+<path d="M146 126h68l-32 35 29 33h-67l-29-33Z" fill="#fff" fill-opacity=".92"/><path d="M67 150h51m-37 22h37" fill="none" stroke="white" stroke-width="10" stroke-linecap="round"/>
+</g>
+<path d="M68 0h120q68 0 68 68v120q0 68-68 68H68Q0 256 0 188V68Q0 0 68 0Z" fill="none" stroke="#fff" stroke-opacity=".52" stroke-width="5"/>
+</g>
+</svg>

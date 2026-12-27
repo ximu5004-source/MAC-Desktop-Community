@@ -1,9 +1,11 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [string]$ArkeExe,
     [string]$MakeNsis,
     [string]$OutputRoot,
+    [string]$TargetDirectory,
+    [string]$ComponentTarget,
+    [string]$ArkeExe,
     [string]$ArgusExe
 )
 $ErrorActionPreference = 'Stop'
@@ -11,23 +13,40 @@ Set-StrictMode -Version Latest
 $desktop = Split-Path -Parent $PSScriptRoot
 $root = Split-Path -Parent $desktop
 if (!$OutputRoot) { $OutputRoot = Join-Path $root '发布' }
-if (!$ArkeExe) { $ArkeExe = Join-Path $root 'build-arke\release-fast\arke.exe' }
-$ArkeExe = (Resolve-Path -LiteralPath $ArkeExe).Path
-if (!$ArgusExe) { $ArgusExe = Join-Path $root 'build-argus\quick\argus.exe' }
-$ArgusExe = (Resolve-Path -LiteralPath $ArgusExe).Path
-$argusFiles = foreach ($file in 'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'SOURCE.md') {
-    (Resolve-Path -LiteralPath (Join-Path $root "Argus\$file")).Path
-}
 if (!$MakeNsis) {
-    $MakeNsis = (Get-Command makensis.exe -CommandType Application -ErrorAction Stop).Source
+    $found = Get-Command makensis.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($found) { $MakeNsis = $found.Source }
+    elseif ($env:LOCALAPPDATA) { $MakeNsis = Join-Path $env:LOCALAPPDATA 'tauri\NSIS-3.13\makensis.exe' }
+    if (!$MakeNsis -or !(Test-Path -LiteralPath $MakeNsis -PathType Leaf)) { throw '请用 -MakeNsis 指定 NSIS 的 makensis.exe' }
 }
 $MakeNsis = (Resolve-Path -LiteralPath $MakeNsis).Path
-$version = (Select-String -LiteralPath (Join-Path $desktop 'Cargo.toml') -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+$version = (Select-String -LiteralPath (Join-Path $root 'Cargo.toml') -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
 if ($version -notmatch '^(\d+\.\d+\.\d+)(?:-preview\.(\d+))?$') { throw "不支持的版本格式 $version" }
 $winVersion = $Matches[1] + '.' + $(if ($Matches.ContainsKey(2)) { $Matches[2] } else { '0' })
 $output = Join-Path ([IO.Path]::GetFullPath($OutputRoot, $PWD.Path)) "v$version"
 if (Test-Path -LiteralPath $output) { throw "已存在的版本不能覆盖。$output" }
-$target = Join-Path $desktop 'target'
+if (!$TargetDirectory) { $TargetDirectory = Join-Path $desktop 'target' }
+$target = [IO.Path]::GetFullPath($TargetDirectory,$PWD.Path)
+if (!$ComponentTarget) { $ComponentTarget = Join-Path $target 'components' }
+$ComponentTarget = [IO.Path]::GetFullPath($ComponentTarget,$PWD.Path)
+$needed = @()
+if (!$ArkeExe) {
+    $needed += 'Arke'
+    $ArkeExe = Join-Path $ComponentTarget 'Arke\release\arke.exe'
+}
+if (!$ArgusExe) {
+    $needed += 'Argus'
+    $ArgusExe = Join-Path $ComponentTarget 'Argus\release\argus.exe'
+}
+if ($needed.Count) {
+    & (Join-Path $PSScriptRoot 'Build-Components.ps1') -Component $needed -TargetDirectory $ComponentTarget
+}
+$ArkeExe = (Resolve-Path -LiteralPath $ArkeExe).ProviderPath
+$ArgusExe = (Resolve-Path -LiteralPath $ArgusExe).ProviderPath
+$arke = Join-Path $root 'Arke-Tahoe-Glass\Arke'
+$argus = Join-Path $root 'Argus'
+$arkeVersion = (Select-String -LiteralPath (Join-Path $arke 'Cargo.toml') -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+$argusVersion = (Get-Content -LiteralPath (Join-Path $argus 'resources/app.json') -Raw | ConvertFrom-Json).version
 $work = Join-Path $target "release-packaging\$version\$([guid]::NewGuid().ToString('N'))"
 $payload = Join-Path $work 'MAC Desktop'
 $dist = Join-Path $work 'dist'
@@ -36,13 +55,37 @@ $stem = "MAC-Desktop-$version-Windows-x64"
 $setup = Join-Path $dist "$stem-Setup.exe"
 $portable = Join-Path $dist "$stem-Portable.zip"
 
-Push-Location -LiteralPath $desktop
+# Local file!() and panic locations must not disclose the builder's home.
+# The encoded form preserves Unicode, whitespace and literal parentheses.
+$originalFlags = $env:CARGO_ENCODED_RUSTFLAGS
+$flags = @()
+if ($originalFlags) { $flags += $originalFlags.Split([char]31) }
+elseif ($env:RUSTFLAGS) { $flags += $env:RUSTFLAGS.Split(' ',[StringSplitOptions]::RemoveEmptyEntries) }
+$flags += @('-C','target-feature=+crt-static')
+$rules = @(
+    @($env:USERPROFILE, '/build/home'),
+    @($env:CARGO_HOME, '/build/cargo'),
+    @($env:RUSTUP_HOME, '/build/rustup'),
+    @($root, '/build/mac-desktop'),
+    @($target, '/build/desktop-target')
+)
+foreach ($rule in $rules) {
+    $prefix, $alias = $rule
+    if ($prefix -and [IO.Path]::IsPathFullyQualified($prefix)) {
+        $flags += "--remap-path-prefix=$prefix=$alias"
+        $flags += "--remap-path-prefix=$($prefix.Replace('\','/'))=$alias"
+    }
+}
+Push-Location -LiteralPath $root
 try {
-    cargo build --locked --profile dist --bin mac-desktop --target-dir $target
-    if ($LASTEXITCODE) { throw '桌面构建失败' }
-    cargo test --locked --profile dist --bin mac-desktop --target-dir $target -- --test-threads=1
-    if ($LASTEXITCODE) { throw '桌面测试未通过' }
+    $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]31
+    cargo build --locked --profile dist --workspace --target-dir $target
+    if ($LASTEXITCODE) { throw '应用构建失败' }
+    cargo test --locked --profile dist --workspace --target-dir $target -- --test-threads=1
+    if ($LASTEXITCODE) { throw '工作区测试未通过' }
 } finally {
+    if ($null -eq $originalFlags) { Remove-Item -LiteralPath Env:CARGO_ENCODED_RUSTFLAGS -ErrorAction SilentlyContinue }
+    else { $env:CARGO_ENCODED_RUSTFLAGS = $originalFlags }
     Pop-Location
 }
 
@@ -58,14 +101,23 @@ function Confirm-X64Image([string]$Path) {
     } finally { $file.Dispose() }
 }
 
-$exe = Join-Path $target 'dist\mac-desktop.exe'
-Confirm-X64Image $exe
-Confirm-X64Image $ArkeExe
-Confirm-X64Image $ArgusExe
-if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -ne $version) { throw '桌面版本信息不匹配' }
-Copy-Item -LiteralPath $exe -Destination $payload
-Copy-Item -LiteralPath $ArkeExe -Destination (Join-Path $payload 'arke.exe')
-Copy-Item -LiteralPath $ArgusExe -Destination (Join-Path $payload 'argus.exe')
+$programs = @(
+    @('mac-desktop.exe', (Join-Path $target 'dist\mac-desktop.exe'), $version),
+    @('arke.exe', $ArkeExe, $arkeVersion),
+    @('argus.exe', $ArgusExe, $argusVersion)
+)
+foreach ($program in $programs) {
+    $binary,$exe,$expected = $program
+    Confirm-X64Image $exe
+    $actual = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
+    if (!$actual -or $actual.Split('+')[0] -ne $expected) {
+        throw "$binary 版本应为 $expected。实际版本为 $actual"
+    }
+    Copy-Item -LiteralPath $exe -Destination (Join-Path $payload $binary)
+}
+# Arke's portable marker gives this copy its own pipe and data folder. Do not
+# forward requests to a different installation or overwrite its preferences.
+[IO.File]::WriteAllText((Join-Path $payload 'portable.txt'), 'MAC Desktop Files')
 @('@echo off', 'start "" "%~dp0mac-desktop.exe" --export-logs') |
     Set-Content -LiteralPath (Join-Path $payload '导出诊断日志.cmd') -Encoding ascii
 @(
@@ -73,30 +125,35 @@ Copy-Item -LiteralPath $ArgusExe -Destination (Join-Path $payload 'argus.exe')
     'setlocal DisableDelayedExpansion'
     'if not defined LOCALAPPDATA exit /b 2'
     'set "MAC_DESKTOP_PROFILE=%LOCALAPPDATA%\MAC Desktop\Preview"'
-    'start "" "%~dp0mac-desktop.exe" --preview --preserve-explorer --launchpad'
+    'start "" "%~dp0mac-desktop.exe" --preview --preserve-explorer --keep-taskbar --launchpad'
 ) | Set-Content -LiteralPath (Join-Path $payload '预览启动台.cmd') -Encoding ascii
-$manual = Join-Path $root '试用版'
-# Keep the payload explicit. Never copy local settings, browser data or the working directory.
-$files = @(
-    '使用说明.md', 'Windows设置清单.html',
-    'licenses\Arke\LICENSE', 'licenses\Arke\NOTICE',
-    'licenses\Arke\THIRD_PARTY_LICENSES.md', 'licenses\Arke\THIRD_PARTY_NOTICES.md',
-    'licenses\MAC-UI\LICENSE', 'licenses\MAC-UI\NOTICE.md',
-    'licenses\MacTahoe\COPYING', 'licenses\MacTahoe\NOTICE.md',
-    'licenses\MacTahoe\file-manager.svg', 'licenses\MacTahoe\preferences-system.svg'
+Copy-Item -LiteralPath (Join-Path $root 'docs\guide.md') -Destination (Join-Path $payload '使用说明.md')
+# Explicit allowlist. Neither settings nor generated caches belong in the archive.
+$resources = @(
+    @('MacTahoe', (Join-Path $desktop 'assets\MacTahoe'), @('COPYING','NOTICE.md','file-manager.svg','preferences-system.svg')),
+    @('licenses\Arke', $arke, @('LICENSE','NOTICE','TRADEMARK.md','THIRD_PARTY_LICENSES.md','THIRD_PARTY_NOTICES.md')),
+    @('licenses\Argus', $argus, @('LICENSE','THIRD-PARTY-NOTICES.txt','SOURCE.md')),
+    @('licenses\MAC-UI', (Join-Path $root 'MAC-UI'), @('LICENSE','NOTICE.md')),
+    @('licenses\Desktop', $desktop, @('LICENSE'))
 )
-foreach ($file in $files) {
-    $dest = Join-Path $payload $file
-    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest)) | Out-Null
-    Copy-Item -LiteralPath (Join-Path $manual $file) -Destination $dest
+foreach ($set in $resources) {
+    $dest,$src,$files = $set
+    $folder = Join-Path $payload $dest
+    [void][IO.Directory]::CreateDirectory($folder)
+    foreach ($f in $files) { Copy-Item -LiteralPath (Join-Path $src $f) -Destination $folder }
 }
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $payload 'LICENSE.txt')
 foreach ($notice in 'LICENSING.md','UPSTREAM.md') {
     Copy-Item -LiteralPath (Join-Path $root $notice) -Destination $payload
 }
-$argusLicenses = Join-Path $payload 'licenses\Argus'
-[IO.Directory]::CreateDirectory($argusLicenses) | Out-Null
-Copy-Item -LiteralPath $argusFiles -Destination $argusLicenses
+$nsisDir = Split-Path -Parent $MakeNsis
+$copying = Join-Path $nsisDir 'COPYING'
+if (!(Test-Path -LiteralPath $copying -PathType Leaf)) {
+    $copying = Join-Path (Split-Path -Parent $nsisDir) 'COPYING'
+}
+if (!(Test-Path -LiteralPath $copying -PathType Leaf)) { throw '请使用包含 COPYING 文件的 NSIS 完整发行包' }
+& (Join-Path $root 'tools\Write-Notices.ps1') -OutputFile (Join-Path $payload 'THIRD-PARTY-NOTICES.txt') -NsisCopying $copying
+& (Join-Path $root 'tools\Write-Catalog.ps1') -OutputFile (Join-Path $payload 'Windows设置清单.html')
 $body = (ConvertFrom-Markdown -LiteralPath (Join-Path $payload '使用说明.md')).Html
 @"
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
@@ -129,10 +186,22 @@ $lines = @(
     }
 )
 $lines | Set-Content -LiteralPath $remove -Encoding utf8BOM
-& $MakeNsis '/INPUTCHARSET' 'UTF8' '/V3' "/DVERSION=$version" "/DWIN_VERSION=$winVersion" "/DSIZE_KB=$size" "/DPAYLOAD=$payload" "/DREMOVE_FILES=$remove" "/DSETUP=$setup" (Join-Path $PSScriptRoot 'mac-desktop.nsi')
+$options = @()
+if ($version.Contains('-preview.')) { $options += '/DPREVIEW' }
+& $MakeNsis @options '/INPUTCHARSET' 'UTF8' '/OUTPUTCHARSET' 'UTF8' '/V3' "/DVERSION=$version" "/DWIN_VERSION=$winVersion" "/DSIZE_KB=$size" "/DPAYLOAD=$payload" "/DREMOVE_FILES=$remove" "/DSETUP=$setup" (Join-Path $PSScriptRoot 'mac-desktop.nsi')
 if ($LASTEXITCODE -or !(Test-Path -LiteralPath $setup)) { throw '安装包构建失败' }
 if ((Get-Item -LiteralPath $setup).VersionInfo.ProductVersion -ne $version) { throw '安装包版本信息不匹配' }
 [IO.Compression.ZipFile]::CreateFromDirectory($payload, $portable, [IO.Compression.CompressionLevel]::Optimal, $true)
+$archive = [IO.Compression.ZipFile]::OpenRead($portable)
+try {
+    $packedFiles = @($archive.Entries | Where-Object Name)
+    if ($packedFiles.Count -ne $entries.Count) { throw '便携包文件数量不符' }
+    foreach ($item in $entries) {
+        $name = 'MAC Desktop/' + [IO.Path]::GetRelativePath($payload,$item.FullName).Replace('\','/')
+        $entry = $archive.GetEntry($name)
+        if (!$entry -or $entry.Length -ne $item.Length) { throw "便携包内容不符 $name" }
+    }
+} finally { $archive.Dispose() }
 $checksums = foreach ($path in @($setup,$portable)) {
     (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + [IO.Path]::GetFileName($path)
 }

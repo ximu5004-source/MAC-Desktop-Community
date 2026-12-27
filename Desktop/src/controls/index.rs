@@ -1,6 +1,11 @@
 use super::*;
-use std::sync::OnceLock;
+use std::{collections::HashMap, sync::OnceLock};
 const LIMIT: usize = 28;
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SYSTEM_POINT: Cell<Option<(&'static str, Point<Pixels>)>> = const { Cell::new(None) };
+}
 #[derive(Default)]
 pub struct Browser {
     category: Option<&'static str>,
@@ -8,6 +13,8 @@ pub struct Browser {
     page: usize,
     pub revision: usize,
     changing: bool,
+    reading: bool,
+    flags: Option<HashMap<&'static str, bool>>,
 }
 impl Browser {
     pub fn reset(&mut self) {
@@ -16,6 +23,18 @@ impl Browser {
         self.filter = 0;
         self.revision = self.revision.wrapping_add(1);
     }
+    #[cfg(all(test, feature = "visual-tests"))]
+    pub(crate) fn loaded_flags(&self) -> Option<usize> {
+        self.flags.as_ref().map(HashMap::len)
+    }
+    #[cfg(test)]
+    pub(crate) fn displayed_flag(&self, name: &str) -> Option<bool> {
+        if self.changing || self.reading {
+            return None;
+        }
+        self.flags.as_ref()?.get(name).copied()
+    }
+
     pub(super) fn location(&self) -> (Option<&'static str>, u8, usize) {
         (self.category, self.filter, self.page)
     }
@@ -58,6 +77,36 @@ fn items() -> &'static [Item] {
             .collect()
     })
 }
+fn read_flags() -> HashMap<&'static str, bool> {
+    let mut flags = HashMap::new();
+    for id in items()
+        .iter()
+        .filter_map(|e| e.action.strip_prefix("switch."))
+    {
+        if !flags.contains_key(id)
+            && let Ok(value) = preferences::access(id, None)
+        {
+            flags.insert(id, value);
+        }
+    }
+    flags
+}
+fn set_flag(id: &str, expected: bool) -> Result<bool, String> {
+    edit_flag(expected, |new| {
+        preferences::access(id, new).map_err(|e| e.to_string())
+    })
+}
+fn edit_flag(
+    expected: bool,
+    mut access: impl FnMut(Option<bool>) -> Result<bool, String>,
+) -> Result<bool, String> {
+    let current = access(None)?;
+    if current != expected {
+        return Err("设置已在其他窗口更改，请确认当前状态后重试".into());
+    }
+    access(Some(!current))?;
+    access(None)
+}
 fn direct_page(name: &str) -> Option<Page> {
     Some(match name {
         "general" => General,
@@ -67,12 +116,20 @@ fn direct_page(name: &str) -> Option<Page> {
         "power" => Power,
         "storage" => Storage,
         "network" => Network,
+        "local.focus" => Page::Focus,
+        "local.bar" => Page::MenuBar,
+        "local.dock" => DeskPage,
+        "local.album" => Page::Backdrop,
+        "local.look" => Page::Appearance,
+        "local.access" => Page::Accessibility,
         _ => return None,
     })
 }
 impl Item {
     fn status(&self) -> u8 {
-        if self.action != "-" {
+        if self.action.starts_with("switch.") {
+            4
+        } else if self.action != "-" {
             1
         } else if self.route != "-" {
             2
@@ -118,6 +175,110 @@ fn change(
     cx.notify()
 }
 impl Desktop {
+    // Reading registry and SPI values during scrolling used to block the
+    // settings window and sibling surfaces on the same foreground thread.
+    pub(crate) fn refresh_catalog(&mut self, cx: &mut Context<Self>) {
+        if self.browser.reading || self.browser.changing {
+            return;
+        }
+        self.browser.reading = true;
+        cx.spawn(async move |weak, cx| {
+            let flags = cx.background_spawn(async { read_flags() }).await;
+            let _ = weak.update(cx, |d, cx| {
+                d.browser.flags = Some(flags);
+                d.browser.reading = false;
+                if d.shows_system_switches(cx) {
+                    cx.emit(crate::Redraw::Settings)
+                }
+            });
+        })
+        .detach();
+    }
+    pub(crate) fn shows_system_switches(&self, cx: &App) -> bool {
+        matches!(
+            self.visible_settings_page(cx),
+            Some(Page::General | Page::Accessibility | Page::Input | Page::Index)
+        )
+    }
+
+    pub(super) fn system_row(
+        &self,
+        id: &'static str,
+        title: &'static str,
+        cx: &Context<Self>,
+    ) -> Div {
+        let view = row(title, self.flag_control(id, id, title, cx));
+        #[cfg(test)]
+        let view = view.on_children_prepainted(move |boxes, _, _| {
+            if matches!(id, "speedup" | "arrange" | "motion") {
+                SYSTEM_POINT.set(boxes.last().map(|b| (id, b.center())));
+            }
+        });
+        view
+    }
+
+    fn flag_control(
+        &self,
+        control: &'static str,
+        id: &'static str,
+        title: &'static str,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        if let Some(value) = self
+            .browser
+            .flags
+            .as_ref()
+            .and_then(|flags| flags.get(id))
+            .copied()
+        {
+            let weak = cx.weak_entity();
+            Switch::new(control, value)
+                .label(title)
+                .disabled(self.browser.changing || self.browser.reading)
+                .key_stop()
+                .on_toggle(move |_, _, cx| {
+                    let _ = weak.update(cx, |d, cx| {
+                        if d.browser.changing || d.browser.reading {
+                            return;
+                        }
+                        d.browser.changing = true;
+                        cx.spawn(async move |weak, cx| {
+                            let result = cx
+                                .background_spawn(async move { set_flag(id, value) })
+                                .await;
+                            let _ = weak.update(cx, |d, cx| {
+                                d.browser.changing = false;
+                                match result {
+                                    Ok(current) if current == value => d.report("系统未应用此更改"),
+                                    Ok(_) => {
+                                        if id == "appdark" && super::sync_appearance(d.layout.dark)
+                                        {
+                                            cx.refresh_windows();
+                                        }
+                                        if let Some(flags) = &mut d.browser.flags {
+                                            flags.insert(id, !value);
+                                        }
+                                    }
+                                    Err(e) => d.report(format!("无法应用设置 · {e}")),
+                                }
+                                d.refresh_catalog(cx);
+                                cx.emit(crate::Redraw::Settings)
+                            });
+                        })
+                        .detach();
+                        cx.emit(crate::Redraw::Settings)
+                    });
+                })
+                .into_any_element()
+        } else {
+            sub(if self.browser.flags.is_none() {
+                "读取中…"
+            } else {
+                "此设备不可用"
+            })
+            .into_any_element()
+        }
+    }
     fn index_row(&self, entry: &'static Item, cx: &Context<Self>) -> Div {
         let mut note = entry.topic.to_owned();
         let action = if let Some(pane) = entry
@@ -129,56 +290,32 @@ impl Desktop {
                 .on_click(cx.listener(move |d, _, _, cx| d.open_detail(pane, cx)))
                 .into_any_element()
         } else if let Some(page) = direct_page(entry.action) {
-            Button::new(entry.id, format!("前往{}", page.name()))
-                .on_click(cx.listener(move |d, _, _, cx| d.select_page(page, cx)))
-                .into_any_element()
-        } else if let Some(id) = entry.action.strip_prefix("switch.") {
-            if let Ok(value) = preferences::access(id, None) {
-                let weak = cx.weak_entity();
-                Switch::new(entry.id, value)
-                    .label(entry.title())
-                    .disabled(self.browser.changing)
-                    .key_stop()
-                    .on_toggle(move |_, _, cx| {
-                        let _ = weak.update(cx, |d, cx| {
-                            if d.browser.changing {
-                                return;
-                            }
-                            d.browser.changing = true;
-                            cx.spawn(async move |weak, cx| {
-                                let result = cx
-                                    .background_spawn(async move {
-                                        preferences::access(id, Some(!value))
-                                            .map_err(|err| err.to_string())
-                                    })
-                                    .await;
-                                let _ = weak.update(cx, |d, cx| {
-                                    d.browser.changing = false;
-                                    match result {
-                                        Ok(current) if current == value => {
-                                            d.report("系统未应用此更改")
-                                        }
-                                        Ok(_) => {
-                                            if id == "appdark"
-                                                && super::sync_appearance(d.layout.dark)
-                                            {
-                                                cx.refresh_windows();
-                                            }
-                                            d.report("已更新设置，部分更改会在重新登录后生效");
-                                        }
-                                        Err(e) => d.report(format!("无法应用设置 · {e}")),
-                                    }
-                                    cx.notify()
-                                });
-                            })
-                            .detach();
-                            cx.notify()
-                        });
-                    })
+            let local = entry.action.starts_with("local.");
+            let button = Button::new(entry.id, format!("前往{}", page.name()))
+                .on_click(cx.listener(move |d, _, _, cx| d.select_page(page, cx)));
+            if local {
+                note.push_str("  ·  可单独调整 MAC Desktop");
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(button)
+                    .child(
+                        Button::new(
+                            SharedString::from(format!("system-{}", entry.id)),
+                            "Windows ↗",
+                        )
+                        .on_click(cx.listener(move |d, _, w, cx| {
+                            d.dispatch(Action::Open(entry.route.into()), w, cx)
+                        })),
+                    )
                     .into_any_element()
             } else {
-                sub("此设备不可用").into_any_element()
+                button.into_any_element()
             }
+        } else if let Some(id) = entry.action.strip_prefix("switch.") {
+            self.flag_control(entry.id, id, entry.title(), cx)
         } else if entry.route != "-" {
             note.push_str("  ·  由 Windows 管理");
             Button::new(entry.id, "在 Windows 中打开 ↗")
@@ -234,7 +371,7 @@ impl Desktop {
             .map(|e| e.0)
             .collect::<Vec<_>>();
         let mut tabs = div().flex().flex_wrap().gap(px(6.));
-        for (idx, title) in ["全部", "桌面内设置", "由 Windows 管理", "待接入"]
+        for (idx, title) in ["全部", "应用内页面", "Windows 管理", "待接入", "直接开关"]
             .into_iter()
             .enumerate()
         {
@@ -381,6 +518,24 @@ impl Desktop {
 mod tests {
     use super::{direct_page, has_match, items};
     #[test]
+    fn unchanged_snapshot_guard_keeps_external_changes() {
+        let mut writes = 0;
+        let mut current = false;
+        let mut fixture = |value: Option<bool>| {
+            if let Some(v) = value {
+                current = v;
+                writes += 1;
+            }
+            Ok(current)
+        };
+        assert_eq!(
+            super::edit_flag(true, &mut fixture),
+            Err("设置已在其他窗口更改，请确认当前状态后重试".into())
+        );
+        assert_eq!(super::edit_flag(false, &mut fixture), Ok(true));
+        assert_eq!(writes, 1);
+    }
+    #[test]
     fn catalog_records_have_unique_ids_and_known_targets() {
         let mut ids = std::collections::HashSet::new();
         let mut native = 0;
@@ -406,12 +561,16 @@ mod tests {
                             .is_some()
                 );
             }
-            if item.status() == 1 {
+            if item.action.starts_with("local.") {
+                assert_ne!(item.route, "-");
+            }
+            if matches!(item.status(), 1 | 4) {
                 native += 1;
             }
         }
-        assert_eq!(ids.len(), 1103);
-        assert_eq!(native, 126);
+        assert_eq!(ids.len(), 1107);
+        assert_eq!(native, 148);
+        assert_eq!(items().iter().filter(|e| e.status() == 4).count(), 44);
         assert!(has_match("蓝牙"));
         assert!(has_match("更新历史记录"));
         assert!(has_match("sticky keys"));

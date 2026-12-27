@@ -115,9 +115,9 @@ pub(super) fn remove(h: HWND) {
 }
 
 pub(super) fn sync_menu(h: HWND, screen: display::Screen) {
-    // A delayed ABN_POSCHANGED or TaskbarCreated callback must not claim
-    // this space back from a maximized application.
-    if fullscreen::space_released(screen.handle) {
+    // In auto-hide mode the strip is always an overlay. Explorer can send a
+    // delayed ABN_POSCHANGED even after removal. Do not reserve space again.
+    if !fullscreen::reserves_work_area() {
         unsafe {
             let _ = KillTimer(Some(h), MENU_TIMER);
         }

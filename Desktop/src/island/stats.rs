@@ -207,7 +207,7 @@ impl Desktop {
         div().flex().flex_col().gap(px(10.)).child(grid).child(
             div().flex().items_center().justify_end().child(
                 div()
-                    .id("island-argus")
+                    .id("island-activity")
                     .h(px(28.))
                     .px(px(13.))
                     .rounded_full()

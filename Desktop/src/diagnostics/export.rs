@@ -66,10 +66,10 @@ fn snapshot(runtime: Option<&str>) -> Vec<String> {
         String::new(),
         "[当前状态]".into(),
         format!(
-            "os={} arch={} arke_present={}",
+            "os={} arch={} files_present={}",
             preferences::version(),
             std::env::consts::ARCH,
-            shell::arke().is_some()
+            shell::manager_exe().is_some()
         ),
         format!("runtime={}", runtime.unwrap_or("standalone_export")),
         format!("config={}", configuration()),

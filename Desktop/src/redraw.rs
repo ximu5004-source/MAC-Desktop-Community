@@ -7,6 +7,8 @@ use super::{Context, Desktop, EventEmitter, Panel, Window};
 pub(crate) enum Redraw {
     Board(isize),
     Menu,
+    Island,
+    Chrome(isize),
     Dock(Option<isize>),
     Overlay,
     Settings,
@@ -16,12 +18,14 @@ impl EventEmitter<Redraw> for Desktop {}
 
 impl Desktop {
     pub(crate) fn observe_redraw(window: &mut Window, cx: &mut Context<Self>) {
-        cx.subscribe_in(&cx.entity(), window, |d, _, change: &Redraw, w, _| {
-            if d.draws_here(*change) {
-                w.refresh();
-            }
-        })
-        .detach();
+        // Bind to this HWND even when a different surface rendered Desktop last.
+        window
+            .subscribe(&cx.entity(), cx, |d, change: &Redraw, w, cx| {
+                if d.read(cx).draws_here(*change) {
+                    w.refresh();
+                }
+            })
+            .detach();
     }
 
     fn draws_here(&self, change: Redraw) -> bool {
@@ -33,7 +37,7 @@ impl Desktop {
                     || self.menu.is_some()
                     || self.status.is_some()
             }
-            Redraw::Board(_) | Redraw::Menu => {
+            Redraw::Board(_) | Redraw::Menu | Redraw::Island | Redraw::Chrome(_) => {
                 self.preview_wallpaper && !self.launch_covers_desktop()
             }
             Redraw::Dock(_) => self.preview_wallpaper,
@@ -52,7 +56,7 @@ impl Desktop {
     }
 
     pub(crate) fn refresh_media(&self, cx: &mut Context<Self>) {
-        cx.emit(Redraw::Menu);
+        cx.emit(Redraw::Island);
         if matches!(self.panel, Panel::Island | Panel::Quick) {
             cx.emit(Redraw::Overlay);
         }

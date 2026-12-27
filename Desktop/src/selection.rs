@@ -11,6 +11,7 @@ pub struct State {
     pub scrolls: HashMap<String, ScrollHandle>,
     pub expanded: HashSet<String>,
     pub page: usize,
+    last_selected: Option<String>,
     area: Option<Area>,
 }
 struct Area {
@@ -34,6 +35,16 @@ fn coords(p: Point<Pixels>) -> Point2 {
     [p.x.into(), p.y.into()]
 }
 impl State {
+    pub fn hide_items(&mut self) {
+        // A hidden item must not remain a shortcut target. Keep scroll offsets,
+        // stack expansion and the current page when showing the same layout.
+        self.selected.clear();
+        self.positions.clear();
+        self.original.clear();
+        self.last_selected = None;
+        self.area = None;
+    }
+
     pub fn start(
         &mut self,
         e: &MouseDownEvent,
@@ -44,6 +55,7 @@ impl State {
         if !e.modifiers.control && !e.modifiers.shift {
             self.selected.clear()
         }
+        self.last_selected = None;
         let mut p = coords(e.position);
         p[1] -= offset(&scroll);
         self.area = Some(Area {
@@ -113,10 +125,19 @@ impl State {
                 .bg(rgba(0x4899fd46)),
         )
     }
+    pub fn selecting(&self) -> bool {
+        self.area.is_some()
+    }
     pub fn stop(&mut self) -> bool {
         self.original.clear();
         self.area.take().is_some()
     }
+    pub fn last_selected(&self) -> Option<&str> {
+        self.last_selected
+            .as_deref()
+            .filter(|p| self.selected.contains(*p))
+    }
+
     pub fn select(&mut self, p: &str, e: &MouseDownEvent) {
         if e.modifiers.control && self.selected.remove(p) {
             return;
@@ -124,6 +145,7 @@ impl State {
         if !e.modifiers.control && !e.modifiers.shift && !self.selected.contains(p) {
             self.selected.clear()
         }
+        self.last_selected = Some(p.to_owned());
         self.selected.insert(p.to_owned());
     }
     pub fn drag(&mut self) {

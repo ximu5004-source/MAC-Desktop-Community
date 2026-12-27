@@ -15,6 +15,9 @@ pub(super) fn wide(data: &Value, kind: &str) -> bool {
 pub(super) const EDGE: f32 = 20.;
 pub(super) const TOP: f32 = 33. + EDGE;
 pub(super) fn frames(layout: &Layout) -> Vec<(&'static str, Rect)> {
+    if layout.experience.hide_widgets {
+        return vec![];
+    }
     let data = &layout.organizer.widgets;
     let mut placed = vec![];
     let mut slot = 0usize;

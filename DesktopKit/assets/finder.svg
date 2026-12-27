@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<defs>
+<clipPath id="tile"><path d="M68 0h120q68 0 68 68v120q0 68-68 68H68Q0 256 0 188V68Q0 0 68 0Z"/></clipPath>
+<linearGradient id="ocean" x2="0%" y2="100%"><stop offset="0%" stop-color="#42d8ff"/><stop offset="50%" stop-color="#229aff"/><stop offset="100%" stop-color="#286df1"/></linearGradient>
+<linearGradient id="panel" x2="100%" y2="100%"><stop offset="0%" stop-color="#ffffff"/><stop offset="50%" stop-color="#eff7ff"/><stop offset="100%" stop-color="#c4e3ff"/></linearGradient>
+
+</defs>
+<g clip-path="url(#tile)">
+<rect width="256" height="256" fill="url(#ocean)"/>
+<path d="M154-2C125 50 110 92 108 131h33q-8 69 14 127h106V-4Z" fill="url(#panel)"/>
+<path d="M156-1C127 48 112 93 110 129h34q-9 67 14 127" stroke="#1d55b9" stroke-opacity=".3" stroke-width="3" fill="none"/>
+<path d="M64 71v25m121-25v25M46 160q80 87 164-2" stroke="#102f55" stroke-width="11" stroke-linecap="round" fill="none"/>
+<path d="M155 194q25-7 44-24" fill="none" stroke="#fff" stroke-width="3" stroke-opacity=".36"/>
+<path d="M68 0h120q68 0 68 68v120q0 68-68 68H68Q0 256 0 188V68Q0 0 68 0Z" fill="none" stroke="#fff" stroke-opacity=".52" stroke-width="5"/>
+</g>
+</svg>

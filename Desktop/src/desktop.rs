@@ -1,6 +1,7 @@
 use super::*;
 use workspace::Action as A;
 pub(crate) mod captions;
+pub(crate) mod folder_colors;
 mod folders;
 pub(crate) use folders::Folder;
 pub struct Move {
@@ -422,7 +423,7 @@ impl Desktop {
                         let select = p.clone();
                         let title = e.name.clone();
                         let icon = if self.board_directory(&p) {
-                            picture(self.folder_icon.clone(), size)
+                            picture(self.layout.folder_image(&p), size)
                         } else {
                             self.art(&p, size)
                         };
@@ -460,6 +461,8 @@ impl Desktop {
                                 .on_click(cx.listener(move |d, e: &ClickEvent, w, cx| {
                                     if e.click_count() >= 2 {
                                         d.dispatch(A::Open(p.clone()), w, cx)
+                                    } else {
+                                        d.focus_selected_files(w, cx);
                                     }
                                 }))
                                 .on_mouse_down(

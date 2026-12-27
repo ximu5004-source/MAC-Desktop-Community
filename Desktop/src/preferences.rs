@@ -87,7 +87,23 @@ fn flag(flags: &mut u32, change: Option<bool>) -> bool {
     }
     *flags & 1 != 0
 }
+// Unit and private-desktop tests can exercise the complete settings UI and
+// read back their own writes without changing the logged-in user's preferences.
+#[cfg(test)]
+static STAGED: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashMap<String, bool>>> =
+    std::sync::LazyLock::new(Default::default);
+
 pub fn access(id: &str, change: Option<bool>) -> Result<bool> {
+    #[cfg(test)]
+    {
+        if let Some(next) = change {
+            STAGED.lock().insert(id.to_owned(), next);
+            return Ok(next);
+        }
+        if let Some(value) = STAGED.lock().get(id) {
+            return Ok(*value);
+        }
+    }
     if let Some((path, name, default, invert)) = registry(id) {
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         if let Some(on) = change {
@@ -166,6 +182,10 @@ pub fn access(id: &str, change: Option<bool>) -> Result<bool> {
                 )?;
                 return Ok(n == MOUSEWHEEL_ROUTING_MOUSE_POS);
             }
+            "dragwindow" => (SPI_GETDRAGFULLWINDOWS, SPI_SETDRAGFULLWINDOWS, true),
+            "menumotion" => (SPI_GETMENUANIMATION, SPI_SETMENUANIMATION, false),
+            "tipmotion" => (SPI_GETTOOLTIPANIMATION, SPI_SETTOOLTIPANIMATION, false),
+            "shadow" => (SPI_GETDROPSHADOW, SPI_SETDROPSHADOW, false),
             "motion" => (
                 SPI_GETCLIENTAREAANIMATION,
                 SPI_SETCLIENTAREAANIMATION,

@@ -286,7 +286,7 @@ impl Details {
     }
 }
 fn field(input: &Entity<TextInput>, is_search: bool, w: &Window, cx: &Context<Desktop>) -> Div {
-    arke_ui::components::search_frame(
+    desktop_kit::components::search_frame(
         input.focus_handle(cx).is_focused(w),
         !input.read(cx).text().is_empty(),
     )
@@ -525,6 +525,12 @@ impl Desktop {
             Op::Pane(p) => self.open_detail(p, cx),
             Op::Monitor(mode) => {
                 self.select_monitor(mode.device, cx);
+            }
+            Op::Activity(view) => {
+                if let Err(e) = view.open(0) {
+                    self.details.message = e;
+                }
+                cx.notify();
             }
             Op::External(path) => {
                 if let Err(e) = shell::open(&path) {

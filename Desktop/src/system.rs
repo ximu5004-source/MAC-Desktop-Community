@@ -54,17 +54,6 @@ pub fn set_dark(on: bool) -> Res<()> {
     Ok(())
 }
 
-pub fn time() -> String {
-    let t = unsafe { GetLocalTime() };
-    format!(
-        "{}月{}日周{}  {:02}:{:02}",
-        t.wMonth,
-        t.wDay,
-        ["日", "一", "二", "三", "四", "五", "六"][t.wDayOfWeek as usize],
-        t.wHour,
-        t.wMinute
-    )
-}
 pub fn physical_memory() -> Option<(u64, u64)> {
     let mut m = MEMORYSTATUSEX {
         dwLength: size_of::<MEMORYSTATUSEX>() as _,
@@ -242,14 +231,7 @@ pub fn devices(input: bool) -> Res<Vec<(String, String, bool)>> {
     }
 }
 pub fn set_default(id: &str) -> Res<()> {
-    use crate::audio_policy::{IPolicyConfig, PolicyConfig};
-    unsafe {
-        let p: IPolicyConfig = CoCreateInstance(&PolicyConfig, None, CLSCTX_ALL)?;
-        for role in [eMultimedia, eConsole] {
-            p.SetDefaultEndpoint(&HSTRING::from(id), role)?;
-        }
-    }
-    Ok(())
+    crate::audio_policy::select(id)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

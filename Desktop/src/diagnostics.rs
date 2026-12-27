@@ -233,7 +233,7 @@ impl Desktop {
         };
         let (bindings, keyboard_hook) = crate::native::shortcut_state();
         format!(
-            "panel={:?} screens={} tasks={} tray={} tray_pending={} tray_scanning={} {} dock_size={} dock_auto_hide={} hide_maximized={} hide_menu_maximized={} hide_fullscreen={} keep_island_visible={} keep_taskbar={} arke={} handles={handles} gdi={gdi} user_objects={user} hotkeys={bindings} keyboard_hook={keyboard_hook}",
+            "panel={:?} screens={} tasks={} tray={} tray_pending={} tray_scanning={} {} dock_size={} dock_auto_hide={} hide_maximized={} hide_menu_maximized={} hide_fullscreen={} keep_island_visible={} keep_taskbar={} files_tool={} handles={handles} gdi={gdi} user_objects={user} hotkeys={bindings} keyboard_hook={keyboard_hook}",
             self.panel,
             self.monitors.len(),
             self.tasks.len(),
@@ -248,7 +248,7 @@ impl Desktop {
             !self.layout.keep_bars_in_fullscreen,
             !self.layout.hide_island_with_menu,
             self.layout.keep_taskbar,
-            self.bundled_arke.is_some()
+            self.bundled_manager.is_some()
         )
     }
 

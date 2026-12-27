@@ -509,6 +509,14 @@ impl TestAppContext {
     /// Simulates an assistive technology, such as a screen reader, connecting to the window.
     /// From the next frame on, the window builds its accessibility tree.
     pub fn simulate_window_a11y_activation(&self, window_handle: AnyWindowHandle) {
+        // Arke: tests read the tree the window then builds (`Window::debug_a11y_tree_json`),
+        // which it keeps only when asked to.
+        self.app
+            .borrow_mut()
+            .update_window(window_handle, |_, window, _| {
+                window.set_a11y_debug_tree(true)
+            })
+            .ok();
         self.test_window(window_handle).simulate_a11y_activation();
     }
 
@@ -962,6 +970,19 @@ impl VisualTestContext {
         self.cx
             .test_window(self.window)
             .set_key_down_repeated(repeated);
+        self.hand_over_text(text);
+    }
+
+    /// Arke: text made by letting go of Alt after keys of the number pad arrives, as Alt+0233
+    /// makes it on Windows. Runs until parked.
+    pub fn simulate_alt_code_text(&mut self, text: &str) {
+        let window = self.cx.test_window(self.window);
+        window.set_text_is_alt_code(true);
+        self.hand_over_text(text);
+        window.set_text_is_alt_code(false);
+    }
+
+    fn hand_over_text(&mut self, text: &str) {
         let window = self.window;
         self.cx
             .update_window(window, |_, window, cx| {

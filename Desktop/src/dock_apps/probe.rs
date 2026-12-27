@@ -7,7 +7,7 @@ pub(super) struct Press {
     pub index: usize,
     pub path: String,
     pub click: AppClick,
-    pub arke: bool,
+    pub is_files: bool,
 }
 
 pub(super) struct Snapshot {
@@ -40,10 +40,10 @@ impl Press {
         // Re-read only for a running, hidden app with no cached button.
         let fresh_tray = (running
             && self.click != AppClick::Middle
-            && !self.arke
+            && !self.is_files
             && !chrome(target)
             && !steam(target)
-            && !shell::is_arke(target)
+            && !shell::is_manager(target)
             && !previous.iter().any(|icon| {
                 !icon.ambiguous_for(target) && tray_matches(target, &icon.path, &icon.name)
             }))

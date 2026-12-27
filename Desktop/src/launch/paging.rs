@@ -11,7 +11,7 @@ struct Slide {
 impl Slide {
     fn offsets(self, now: Instant) -> Option<[(usize, f32); 2]> {
         let t = now.saturating_duration_since(self.start).as_secs_f32() / 0.285;
-        if t >= 1. {
+        if t >= 1. || !theme::motion_enabled() {
             return None;
         }
         let offset = self.incoming * (1. - motion::curve(t, 0.22, 0.78, 0.21, 1.));

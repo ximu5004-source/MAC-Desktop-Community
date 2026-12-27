@@ -84,6 +84,11 @@ unsafe extern "system" fn collect(
     true.into()
 }
 
+// Populated only by a private desktop integration test. Both Docks are real
+// windows. The second rectangle does not change the machine's monitor topology.
+#[cfg(test)]
+pub(crate) static EXTRA_SCREEN: std::sync::OnceLock<Screen> = std::sync::OnceLock::new();
+
 pub fn screens() -> Vec<Screen> {
     let mut out = Vec::<Screen>::new();
     if !unsafe {
@@ -97,6 +102,12 @@ pub fn screens() -> Vec<Screen> {
     .as_bool()
     {
         return Vec::new();
+    }
+    #[cfg(test)]
+    if out.len() == 1
+        && let Some(extra) = EXTRA_SCREEN.get()
+    {
+        out.push(*extra);
     }
     out.sort_by_key(|s| (!s.primary, s.device));
     out.dedup_by_key(|s| s.device);

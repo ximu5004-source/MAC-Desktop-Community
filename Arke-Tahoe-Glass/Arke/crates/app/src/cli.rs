@@ -1,10 +1,14 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The command line: the flags `arke.exe` reads, and the folder argument as the shell
 //! passes it. `lib.rs` has the usage.
 
 use std::path::PathBuf;
 
 use crate::bench::BenchMode;
-use crate::instance::{NEW_WINDOW_ARG, Page, Request};
+use crate::instance::{NEW_WINDOW_ARG, PLACE_ARG, Page, Request};
 use crate::{platform, text_input, update};
 
 /// What `--bench` asked for.
@@ -37,6 +41,8 @@ pub(crate) struct Args {
     pub(crate) restore_explorer: bool,
     /// A window of its own, not a tab in the window used last (`--new-window`)
     pub(crate) new_window: bool,
+    /// The path is a place Arke wrote itself ([`PLACE_ARG`]): not routed as a folder argument
+    pub(crate) own_place: bool,
     /// Search the whole computer for this text in the window that opens (`--search <text>`)
     pub(crate) search: Option<String>,
     /// Started by COM for the folder verbs (`-Embedding`, `platform/windows/folder_com.rs`): like
@@ -86,7 +92,7 @@ fn text_args_from(it: impl Iterator<Item = std::ffi::OsString>) -> Vec<String> {
     it.map(|arg| arg.to_string_lossy().into_owned()).collect()
 }
 
-fn parse_args_from(mut it: impl Iterator<Item = std::ffi::OsString>) -> Args {
+pub(crate) fn parse_args_from(mut it: impl Iterator<Item = std::ffi::OsString>) -> Args {
     let mut args = Args {
         path: None,
         item: None,
@@ -98,6 +104,7 @@ fn parse_args_from(mut it: impl Iterator<Item = std::ffi::OsString>) -> Args {
         page: None,
         restore_explorer: false,
         new_window: false,
+        own_place: false,
         search: None,
         embedding: false,
         from_setup: false,
@@ -125,6 +132,12 @@ fn parse_args_from(mut it: impl Iterator<Item = std::ffi::OsString>) -> Args {
             Some(NEW_WINDOW_ARG) => args.new_window = true,
             Some(flag @ ("--properties" | "--select")) => {
                 args.item = Some(item_request(flag, it.next().as_deref()).ok_or(()));
+            }
+            Some(PLACE_ARG) => {
+                if let Some(place) = it.next() {
+                    args.path = Some(arke_core::site::canonical(PathBuf::from(place)));
+                    args.own_place = true;
+                }
             }
             // Text to search for; a missing or empty one is ignored.
             Some("--search") => {

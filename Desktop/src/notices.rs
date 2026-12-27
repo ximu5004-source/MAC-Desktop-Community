@@ -205,14 +205,17 @@ impl Desktop {
                             })),
                     ),
             )
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(n.title.clone()),
-            )
-            .when(!n.text.is_empty(), |d| {
-                d.child(div().line_height(px(20.)).child(n.text.clone()))
-            });
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(
+                if self.layout.experience.no_preview {
+                    "新通知".to_string()
+                } else {
+                    n.title.clone()
+                },
+            ))
+            .when(
+                !self.layout.experience.no_preview && !n.text.is_empty(),
+                |d| d.child(div().line_height(px(20.)).child(n.text.clone())),
+            );
         if let Some(path) = target {
             card = card.child(
                 div().flex().child(
@@ -238,7 +241,7 @@ impl Desktop {
         card
     }
     pub fn notifications(&mut self, w: &mut Window, cx: &Context<Self>) -> AnyElement {
-        let quiet = self.layout.quiet_badges;
+        let quiet = self.layout.paused();
         let can_clear = !self.dismissing && !self.notices.is_empty();
         let mut node =
             glass::popover()
@@ -285,12 +288,11 @@ impl Desktop {
                                         .child("\u{e708}"),
                                 )
                                 .on_click(cx.listener(|d, _, _, cx| {
-                                    d.layout.quiet_badges = !d.layout.quiet_badges;
-                                    d.save();
-                                    d.report(if d.layout.quiet_badges {
-                                        "已隐藏顶栏和 Dock 通知角标"
+                                    d.quiet_notifications(!d.layout.paused(), cx);
+                                    d.report(if d.layout.paused() {
+                                        "已隐藏灵动岛提醒和通知角标"
                                     } else {
-                                        "已显示顶栏和 Dock 通知角标"
+                                        "已显示灵动岛提醒和通知角标"
                                     });
                                     cx.notify();
                                 })),
@@ -311,7 +313,7 @@ impl Desktop {
                                 }),
                         ),
                 )
-                .when(quiet, |d| d.child(sub("已隐藏顶栏通知角标")))
+                .when(quiet, |d| d.child(sub("已隐藏灵动岛提醒和通知角标")))
                 .map(|s| motion::popover(self.panel, 41., w, cx, s))
                 .when_some(self.dismiss_issue.clone(), |d, msg| d.child(sub(msg)));
         let now = chrono::Utc::now().timestamp();

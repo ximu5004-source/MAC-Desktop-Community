@@ -6,15 +6,26 @@ use gpui::{Bounds, Pixels};
 #[test]
 fn each_display_observes_only_its_own_dock_and_shared_rows() {
     use crate::Redraw;
-    let roles = [Role::Board, Role::Menu, Role::Dock];
+    let roles = [Role::Board, Role::Menu, Role::Dock, Role::Island];
     for monitor in [1, 2] {
         let accepts = |redraw| roles.map(|role| role.accepts(monitor, redraw));
-        assert_eq!(accepts(Redraw::Board(2)), [monitor == 2, false, false]);
-        assert_eq!(accepts(Redraw::Menu), [false, true, false]);
-        assert_eq!(accepts(Redraw::Dock(Some(2))), [false, false, monitor == 2]);
-        assert_eq!(accepts(Redraw::Dock(None)), [false, false, true]);
-        assert_eq!(accepts(Redraw::Overlay), [false; 3]);
-        assert_eq!(accepts(Redraw::Settings), [false; 3]);
+        assert_eq!(
+            accepts(Redraw::Board(2)),
+            [monitor == 2, false, false, false]
+        );
+        assert_eq!(accepts(Redraw::Menu), [false, true, false, false]);
+        assert_eq!(accepts(Redraw::Island), [false, false, false, true]);
+        assert_eq!(
+            accepts(Redraw::Chrome(1)),
+            [false, monitor == 1, false, monitor == 1]
+        );
+        assert_eq!(
+            accepts(Redraw::Dock(Some(2))),
+            [false, false, monitor == 2, false]
+        );
+        assert_eq!(accepts(Redraw::Dock(None)), [false, false, true, false]);
+        assert_eq!(accepts(Redraw::Overlay), [false; 4]);
+        assert_eq!(accepts(Redraw::Settings), [false; 4]);
     }
 }
 

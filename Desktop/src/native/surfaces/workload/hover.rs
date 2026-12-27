@@ -139,7 +139,7 @@ pub(super) async fn transitions(handle: WindowHandle<Desktop>, cx: &mut AsyncApp
             .update(cx, |d, _, cx| d.update_widget_focus(Some(active), cx))
             .unwrap();
         delay(390).await;
-        let [n, _, _, others, _, _] = DRAWS.get();
+        let [n, _, _, _, others, _, _, _] = DRAWS.get();
         report("widget_focus");
         assert!(
             n > 0 && others == 0,
@@ -149,33 +149,15 @@ pub(super) async fn transitions(handle: WindowHandle<Desktop>, cx: &mut AsyncApp
     }
     println!("widget_focus changes=4 regions={} stable=true", solid.len());
     for (view, _, _) in boards.iter().filter(|(_, primary, _)| !primary) {
-        use gpui::{MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, point, px};
+        let point = gpui::point(gpui::px(490.), gpui::px(300.));
         for _ in 0..8 {
             view.update(cx, |_, w, cx| {
-                let position = point(px(490.), px(300.));
-                w.dispatch_event(
-                    PlatformInput::MouseDown(MouseDownEvent {
-                        position,
-                        button: MouseButton::Left,
-                        click_count: 1,
-                        ..Default::default()
-                    }),
-                    cx,
-                );
-                w.dispatch_event(
-                    PlatformInput::MouseUp(MouseUpEvent {
-                        position,
-                        button: MouseButton::Left,
-                        click_count: 1,
-                        ..Default::default()
-                    }),
-                    cx,
-                );
+                crate::test_input::press(w, cx, point, gpui::MouseButton::Left, false)
             })
             .unwrap();
             delay(65).await;
         }
-        let [primary, _, _, secondary, _, _] = DRAWS.get();
+        let [primary, _, _, _, secondary, _, _, _] = DRAWS.get();
         report("secondary_blank_clicks");
         assert!(
             primary <= 2 && secondary <= 2,

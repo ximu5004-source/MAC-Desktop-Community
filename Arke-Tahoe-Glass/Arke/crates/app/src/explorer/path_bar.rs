@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Path bar: breadcrumbs, the › and "…" folder menus, and autocomplete while typing a path.
 //!
 //! - The bar sits in each pane's first row, between Up and the view buttons (see
@@ -47,6 +51,7 @@ use super::{
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::components::MenuRow;
+use crate::folder_icon::folder_icon;
 use crate::shell::Place;
 use crate::text_input::TextInput;
 use crate::theme::{self, UiFont as _};
@@ -76,11 +81,11 @@ const CRUMBS_GIVE_WAY: f32 = 1000.;
 const MAX_SUGGESTIONS: usize = 8;
 /// Folder menu width
 fn popup_w() -> gpui::Pixels {
-    crate::theme::scaled_px(260.)
+    crate::theme::width_for_text(260.)
 }
 /// The drive menu is wider: its rows also show free space.
 fn roots_popup_w() -> gpui::Pixels {
-    crate::theme::scaled_px(320.)
+    crate::theme::width_for_text(320.)
 }
 fn popup_max_h() -> gpui::Pixels {
     crate::theme::scaled_px(360.)
@@ -277,9 +282,25 @@ pub(super) struct PathBar {
     pub(super) home: Option<FocusHandle>,
     /// Width of the title bar slot the bar fills.
     pub(super) slot: SlotWidth,
+    /// The width the slot gets in the frame being drawn, worked out from the row's layout (see
+    /// [`Self::room`]); `None` while the row is squeezed or not measured yet.
+    ahead: std::cell::Cell<Option<Pixels>>,
 }
 
 impl PathBar {
+    /// The room the breadcrumbs fit in: the slot's width this frame when the row's layout says
+    /// it, else the one measured on the frame before. The measured width is a frame late
+    /// when the row's info changes with the folder (going up selects the folder left, which
+    /// swaps the buttons), which made the levels fold wrongly for a frame (#2129).
+    pub(super) fn room(&self) -> Pixels {
+        self.ahead.get().unwrap_or_else(|| self.slot.get())
+    }
+
+    /// Records the slot's width for this frame from the row's layout, or forgets it.
+    pub(super) fn set_ahead(&self, width: Option<Pixels>) {
+        self.ahead.set(width);
+    }
+
     pub(super) fn new(input: Entity<TextInput>) -> Self {
         Self {
             input,
@@ -291,6 +312,7 @@ impl PathBar {
             editing: false,
             home: None,
             slot: SlotWidth::default(),
+            ahead: std::cell::Cell::new(None),
         }
     }
 
@@ -350,6 +372,9 @@ struct Dismissed {
 struct Suggest {
     items: Vec<(String, PathBuf)>,
     highlighted: Option<usize>,
+    /// The folder whose whole name is typed. It isn't offered among the items, but Tab goes on
+    /// into it (#2571).
+    exact: Option<PathBuf>,
     /// Last listed folder, so typing doesn't reread on every keystroke. Whole entries are kept
     /// (not just names) so the hidden rules are applied at match time and a "Show hidden items"
     /// toggle while typing takes effect without relisting.
@@ -366,9 +391,15 @@ pub(crate) type SlotWidth = Rc<Cell<Pixels>>;
 impl Suggest {
     /// No suggestions, and no listing in flight is wanted any more.
     fn clear(&mut self) {
+        self.offer_none();
+        self.request = 0;
+    }
+
+    /// Nothing to offer for what is typed now.
+    fn offer_none(&mut self) {
         self.items.clear();
         self.highlighted = None;
-        self.request = 0;
+        self.exact = None;
     }
 
     /// The highlighted suggestion.
@@ -415,6 +446,10 @@ fn split_input(base: &Path, text: &str) -> Option<(PathBuf, String)> {
     match text.rfind('\\') {
         Some(i) => {
             let dir = arke_core::path::resolve_input(base, &text[..=i])?;
+            // Only the start of an address so far (`https://`, `mtp://`): it names nothing to list.
+            if arke_core::remote::names_no_target(&text[..=i]) {
+                return None;
+            }
             Some((dir, text[i + 1..].to_owned()))
         }
         None => Some((base.to_path_buf(), text)),
@@ -478,7 +513,7 @@ impl Explorer {
                 .into_iter()
                 .filter(Entry::is_dir_like)
                 .collect();
-            folders.sort_by(|a, b| arke_core::sort::natural_cmp(&a.sort_key, &b.sort_key));
+            folders.sort_by(arke_core::sort::name_cmp);
             let _ = tx.send(AppEvent::PathFolders {
                 request,
                 dir,
@@ -621,17 +656,22 @@ impl Explorer {
             });
         }
         let mut group = true;
-        for place in self.places.iter() {
+        // In the order arranged in the sidebar (#1262).
+        let settings = &crate::settings::SettingsStore::global(cx).read(cx).settings;
+        for place in crate::layout::places::arranged(&self.places, settings) {
             let PlaceKind::Drive { remote, space } = place.kind else {
                 continue;
             };
-            let detail = space.filter(|&(_, total)| total > 0).map(|(free, total)| {
-                t!(
-                    "home.space",
-                    free = arke_core::format::format_size(free),
-                    total = arke_core::format::format_size(total)
+            let detail = crate::drive_looks::state_text(&place.path).or_else(|| {
+                let (free, total) = space.filter(|&(_, total)| total > 0)?;
+                Some(
+                    t!(
+                        "home.space",
+                        free = arke_core::format::format_size(free),
+                        total = arke_core::format::format_size(total)
+                    )
+                    .into_owned(),
                 )
-                .into_owned()
             });
             items.push(PopupItem {
                 icon: Some(if remote { Icon::NetDrive } else { Icon::Drive }),
@@ -646,13 +686,14 @@ impl Explorer {
         // Network: the shares opened before, by name, as the sidebar's Network lists them.
         let mut shares: Vec<std::path::PathBuf> = crate::settings::SettingsStore::global(cx)
             .read(cx)
-            .settings
+            .state
+            .get()
             .net_places
             .iter()
             .filter(|s| !crate::place_names::listed_among(&self.places, s))
             .cloned()
             .collect();
-        shares.sort_by_cached_key(|s| s.to_string_lossy().to_lowercase());
+        shares.sort_by_cached_key(|s| arke_core::sort::NameKey::new(&s.to_string_lossy()));
         let mut group = true;
         for share in shares {
             let name = crate::place_names::shown_name(&self.display.place_names, &share)
@@ -746,11 +787,8 @@ impl Explorer {
         match target {
             Some(Go::Folder(target)) => self.open_from_path_bar(target, cx),
             Some(Go::Home) => cx.emit(super::ExplorerEvent::OpenHome),
-            Some(Go::ClearHistory) => {
-                // The same history "Clear history" in the bar's right-click menu forgets.
-                crate::settings::SettingsStore::global(cx)
-                    .update(cx, |s, cx| s.update(|st| st.recent.clear(), cx));
-            }
+            // The same history "Clear history" in the bar's right-click menu forgets.
+            Some(Go::ClearHistory) => crate::session_state::clear_recent_folders(cx),
             None => {}
         }
     }
@@ -770,7 +808,8 @@ impl Explorer {
         self.clear_suggestions();
         let recent = crate::settings::SettingsStore::global(cx)
             .read(cx)
-            .settings
+            .state
+            .get()
             .recent
             .clone();
         let mut items: Vec<PopupItem> = recent_locations(&recent)
@@ -825,8 +864,7 @@ impl Explorer {
             .then(|| split_input(&base, &expanded))
             .flatten();
         let Some((dir, prefix)) = input else {
-            self.path_bar.suggest.items.clear();
-            self.path_bar.suggest.highlighted = None;
+            self.path_bar.suggest.offer_none();
             cx.notify();
             return;
         };
@@ -834,6 +872,12 @@ impl Explorer {
             Some((listed, folders)) if *listed == dir => {
                 let show_hidden = self.display.show_hidden;
                 let names = folders.iter().map(|e| (&*e.name, e.concealed(show_hidden)));
+                let lower = prefix.to_lowercase();
+                let exact = folders
+                    .iter()
+                    .find(|e| e.name.to_lowercase() == lower)
+                    .map(|e| dir.join(&*e.name));
+                self.path_bar.suggest.exact = exact;
                 self.path_bar.suggest.items = matching(names, &prefix)
                     .into_iter()
                     .map(|n| {
@@ -844,8 +888,7 @@ impl Explorer {
                 self.path_bar.suggest.highlighted = None;
             }
             _ => {
-                self.path_bar.suggest.items.clear();
-                self.path_bar.suggest.highlighted = None;
+                self.path_bar.suggest.offer_none();
                 self.path_bar.suggest.request = next_request();
                 self.list_folders(dir, self.path_bar.suggest.request);
             }
@@ -862,10 +905,15 @@ impl Explorer {
         self.path_bar.suggest.chosen()
     }
 
-    /// Tab: complete the selected suggestion (or the first) and append `\` for the next level.
+    /// Tab: complete the selected suggestion (or the folder whose whole name is typed, or the
+    /// first suggestion) and append `\` for the next level.
     fn complete_suggestion(&mut self, cx: &mut Context<Self>) {
-        let ix = self.path_bar.suggest.highlighted.unwrap_or(0);
-        let Some((_, path)) = self.path_bar.suggest.items.get(ix).cloned() else {
+        let suggest = &self.path_bar.suggest;
+        let Some(path) = suggest
+            .chosen()
+            .or_else(|| suggest.exact.clone())
+            .or_else(|| suggest.items.first().map(|(_, path)| path.clone()))
+        else {
             return;
         };
         let mut text = shown_text(&path);
@@ -924,7 +972,8 @@ impl Explorer {
     /// Nothing was typed since the keyboard came to the box (whatever it showed), or no folder
     /// matches what was typed.
     fn nothing_to_complete(&self, cx: &Context<Self>) -> bool {
-        self.path_bar.suggest.items.is_empty()
+        let suggest = &self.path_bar.suggest;
+        (suggest.items.is_empty() && suggest.exact.is_none())
             || self.path_bar.input.read(cx).text() == self.path_bar.entry
     }
 
@@ -963,7 +1012,7 @@ impl Explorer {
             .display_path()
             .map_or_default(arke_core::path::breadcrumbs);
         for (label, path) in &mut crumbs {
-            if let Some(name) = crate::place_names::shown_name(&self.display.place_names, path) {
+            if let Some(name) = self.place_name(path) {
                 *label = name;
             }
         }
@@ -1065,7 +1114,7 @@ impl Explorer {
         let total = crumbs.len();
         // Too narrow even for "… › current folder" (a split pane in a small window): just the
         // current folder. Up still goes up.
-        let slot = self.path_bar.slot.get();
+        let slot = self.path_bar.room();
         if compact && total > 1 && slot > px(0.) && slot < theme::scaled_px(140.) {
             let hidden = crumbs[..total - 1].to_vec();
             let current = crumbs.into_iter().last();
@@ -1113,7 +1162,7 @@ impl Explorer {
         compact: bool,
         window: &Window,
     ) -> (Option<std::ops::Range<usize>>, bool) {
-        let slot = self.path_bar.slot.get();
+        let slot = self.path_bar.room();
         if slot <= px(0.) {
             return (None, compact);
         }
@@ -1156,7 +1205,7 @@ impl Explorer {
         let capture = canvas(
             move |b, window, _| {
                 if slot.replace(b.size.width) != b.size.width {
-                    window.on_next_frame(|window, _| window.refresh());
+                    crate::redraw::after_this_frame(window);
                 }
             },
             |_, (), _, _| {},
@@ -1229,7 +1278,7 @@ impl Explorer {
         let capture = canvas(
             move |b, window, _| {
                 if bounds.replace(b) != b {
-                    window.refresh();
+                    crate::redraw::after_this_frame(window);
                 }
             },
             |_, (), _, _| {},
@@ -1280,10 +1329,16 @@ impl Explorer {
                 .into_any_element();
         }
         // On Home (#479) the bar reads "Home": no folder, so no levels, no trailing › and no
-        // tag; the leading › still lists the drives and places to jump to.
+        // tag; the leading › still lists the drives and places to jump to. So it does for the
+        // shelf's list, which has a search box as a folder does.
         let on_home = self.path_bar.on_home();
+        let no_folder = on_home || self.shows_shelf();
         let (crumbs, blank) = if on_home {
-            (vec![home_crumb()], path_blank_min())
+            let home = lone_crumb("crumb-home", t!("home.title").into_owned());
+            (vec![home], path_blank_min())
+        } else if no_folder {
+            let crumb = lone_crumb("crumb-shelf", t!("shelf.title").into_owned());
+            (vec![crumb], path_blank_min())
         } else {
             self.crumb_elements(compact, window, cx)
         };
@@ -1294,7 +1349,7 @@ impl Explorer {
         let open_menu = self.path_bar.popup.as_ref().map(|p| p.menu);
         // Leading ›: Home, Documents, the drives and network shares (left out while the bar is
         // shrunk).
-        let lead = ((on_home || current_dir.is_some()) && !compact)
+        let lead = ((no_folder || current_dir.is_some()) && !compact)
             .then(|| Self::roots_chevron(open_menu == Some(Menu::Roots), cx));
         // Search results shown in place of the folder: a tag saying so takes the place of the
         // trailing › (#562), as File Explorer's address bar ends in "Search results in …".
@@ -1317,9 +1372,10 @@ impl Explorer {
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.start_edit_path(window, cx);
             }))
-            // Right click: copy address, copy path, edit address, clear history. Not on Home,
-            // which has no address to copy (and the menu is drawn with the pane's list).
-            .when(!on_home, |bar| {
+            // Right click: copy address, copy path, edit address, clear history. Not on Home or
+            // the shelf's list, which have no address to copy (and the menu is drawn with the
+            // pane's list, which Home covers).
+            .when(!no_folder, |bar| {
                 bar.on_mouse_down(
                     gpui::MouseButton::Right,
                     cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {
@@ -1349,10 +1405,10 @@ impl Explorer {
                     .flex_1()
                     .min_w(if compact { path_blank_tight() } else { blank })
                     .h_full()
-                    .tooltip(|_, cx| {
+                    .tooltip(|window, cx| {
                         let tip =
                             crate::commands::with_key(t!("path.edit_tip"), "focus_path_bar", cx);
-                        cx.new(|_| crate::workspace::Tooltip(tip.into())).into()
+                        crate::workspace::Tooltip::view(tip, window, cx)
                     }),
             )
             .when(!compact, |bar| {
@@ -1559,7 +1615,11 @@ impl Explorer {
                     .icon
                     .unwrap_or_else(|| crate::assets::folder_glyph(&dest));
                 let (size, color) = (theme::icon(), theme::text_muted());
-                let icon = crate::assets::place_visual(&dest, glyph, size, color);
+                let icon = if glyph == Icon::Folder {
+                    folder_icon(&self.media, dest.as_path(), size).into_any_element()
+                } else {
+                    crate::assets::place_visual(&dest, glyph, size, color)
+                };
                 let row = MenuRow::new(("path-drop-row", ix), item.name.clone())
                     .icon_element(icon)
                     .selector(format!("path-drop-row-{ix}"))
@@ -1593,6 +1653,10 @@ impl Explorer {
     ) -> Option<AnyElement> {
         let popup = self.path_bar.popup.as_ref()?;
         let owner = popup.popup.owner();
+        let media = &self.media;
+        // The popup's window is a new view each time: its icons are asked for under one that
+        // stays.
+        let asker = self.path_bar.input.entity_id();
         let body: AnyElement = match &popup.items {
             None => note(t!("info.loading").into_owned()),
             Some(items) if items.is_empty() => note(
@@ -1617,18 +1681,21 @@ impl Explorer {
                         .children(items.iter().enumerate().flat_map(|(ix, item)| {
                     let current =
                         popup.current.is_some() && item.path() == popup.current.as_deref();
-                    let icon = item.icon.map_or_else(
-                        || kind_icon(FileKind::Folder, theme::icon()),
-                        |icon| match item.path() {
-                            Some(path) => crate::assets::place_visual(
-                                path,
-                                icon,
-                                theme::icon(),
-                                theme::text_muted(),
-                            ),
-                            None => crate::assets::tinted(icon, theme::icon(), theme::text_muted()),
-                        },
-                    );
+                    let icon = match (item.icon, item.path()) {
+                        (None, Some(path)) => folder_icon(media, path, theme::icon())
+                            .asked_as(asker)
+                            .into_any_element(),
+                        (None, None) => kind_icon(FileKind::Folder, theme::icon()),
+                        (Some(icon), Some(path)) => crate::assets::place_visual(
+                            path,
+                            icon,
+                            theme::icon(),
+                            theme::text_muted(),
+                        ),
+                        (Some(icon), None) => {
+                            crate::assets::tinted(icon, theme::icon(), theme::text_muted())
+                        }
+                    };
                     let line = (item.group && ix > 0).then(|| {
                         div()
                             .h(px(1.))
@@ -1704,6 +1771,7 @@ impl Explorer {
                 folder_row(
                     ("path-suggest", ix),
                     name.clone(),
+                    folder_icon(&self.media, path.as_path(), theme::icon()),
                     self.path_bar.suggest.highlighted == Some(ix),
                     false,
                 )
@@ -1781,7 +1849,7 @@ fn more_piece(i: usize, hidden: Vec<(String, PathBuf)>, cx: &mut Context<Explore
 
 /// Widest the text of the tag after the breadcrumbs gets (cut off with "…").
 fn tag_text_max() -> Pixels {
-    crate::theme::scaled_px(180.)
+    crate::theme::width_for_text(180.)
 }
 
 /// The tag after the breadcrumbs ([`Explorer::path_tag`]): the scope chip's look, so it reads as
@@ -1867,11 +1935,11 @@ fn path_tag_element(label: String, filter: bool, cx: &mut Context<Explorer>) -> 
         .into_any_element()
 }
 
-/// Home's one breadcrumb (#479), drawn as the current folder's is. It is no link: a click on it
-/// edits the path, as on the bar's blank end.
-fn home_crumb() -> AnyElement {
+/// The one breadcrumb of what is no folder (Home, #479, and the shelf's list), drawn as the
+/// current folder's is. It is no link: a click on it edits the path, as on the bar's blank end.
+fn lone_crumb(selector: &'static str, name: String) -> AnyElement {
     div()
-        .debug_selector(|| "crumb-home".to_owned())
+        .debug_selector(move || selector.to_owned())
         .flex()
         .items_center()
         .min_w_0()
@@ -1885,7 +1953,7 @@ fn home_crumb() -> AnyElement {
                 .text_size(theme::fs_15())
                 .font_weight(theme::FW_STRONG)
                 .text_color(theme::text())
-                .child(t!("home.title").into_owned()),
+                .child(name),
         )
         .into_any_element()
 }
@@ -2090,11 +2158,12 @@ fn menu_panel(id: &'static str) -> gpui::Stateful<gpui::Div> {
 fn folder_row(
     id: impl Into<gpui::ElementId>,
     name: String,
+    icon: impl IntoElement,
     highlighted: bool,
     current: bool,
 ) -> gpui::Stateful<gpui::Div> {
     MenuRow::new(id, name)
-        .icon_element(kind_icon(FileKind::Folder, theme::icon()))
+        .icon_element(icon)
         .highlighted(highlighted)
         .bold(current)
         .into_div()
@@ -2235,6 +2304,10 @@ mod tests {
             Some((PathBuf::from(r"C:\home"), "docs".to_owned()))
         );
         assert_eq!(split_input(base, "  "), None);
+        // An address that names no server yet has nothing to list.
+        for start in ["https://", "mtp://", "sftp:///"] {
+            assert_eq!(split_input(base, start), None, "{start}");
+        }
     }
 
     #[test]

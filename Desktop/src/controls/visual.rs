@@ -543,6 +543,50 @@ impl Desktop {
                                 }))
                         }),
                 );
+        let selected = art::folder::index(self.layout.folder_tone);
+        let folders = div()
+            .flex()
+            .items_center()
+            .gap(px(3.))
+            .children(art::folder::choices().map(|(tone, label)| {
+                let pick = div()
+                    .id(("desktop-folder-tone", tone as usize))
+                    .relative()
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(34.))
+                    .rounded(px(10.))
+                    .border_2()
+                    .border_color(if selected == tone as usize {
+                        theme::signal()
+                    } else {
+                        rgba(0)
+                    })
+                    .hover(|s| s.bg(theme::wash_strong()))
+                    .tooltip(move |_, cx| cx.new(|_| glass::Tip(label.to_owned())).into())
+                    .child(picture(art::folder::image(tone), 25.))
+                    .on_click(cx.listener(move |d, _, _, cx| {
+                        if d.layout.folder_tone != tone {
+                            d.layout.folder_tone = tone;
+                            d.refresh_folder_art(cx);
+                            cx.emit(Redraw::Settings);
+                        }
+                    }));
+                #[cfg(test)]
+                let pick = pick.when(tone == if selected == 0 { 6 } else { 0 }, |p| {
+                    p.child(
+                        canvas(
+                            |bounds, _, _| FOLDER_COLOR.set(Some(bounds.center())),
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                });
+                pick
+            }));
         body.child(settings_group().child(modes))
             .child(section("液态玻璃"))
             .child(
@@ -559,7 +603,12 @@ impl Desktop {
             .child(sub(
                 "调整控制中心、网络、蓝牙和通知等面板的模糊与不透明度。Dock 保持默认效果。",
             ))
-            .child(settings_group().child(row("强调色", swatches)))
+            .child(section("颜色"))
+            .child(
+                settings_group()
+                    .child(row("强调色", swatches))
+                    .child(row("桌面文件夹", folders)),
+            )
             .child(section("Windows"))
             .child(settings_group().child(self.toggle_row(Dark, cx)))
     }
@@ -613,6 +662,66 @@ impl Desktop {
         row
     }
 
+    fn tool_options(&self, cx: &Context<Self>) -> Div {
+        use shell::ActivityView;
+        let launch = |id: &'static str, title: &'static str, open: fn() -> Result<(), String>| {
+            Button::new(id, title).on_click(cx.listener(move |s, _, _, cx| {
+                if let Err(e) = open() {
+                    s.report(e);
+                    cx.notify();
+                }
+            }))
+        };
+        let actions = || div().flex().items_center().gap(px(7.)).flex_none();
+        settings_group()
+            .child(self.toggle_row(BuiltInFiles, cx))
+            .when(!self.layout.windows_files, |g| {
+                g.child(row(
+                    "Arke 文件管理器",
+                    actions()
+                        .child(launch("arke-home", "打开 Arke", || {
+                            shell::file_manager(None, None)
+                        }))
+                        .child(
+                            Button::new("arke-settings", "Arke 设置…").on_click(cx.listener(
+                                |_, _, _, cx| {
+                                    cx.spawn(async move |weak, cx| {
+                                        if let Err(e) = cx
+                                            .background_spawn(
+                                                async move { shell::file_preferences() },
+                                            )
+                                            .await
+                                        {
+                                            let _ = weak.update(cx, |s, cx| {
+                                                s.report(e);
+                                                cx.notify()
+                                            });
+                                        }
+                                    })
+                                    .detach();
+                                },
+                            )),
+                        ),
+                ))
+            })
+            .child(self.toggle_row(BuiltInTasks, cx))
+            .when(!self.layout.windows_task_manager, |g| {
+                g.child(row(
+                    "Argus 活动监视器",
+                    actions()
+                        .child(launch("monitor-past", "性能历史…", || {
+                            ActivityView::History.open(0)
+                        }))
+                        .child(launch("monitor-widgets", "监视组件…", || {
+                            ActivityView::Widgets.open(0)
+                        }))
+                        .child(launch("monitor-prefs", "设置…", || {
+                            ActivityView::Preferences.open(0)
+                        })),
+                ))
+            })
+    }
+
     pub(super) fn general_page(&self, body: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
         let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "这台电脑".into());
         let computer = div()
@@ -659,13 +768,17 @@ impl Desktop {
         }
         body.child(about)
             .child(section("默认工具"))
-            .child(
-                settings_group()
-                    .child(self.toggle_row(ArkeFiles, cx))
-                    .child(self.toggle_row(ArgusTasks, cx)),
-            )
+            .child(self.tool_options(cx))
             .child(section("登录选项"))
             .child(settings_group().child(self.login_row(cx)))
+            .child(section("窗口与剪贴板"))
+            .child(
+                settings_group()
+                    .child(self.system_row("arrange", "拖至屏幕边缘时自动贴靠窗口", cx))
+                    .child(self.system_row("dragwindow", "拖动时显示窗口内容", cx))
+                    .child(self.system_row("clip", "剪贴板历史记录", cx))
+                    .child(self.system_row("docs", "在 Windows 中显示最近打开的项目", cx)),
+            )
             .child(section("诊断与反馈"))
             .child(
                 settings_group().child(
@@ -716,7 +829,7 @@ impl Desktop {
                         self.layout.open_manager_label(),
                         Icon::Folder,
                         0xde7342,
-                        Action::Arke,
+                        Action::FileManager,
                         cx,
                     ))
                     .child(quick_link(
@@ -838,8 +951,13 @@ pub(super) fn page_icon(p: Page, icon: Icon, color: u32, size: f32) -> AnyElemen
         DeskPage => system_symbol("\u{e7f4}", size, 0x17171b),
         Input => system_symbol("\u{e765}", size, 0x757882),
         Power => system_symbol("\u{e83f}", size, 0x20b84b),
-        Apps => system_symbol("\u{ea8f}", size, 0xe63950),
+        Apps => tile(Icon::ViewGrid, size, 0x177ceb),
         More => system_symbol("\u{e90f}", size, 0x656974),
+        Page::MenuBar => system_symbol("\u{e700}", size, 0x212736),
+        Page::Backdrop => system_symbol("\u{eb9f}", size, 0x2395c4),
+        Page::Focus => system_symbol("\u{e708}", size, 0x6857d7),
+        Page::Notifications => system_symbol("\u{ea8f}", size, 0xf43f55),
+        Page::Accessibility => system_symbol("\u{e776}", size, 0x1673f2),
         Page::Index => system_symbol("\u{e71d}", size, 0x087cde),
         _ => tile(icon, size, color),
     }

@@ -8,6 +8,7 @@ mod stats;
 mod tasks;
 #[cfg(test)]
 thread_local! {
+    pub(crate) static CHAT_LABELS: Cell<[Option<Point<Pixels>>;3]> = const {Cell::new([None;3])};
     pub(crate) static TASK_TAB: Cell<Option<Point<Pixels>>> = const {Cell::new(None)};
     pub(crate) static FIRST_TASK: Cell<Option<Point<Pixels>>> = const {Cell::new(None)};
 }
@@ -260,7 +261,7 @@ impl State {
         self.picking
     }
     fn progress(&self, original: &legacy::Original) -> (f32, f32, bool) {
-        if self.no_motion {
+        if self.no_motion || !theme::motion_enabled() {
             return (1., 1., false);
         }
         if let Some((start, from)) = self.closing {
@@ -366,7 +367,7 @@ impl Desktop {
         self.island.suppress_hover = f32::from(pos.y) <= 30.
             && (f32::from(pos.x) - self.screen[0] * 0.5).abs()
                 <= self.island.cap_width.get().max(126.) * 0.5;
-        if self.island.no_motion {
+        if self.island.no_motion || !theme::motion_enabled() {
             return false;
         }
         if self.island.closing.is_some() {
@@ -648,6 +649,17 @@ impl Desktop {
         } else {
             date
         };
+        // Segoe UI has proportional digits. Reserve a stable time slot so
+        // minute and second ticks never resize the capsule or its hit region.
+        let clock_width = match (
+            self.layout.experience.twelve_hour,
+            self.layout.experience.seconds,
+        ) {
+            (false, false) => 32.,
+            (false, true) => 49.,
+            (true, false) => 56.,
+            (true, true) => 73.,
+        };
         let mut cap = div()
             .h(px(26.))
             .max_w(px(260.))
@@ -671,15 +683,34 @@ impl Desktop {
                     .justify_between()
                     .child(s.record())
             })
+            .when(!date.is_empty(), |v| {
+                v.child(
+                    div()
+                        .flex_none()
+                        .text_color(rgb(0xc2c2c9))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_size(px(11.))
+                        .child(date.to_owned()),
+                )
+            })
             .child(
                 div()
                     .flex_none()
-                    .text_color(rgb(0xc2c2c9))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_size(px(11.))
-                    .child(date.to_owned()),
-            )
-            .child(div().flex_none().child(time.to_owned()));
+                    .w(px(clock_width))
+                    .flex()
+                    .justify_center()
+                    .child(time.to_owned()),
+            );
+        if self.layout.paused() {
+            cap = cap.child(
+                div()
+                    .flex_none()
+                    .text_color(rgb(0xc1b5ff))
+                    .font_family("Segoe Fluent Icons")
+                    .text_size(px(12.))
+                    .child("\u{e708}"),
+            );
+        }
         let mut badge = div()
             .min_w_0()
             .flex()
@@ -729,20 +760,190 @@ impl Desktop {
         cap.when(s.playing(), |v| v.child(s.wave()))
     }
     fn playing_cap_width(&self) -> f32 {
-        if self.island.has_timer() {
+        let compact = self.layout.experience.no_date;
+        let expanded = self.layout.experience.seconds || self.layout.experience.twelve_hour;
+        let base: f32 = if self.island.has_timer() {
             260.
         } else if self.pending_tasks() > 0 {
             236.
         } else {
             200.
-        }
+        };
+        (base + if expanded { 36. } else { 0. } - if compact { 36. } else { 0. }).clamp(160., 260.)
     }
     pub(crate) fn island_cap_width(&self) -> Rc<Cell<f32>> {
         self.island.cap_width.clone()
     }
-    pub fn island_cap(&self, cx: &Context<Self>) -> impl IntoElement {
+    /// The banner shares the capsule's background, hit bounds and width measurement.
+    /// The date, active timer and playback state remain mounted throughout the transition.
+    pub(crate) fn readout_with_message(&self, message: Option<native::MessageFrame>) -> Div {
+        self.chat_readout(message, None)
+    }
+
+    fn open_chat_cue(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+        use dock_apps::Messenger::{self, Feishu, WeChat, WeCom};
+        let Some(&client) = [WeChat, WeCom, Feishu].get(index) else {
+            return;
+        };
+        self.island_press();
+        self.island.suppress_hover = true;
+        // Use running applications only. A display name or a message body
+        // never provides an executable or a command.
+        let candidates = self
+            .tasks
+            .iter()
+            .filter(|t| Messenger::from_path(&t.path) == Some(client) && dock_apps::main_window(t))
+            .take(2)
+            .cloned()
+            .collect::<Vec<_>>();
+        if let [task] = candidates.as_slice() {
+            self.attention.open(&task.path, "");
+            self.bring_to_front(task.clone(), cx);
+        } else if candidates.is_empty() {
+            let mut running = self
+                .background
+                .iter()
+                .filter(|item| Messenger::from_path(&item.path) == Some(client));
+            if let Some(target) = running.next().map(|item| item.path.clone())
+                && running.next().is_none()
+                && let Some(icon) = self.unique_tray_icon(&target)
+            {
+                self.attention.open(&target, "");
+                self.native_restore(icon, target.clone(), target, cx);
+            } else {
+                self.toggle_popup(Panel::Notices, w, cx);
+            }
+        } else {
+            self.toggle_popup(Panel::Notices, w, cx);
+        }
+        self.prune_island_messages(Instant::now(), cx);
+    }
+
+    fn chat_readout(
+        &self,
+        message: Option<native::MessageFrame>,
+        interactive: Option<&Context<Self>>,
+    ) -> Div {
+        let cap = self.readout();
+        let Some(native::MessageFrame { amounts, progress }) = message else {
+            return cap;
+        };
+        let mut labels = div().flex().items_center().flex_none().h(px(19.));
+        let mut width = 75. * progress;
+        for (i, (name, k)) in ["微信", "企业微信", "飞书"]
+            .into_iter()
+            .zip(amounts)
+            .enumerate()
+        {
+            if k <= 0. {
+                continue;
+            }
+            let size = (name.chars().count() as f32 * 12. + 10.) * k;
+            width += size;
+            let field = div()
+                .flex()
+                .flex_none()
+                .justify_center()
+                .items_center()
+                .h(px(21.))
+                .w(px(size))
+                .rounded(px(6.))
+                .overflow_hidden()
+                .opacity(k)
+                .child(div().flex_none().child(name));
+            #[cfg(test)]
+            let field = if interactive.is_some() {
+                field.on_children_prepainted(move |bounds, _, _| {
+                    let mut values = CHAT_LABELS.get();
+                    values[i] = bounds.first().map(|b| b.center());
+                    CHAT_LABELS.set(values);
+                })
+            } else {
+                field
+            };
+            labels = if let Some(cx) = interactive {
+                labels.child(
+                    field
+                        .id(("message-app", i))
+                        .cursor_pointer()
+                        .hover(|d| d.bg(rgba(0xffffff30)))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|d, _, _, cx| {
+                                d.island_press();
+                                cx.stop_propagation()
+                            }),
+                        )
+                        .on_click(cx.listener(move |d, ev: &ClickEvent, w, cx| {
+                            if !ev.modifiers().alt {
+                                cx.stop_propagation();
+                                d.open_chat_cue(i, w, cx);
+                            }
+                        })),
+                )
+            } else {
+                labels.child(field)
+            };
+        }
+        div()
+            .flex_none()
+            .flex()
+            .h(px(26.))
+            .items_center()
+            .bg(rgb(0x030305))
+            .rounded_full()
+            .overflow_hidden()
+            .child(cap)
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .w(px(width))
+                    .h(px(24.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .font_family("Microsoft YaHei UI")
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(12.))
+                    .text_color(rgb(0xffffff))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(18.))
+                            .h(px(15.))
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .border_l_1()
+                            .border_color(rgb(0x39393e))
+                            .opacity(progress)
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .size(px(7.))
+                                    .rounded_full()
+                                    .bg(rgb(0xff453a)),
+                            ),
+                    )
+                    .child(labels)
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(rgb(0xd6d6da))
+                            .opacity(progress)
+                            .child("· 新消息"),
+                    ),
+            )
+    }
+
+    pub fn island_cap(
+        &self,
+        message: Option<native::MessageFrame>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let width = self.island_cap_width();
-        self.readout()
+        self.chat_readout(message, Some(cx))
             .id("clock")
             .occlude()
             .cursor_pointer()
@@ -762,8 +963,21 @@ impl Desktop {
                     cx.stop_propagation()
                 }),
             )
-            .on_hover(cx.listener(|d, yes: &bool, _, cx| d.island_hover(*yes, cx)))
-            .on_click(cx.listener(|d, _, w, cx| d.toggle_popup(Panel::Island, w, cx)))
+            .on_hover(cx.listener(move |d, yes: &bool, _, cx| {
+                if message.is_some() && *yes {
+                    d.island_press();
+                } else {
+                    d.island_hover(*yes, cx);
+                }
+            }))
+            .on_click(cx.listener(|d, event: &ClickEvent, w, cx| {
+                if event.modifiers().alt {
+                    d.island.suppress_hover = true;
+                    d.quiet_notifications(!d.layout.paused(), cx);
+                } else {
+                    d.toggle_popup(Panel::Island, w, cx);
+                }
+            }))
     }
     fn switch_tab(&mut self, i: usize, cx: &mut Context<Self>) {
         if !self.input.read(cx).text().is_empty() {
@@ -810,6 +1024,7 @@ impl Desktop {
         height.min(self.screen[1] - 12.)
     }
     pub fn island_view(&self, w: &mut Window, cx: &Context<Self>) -> AnyElement {
+        let message = native::overlay_screen().and_then(|m| self.island_message(m.handle, w));
         let s = &self.island;
         let (k, opacity, moving) = s.progress(&self.original);
         if moving {
@@ -823,7 +1038,7 @@ impl Desktop {
         };
         let height = self.island_height();
         let width = cap + (520. - cap) * k;
-        let animate = !s.no_motion && !cx.reduce_motion();
+        let animate = !s.no_motion && !crate::motion::reduced(cx);
         let body_height = displayed_height(height, w, animate);
         let h = 26. + (body_height - 26.) * k;
         let tab_opacity = motion::enter(
@@ -960,7 +1175,7 @@ impl Desktop {
                 }),
             )
             .on_drop(cx.listener(|d, p: &ExternalPaths, _, cx| {
-                if !gpui_windows::drop_allows(gpui_windows::DropEffect::Copy) {
+                if !desktop_kit::shell::accepts_paths(p.paths()) {
                     return;
                 }
                 d.pin_island();
@@ -970,12 +1185,7 @@ impl Desktop {
             }))
             // A drag over a passive island must leave the user's source window
             // active. Only a completed drop may promote the shelf to a popup.
-            .on_drag_move::<ExternalPaths>(|e, _, _| {
-                let copy = gpui_windows::DropEffect::Copy;
-                let accepts =
-                    e.bounds.contains(&e.event.position) && gpui_windows::drop_allows(copy);
-                gpui_windows::set_drop_effect(accepts.then_some(copy));
-            })
+            .on_drag_move::<ExternalPaths>(desktop_kit::shell::path_feedback)
             .drag_over::<ExternalPaths>(|s, _, _, _| s.border_2().border_color(rgb(0xa7e8cc)))
             .child(
                 div()
@@ -986,7 +1196,7 @@ impl Desktop {
                     .flex()
                     .justify_center()
                     .child(
-                        self.readout()
+                        self.readout_with_message(message)
                             .id("collapse-island")
                             .relative()
                             .child(
@@ -998,7 +1208,13 @@ impl Desktop {
                                 .inset_0(),
                             )
                             .cursor_pointer()
-                            .on_click(cx.listener(|d, _, w, cx| d.back(w, cx))),
+                            .on_click(cx.listener(|d, event: &ClickEvent, w, cx| {
+                                if event.modifiers().alt {
+                                    d.quiet_notifications(!d.layout.paused(), cx)
+                                } else {
+                                    d.back(w, cx)
+                                }
+                            })),
                     ),
             )
             .child(details)

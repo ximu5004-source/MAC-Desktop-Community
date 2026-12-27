@@ -110,7 +110,7 @@ impl State {
                     canvas(
                         |_, _, _| (),
                         move |b, _, w, cx| {
-                            let frame = if cx.reduce_motion() {
+                            let frame = if crate::motion::reduced(cx) {
                                 0
                             } else {
                                 start
@@ -141,7 +141,7 @@ impl State {
             canvas(
                 |_, _, _| (),
                 move |b, _, w, cx| {
-                    let peaks = if cx.reduce_motion() {
+                    let peaks = if crate::motion::reduced(cx) {
                         [0.18, 0.48, 0.68, 0.3, 0.75, 0.4, 0.2]
                     } else {
                         let id = w.window_handle().window_id();

@@ -1,8 +1,9 @@
 use ::image;
-use arke_ui::assets::Icon;
+use desktop_kit::assets::Icon;
 use gpui::{RenderImage, *};
 use std::sync::Arc;
 mod cache;
+pub(crate) mod folder;
 mod workers;
 pub use cache::IconCache;
 pub(crate) use workers::{Queue, ResultQueue};
@@ -13,7 +14,7 @@ pub type Picture = Arc<RenderImage>;
 pub fn png(bytes: &[u8]) -> Option<Picture> {
     Some(from_rgba(image::load_from_memory(bytes).ok()?.into_rgba8()))
 }
-fn from_rgba(mut buffer: image::RgbaImage) -> Picture {
+pub(crate) fn from_rgba(mut buffer: image::RgbaImage) -> Picture {
     for p in buffer.pixels_mut() {
         p.0.swap(0, 2)
     }
@@ -56,7 +57,9 @@ pub fn load_icon(
             .and_then(|bytes| png(&bytes))
             .filter(visible)
     };
-    if !desktop_app_icons::is_app(path) || target.is_some_and(|t| !desktop_app_icons::is_app(t)) {
+    if !desktop_kit::application::is_app(path)
+        || target.is_some_and(|t| !desktop_kit::application::is_app(t))
+    {
         return shell::thumbnail(path)
             .filter(visible)
             .or_else(|| legacy(path))
@@ -80,7 +83,7 @@ pub fn load_icon(
         p.0.swap(0, 2);
     }
     contrast_on_plate(&mut source);
-    Some(from_rgba(desktop_app_icons::compose(&source, 160)))
+    Some(from_rgba(desktop_kit::application::compose(&source, 160)))
 }
 /// Some Store entries supply only the white, transparent glyph intended for a
 /// dark tile. Give those marks contrast against the light MAC UI backing.
@@ -159,11 +162,38 @@ pub fn avatar() -> Option<Picture> {
     None
 }
 pub(crate) fn read_wallpaper(path: &str) -> Option<Picture> {
-    let file = image::ImageReader::open(path)
-        .ok()?
+    use image::ImageDecoder;
+    if let Some(color) = crate::backgrounds::parse_color(path) {
+        let [_, r, g, b] = color.to_be_bytes();
+        return Some(from_rgba(image::RgbaImage::from_pixel(
+            16,
+            16,
+            image::Rgba([r, g, b, 255]),
+        )));
+    }
+    let file = std::fs::File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > 128 << 20 {
+        return None;
+    }
+    let mut decoder = image::ImageReader::new(std::io::BufReader::new(file))
         .with_guessed_format()
+        .ok()?
+        .into_decoder()
         .ok()?;
-    let image = file.decode().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(30000);
+    limits.max_image_height = Some(30000);
+    limits.max_alloc = Some(256 << 20);
+    decoder.set_limits(limits).ok()?;
+    if decoder.total_bytes() > 256 << 20 {
+        return None;
+    }
+    let orientation = decoder.orientation().ok();
+    let mut image = image::DynamicImage::from_decoder(decoder).ok()?;
+    if let Some(tag) = orientation {
+        image.apply_orientation(tag);
+    }
     if image.width() == 0 || image.height() == 0 {
         return None;
     }
@@ -172,11 +202,7 @@ pub(crate) fn read_wallpaper(path: &str) -> Option<Picture> {
     } else {
         image
     };
-    let mut buf = image.into_rgba8();
-    for p in buf.pixels_mut() {
-        p.0.swap(0, 2);
-    }
-    Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
+    Some(from_rgba(image.into_rgba8()))
 }
 
 pub(crate) fn wallpaper_placeholder() -> Picture {
@@ -357,7 +383,7 @@ pub fn text_clip(text: &str, length: usize) -> String {
     }
 }
 pub fn surface() -> Rgba {
-    if arke_ui::theme::is_dark() {
+    if desktop_kit::theme::is_dark() {
         rgba(0x20232bf9)
     } else {
         rgba(0xf4f6fcfa)

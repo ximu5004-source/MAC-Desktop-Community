@@ -153,8 +153,10 @@ fn opening_and_closing_follow_fast_normal_and_slow_durations() {
         };
         assert_eq!(close_ms(&original), expected_close_ms);
 
-        let mut state = State::default();
-        state.opening = Some(Instant::now() - Duration::from_millis(230));
+        let mut state = State {
+            opening: Some(Instant::now() - Duration::from_millis(230)),
+            ..State::default()
+        };
         assert_eq!(state.progress(&original).2, open_still_moving);
 
         state.closing = Some((Instant::now() - Duration::from_millis(120), 1.));
@@ -176,9 +178,11 @@ fn motion_off_returns_static_fully_open_progress() {
 }
 #[test]
 fn timer_reopens_with_paused_or_expired_state() {
-    let mut timer = State::default();
-    timer.preset = 2;
-    timer.paused = Some(Duration::from_secs(135));
+    let mut timer = State {
+        preset: 2,
+        paused: Some(Duration::from_secs(135)),
+        ..State::default()
+    };
     let saved = timer.snapshot(5000);
     timer.reset();
     timer.restore_timer(saved.as_ref(), 300_000);

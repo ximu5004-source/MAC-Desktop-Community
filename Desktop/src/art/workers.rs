@@ -78,7 +78,7 @@ impl Queue {
 
     pub(crate) fn send(&self, path: String) -> Result<(), mpsc::SendError<String>> {
         let (first, fallback) = if path.starts_with(crate::tray::snapshot::PREFIX)
-            || desktop_app_icons::is_app(path.strip_prefix("plain:").unwrap_or(&path))
+            || desktop_kit::application::is_app(path.strip_prefix("plain:").unwrap_or(&path))
         {
             (&self.apps, &self.documents)
         } else {

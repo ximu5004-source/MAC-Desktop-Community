@@ -171,9 +171,9 @@ impl Desktop {
         };
         let typed = !input.read(cx).text().trim().is_empty();
         let focused = input.focus_handle(cx).is_focused(w);
-        arke_ui::components::search_frame(focused, typed)
-            .h(px(if settings { 31. } else { 35. }))
-            .rounded(px(if settings { 9. } else { 11. }))
+        desktop_kit::components::search_frame(focused, typed)
+            .h(px(if settings { 34. } else { 35. }))
+            .rounded(px(11.))
             .when(settings && !focused, |s| {
                 s.bg(if theme::is_dark() {
                     rgba(0x0000002a)
@@ -211,15 +211,26 @@ impl Desktop {
             })
     }
     pub fn bar(&mut self, cx: &Context<Self>) -> AnyElement {
-        self.menu_frame(1., 1., cx)
+        self.menu_frame(
+            1.,
+            if self.panel == Panel::Island { 0. } else { 1. },
+            None,
+            cx,
+        )
     }
 
-    pub(crate) fn menu_frame(&mut self, sides: f32, cap: f32, cx: &Context<Self>) -> AnyElement {
+    pub(crate) fn menu_frame(
+        &mut self,
+        sides: f32,
+        cap: f32,
+        message: Option<native::MessageFrame>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let mut root = div().absolute().left_0().right_0().top_0().h(px(33.));
         if sides > 0. {
             root = root.child(self.menu_controls(sides, cx));
         }
-        if cap > 0. && self.panel != Panel::Island {
+        if cap > 0. {
             root = root.child(
                 div()
                     .absolute()
@@ -228,7 +239,7 @@ impl Desktop {
                     .items_center()
                     .justify_center()
                     .opacity(cap)
-                    .child(self.island_cap(cx)),
+                    .child(self.island_cap(message, cx)),
             );
         }
         root.into_any_element()
@@ -249,7 +260,7 @@ impl Desktop {
             .text_color(rgb(0xffffff))
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(px(12.));
-        let button = || {
+        let button_with_hover = |tint: gpui::Rgba| {
             div()
                 .cursor_pointer()
                 .rounded(px(6.))
@@ -259,8 +270,9 @@ impl Desktop {
                 .items_center()
                 .justify_center()
                 .gap(px(8.))
-                .hover(|d| d.bg(rgba(0xffffff24)))
+                .hover(move |d| d.bg(tint))
         };
+        let button = || button_with_hover(rgba(0xffffff24));
         bar = bar
             .child(
                 button()
@@ -290,7 +302,7 @@ impl Desktop {
                 if self.layout.windows_files {
                     picture(art::SystemIcon::Finder.image(), 15.)
                 } else {
-                    picture(self.arke.clone(), 15.)
+                    picture(self.manager_icon.clone(), 15.)
                 },
                 self.layout.manager_name().into(),
                 "桌面".into(),
@@ -308,11 +320,12 @@ impl Desktop {
                 )
                 .child(icon)
                 .child(text_clip(&name, 16))
-                .child("   -   ")
-                .child(text_clip(
-                    &title,
-                    if self.screen[0] < 1180. { 12 } else { 40 },
-                )),
+                .when(!self.layout.experience.no_active_title, |b| {
+                    b.child("   -   ").child(text_clip(
+                        &title,
+                        if self.screen[0] < 1180. { 12 } else { 40 },
+                    ))
+                }),
         );
         bar = bar.child(div().flex_1().h_full().on_mouse_down(
             MouseButton::Left,
@@ -336,7 +349,7 @@ impl Desktop {
                 .into_iter()
                 .map(|i| self.tray[i].clone())
                 .collect::<Vec<_>>();
-            let flashing = |t: &tray::Item| !self.layout.quiet_badges && self.attention.flashing(t);
+            let flashing = |t: &tray::Item| !self.layout.paused() && self.attention.flashing(t);
             for item in self.tray.iter().filter(|t| flashing(t)) {
                 if !pinned.contains(item) {
                     pinned.insert(0, item.clone());
@@ -352,7 +365,7 @@ impl Desktop {
                 pinned.sort_by_key(|t| !flashing(t));
             }
             for (i, t) in pinned.into_iter().take(tray_slots).enumerate() {
-                let active = !self.layout.quiet_badges && self.attention.flashing(&t);
+                let active = !self.layout.paused() && self.attention.flashing(&t);
                 let icon = self.tray_art(&t, tray::ICON_SIZE);
                 bar = bar.child(
                     tray::button(("running", i), t, cx)
@@ -403,16 +416,18 @@ impl Desktop {
                         }),
                     ),
             )
-            .child(
-                button()
-                    .id("keyboard")
-                    .w(px(33.))
-                    .when(self.input_menu_open(), |s| s.bg(rgba(0xffffff24)))
-                    .child(self.keyboard.badge())
-                    .on_click(cx.listener(|d, e: &ClickEvent, w, cx| {
-                        d.dispatch(Action::InputMenu(e.position()), w, cx)
-                    })),
-            );
+            .when(!self.layout.experience.no_keyboard, |b| {
+                b.child(
+                    button()
+                        .id("keyboard")
+                        .w(px(33.))
+                        .when(self.input_menu_open(), |s| s.bg(rgba(0xffffff24)))
+                        .child(self.keyboard.badge())
+                        .on_click(cx.listener(|d, e: &ClickEvent, w, cx| {
+                            d.dispatch(Action::InputMenu(e.position()), w, cx)
+                        })),
+                )
+            });
         for (i, (symbol, a)) in [
             ("\u{e702}", Panel::Bluetooth),
             ("\u{e839}", Panel::Network),
@@ -430,6 +445,17 @@ impl Desktop {
         .into_iter()
         .enumerate()
         {
+            let opts = &self.layout.experience;
+            let hidden = match a {
+                Panel::Bluetooth => opts.no_bluetooth,
+                Panel::Network => opts.no_network,
+                Panel::Audio => opts.no_audio,
+                Panel::Notices => opts.no_bell,
+                _ => false,
+            };
+            if hidden {
+                continue;
+            }
             let mut control = button()
                 .id(("status", i))
                 .relative()
@@ -455,7 +481,7 @@ impl Desktop {
                         }),
                     );
             }
-            if i == 3 && !self.layout.quiet_badges && !self.notices.is_empty() {
+            if i == 3 && !self.layout.paused() && !self.notices.is_empty() {
                 control = control.child(badge(self.notices.len()).top(px(0.)).right(px(0.)))
             }
             bar = bar.child(control);
@@ -470,18 +496,15 @@ impl Desktop {
             .enumerate()
             {
                 bar = bar.child(
-                    button()
-                        .id(("caption", i))
-                        .size(px(26.))
-                        .hover(move |s| {
-                            s.bg(if i == 2 {
-                                rgb(0xff5f57)
-                            } else {
-                                rgba(0xffffff22)
-                            })
-                        })
-                        .on_click(cx.listener(move |d, _, w, cx| d.dispatch(action.clone(), w, cx)))
-                        .child(glyph(icon, 12., rgb(0xffffff))),
+                    button_with_hover(if i == 2 {
+                        rgb(0xff5f57)
+                    } else {
+                        rgba(0xffffff22)
+                    })
+                    .id(("caption", i))
+                    .size(px(26.))
+                    .on_click(cx.listener(move |d, _, w, cx| d.dispatch(action.clone(), w, cx)))
+                    .child(glyph(icon, 12., rgb(0xffffff))),
                 );
             }
         }
@@ -528,9 +551,27 @@ impl Desktop {
         )
     }
 
+    #[cfg(all(test, feature = "visual-tests"))]
+    pub(crate) fn check_system_tiles(&self) {
+        for icon in [Icon::Folder, Icon::ViewGrid, Icon::Settings] {
+            assert!(
+                self.motion.row.slots.iter().any(|s| s.item.icon == icon
+                    && s.item.path.is_none()
+                    && s.index.is_some()
+                    && s.fraction >= 0.99),
+                "missing built-in Dock tile {icon:?}"
+            );
+        }
+    }
+
     fn dock_items(&self, cx: &App) -> (Vec<DockItem>, usize) {
         let mut items = vec![
-            DockItem::new(self.layout.manager_name(), A::Arke, Icon::Folder, false),
+            DockItem::new(
+                self.layout.manager_name(),
+                A::FileManager,
+                Icon::Folder,
+                false,
+            ),
             DockItem::new(
                 "启动台",
                 A::Panel(if self.panel == Panel::Launch {
@@ -551,19 +592,27 @@ impl Desktop {
         {
             let tasks = self.tasks_for(p);
             let target = self.targets.get(p).unwrap_or(p).to_lowercase();
-            let arke = !self.layout.windows_files && target.ends_with(r"\arke.exe");
+            let is_files = !self.layout.windows_files && shell::is_manager(&target);
             used.insert(target);
             let background = self.background_for(p);
             if let Some(app) = background {
                 used.insert(app.path.to_lowercase());
             }
             used.extend(tasks.iter().map(|t| t.path.to_lowercase()));
-            let open = if arke { A::Arke } else { A::Open(p.clone()) };
+            let open = if is_files {
+                A::FileManager
+            } else {
+                A::Open(p.clone())
+            };
             let action = tasks
                 .first()
                 .map(|t| A::Task(t.clone(), false))
                 .unwrap_or(open);
-            let title = if arke { "Arke".into() } else { shell::label(p) };
+            let title = if is_files {
+                "Arke".into()
+            } else {
+                shell::label(p)
+            };
             items.push(DockItem {
                 status: self.app_status(p, &title, &tasks, background),
                 title,
@@ -580,7 +629,7 @@ impl Desktop {
                 .find(|t| t.matches(path) && !dock_apps::auxiliary(t))
             else {
                 if let Some(app) = self.background_for(path)
-                    && (self.layout.windows_files || !shell::is_arke(&app.path))
+                    && (self.layout.windows_files || !shell::is_manager(&app.path))
                     && used.insert(app.path.to_lowercase())
                 {
                     let title = shell::label(&app.path);
@@ -598,7 +647,7 @@ impl Desktop {
             let manager = if self.layout.windows_files {
                 shell::is_explorer(task)
             } else {
-                shell::is_arke(&path)
+                shell::is_manager(&path)
             };
             if manager {
                 // dock_order is one entry per executable, not per window.
@@ -773,7 +822,8 @@ impl Desktop {
         );
         let ms = self.original.duration.clamp(60, 500) as f32
             * if cursor.is_some() { 1. } else { 35. / 24. };
-        let (mut frame, animating) = self.motion.step(aim, ms, now);
+        let reduced = crate::motion::reduced(cx) || self.attention.reduced();
+        let (mut frame, animating) = self.motion.step(aim, if reduced { 0. } else { ms }, now);
         for (cell, shift) in cells.iter().zip(&mut frame) {
             if cell.icon {
                 shift.extra *= cell.width / size;
@@ -822,7 +872,7 @@ impl Desktop {
         // let a hidden Dock show the message briefly, without raising it
         // underneath an in-progress external file drag.
         let reveal = (self.layout.auto_hide || blocked)
-            && !self.layout.quiet_badges
+            && !self.layout.paused()
             && !self.attention.reduced()
             && row.slots.iter().any(|slot| {
                 slot.index.is_some()
@@ -849,7 +899,8 @@ impl Desktop {
             || reveal
             || cx.has_active_drag()
             || (!self.layout.auto_hide && !blocked);
-        match self.motion.slide.step(hide, force, delay, now) {
+        let slide = self.motion.slide.step(hide, force, delay, now);
+        match self.motion.slide.presentation(slide, reduced) {
             dock_slide::Frame::Rest => {}
             dock_slide::Frame::Animate => w.on_next_frame(|w, _| w.refresh()),
             dock_slide::Frame::Wake(wait) => {
@@ -873,7 +924,7 @@ impl Desktop {
         let mut lift = None;
         if let Some((idx, start)) = self.motion.launch {
             let elapsed = now.saturating_duration_since(start).as_secs_f32() * 1000.;
-            if elapsed < 820. {
+            if elapsed < 820. && !self.layout.experience.no_bounce && !reduced {
                 lift = Some((
                     idx,
                     motion::hop(elapsed) * size * self.original.bounce.clamp(10, 100) as f32 * 0.01,
@@ -1011,7 +1062,7 @@ impl Desktop {
             let pulse = it
                 .status
                 .messenger
-                .filter(|_| !self.layout.quiet_badges && slot.fraction >= 0.85)
+                .filter(|_| !self.layout.paused() && slot.fraction >= 0.85)
                 .and_then(|app| self.attention.dock_pulse(app, now));
             let mut hop = hop;
             if let Some(age) = pulse
@@ -1066,6 +1117,38 @@ impl Desktop {
                 .bottom(px(8. + hop + inset))
                 .size(px(s))
                 .child(art);
+            if let Some(job) = self.inventory.transfer
+                && ((!self.layout.windows_files && matches!(it.action, A::FileManager))
+                    || it
+                        .path
+                        .as_deref()
+                        .is_some_and(|p| shell::is_manager(self.dock_target(p))))
+            {
+                let length = (s * 0.64).max(12.);
+                let amount = job.fraction.map_or(0.28, |v| v as f32 / 1000.);
+                face = face.child(
+                    div()
+                        .absolute()
+                        .bottom(px(1.))
+                        .left(px((s - length) * 0.5 - 2.))
+                        .w(px(length + 4.))
+                        .h(px(7.))
+                        .rounded_full()
+                        .bg(rgba(0x0b101ecc))
+                        .p(px(2.))
+                        .child(
+                            div()
+                                .rounded_full()
+                                .h(px(3.))
+                                .w(px((length * amount).clamp(2., length)))
+                                .bg(if job.paused {
+                                    rgb(0xffb52b)
+                                } else {
+                                    rgb(0x84dbff)
+                                }),
+                        ),
+                )
+            }
             if alerts {
                 let mark = if it.status.alerts == 0 {
                     badges::alert_dot((s * 0.28).clamp(12., 16.))
@@ -1167,18 +1250,21 @@ impl Desktop {
                     }),
                 )
                 .child(face)
-                .when(it.status.running, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .bottom(px(2.))
-                            .left(px(1. + s * 0.5 - 1.7))
-                            .size(px(3.4))
-                            .opacity(slot.fraction)
-                            .rounded_full()
-                            .bg(rgb(0xffffff)),
-                    )
-                });
+                .when(
+                    it.status.running && !self.layout.experience.no_running_dot,
+                    |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .bottom(px(2.))
+                                .left(px(1. + s * 0.5 - 1.7))
+                                .size(px(3.4))
+                                .opacity(slot.fraction)
+                                .rounded_full()
+                                .bg(rgb(0xffffff)),
+                        )
+                    },
+                );
             if let Some(path) = it.path.clone()
                 && self.layout.pinned.contains(&path)
             {
@@ -1369,7 +1455,7 @@ impl Desktop {
                     if self.layout.windows_files {
                         "按回车在文件资源管理器中搜索".to_string()
                     } else if self.search_status.is_empty() {
-                        "由 Arke 执行全盘搜索".to_string()
+                        "在 Arke 中搜索".to_string()
                     } else {
                         self.search_status.clone()
                     }

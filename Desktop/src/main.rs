@@ -1,22 +1,25 @@
 #![windows_subsystem = "windows"]
 mod app_inventory;
 mod art;
+mod backgrounds;
 mod bin_state;
 mod catalog;
 mod connections;
 mod controls;
+mod corners;
 mod desktop;
 mod diagnostics;
 mod display;
 mod dock_apps;
 mod dock_slide;
 mod favorites;
-#[path = "../../Arke/crates/app/src/platform/windows/frame.rs"]
-mod frame;
+mod focus;
+use desktop_kit::chrome as frame;
 mod frost;
 mod glass;
-#[path = "../../MAC-UI/src/background/modules/system/gpu.rs"]
-mod gpu;
+use desktop_kit::gpu;
+mod audio_policy;
+mod experience;
 #[cfg(test)]
 mod icon_checks;
 mod input;
@@ -25,6 +28,7 @@ mod island;
 mod launch;
 mod layout;
 mod legacy;
+mod menu_host;
 mod motion;
 mod native;
 mod night;
@@ -35,6 +39,7 @@ mod power;
 mod preferences;
 mod previews;
 mod profile;
+mod quick_look;
 mod redraw;
 #[cfg(test)]
 mod render_stress;
@@ -45,32 +50,23 @@ mod shell;
 mod stacks;
 mod startup;
 mod system;
+#[cfg(test)]
+mod test_input;
 mod tray;
 mod widget_data;
 mod widgets;
 mod wireless;
 mod workspace;
-#[cfg(test)]
-mod modules {
-    pub mod system_settings {
-        pub mod nightlight {
-            pub(crate) use crate::night::bond;
-        }
-    }
-}
-#[allow(dead_code)]
-#[path = "../../MAC-UI/src/background/windows_api/undocumented/audio_policy_config.rs"]
-mod audio_policy;
 
-use arke_ui::{
+use art::*;
+use catalog::Entry;
+use controls::{Hardware, Page, Toggle};
+use desktop_kit::{
     assets::{Assets, Icon},
     components::{Button, ButtonVariant, Switch},
     text_input::{self, InputEvent, TextInput},
     theme,
 };
-use art::*;
-use catalog::Entry;
-use controls::{Hardware, Page, Toggle};
 use gpui::{prelude::*, *};
 use layout::Layout;
 use redraw::Redraw;
@@ -122,7 +118,7 @@ struct Desktop {
     wallpaper: Picture,
     wallpaper_load: workspace::WallpaperLoad,
     mac: Picture,
-    arke: Picture,
+    manager_icon: Picture,
     grid: Picture,
     folder_icon: Picture,
     trash: [Picture; 2],
@@ -147,7 +143,7 @@ struct Desktop {
     background: Vec<dock_apps::Background>,
     loading_background: bool,
     icons: IconCache,
-    bundled_arke: Option<PathBuf>,
+    bundled_manager: Option<PathBuf>,
     targets: HashMap<String, String>,
     queue: art::Queue,
     images: art::ResultQueue,
@@ -172,6 +168,7 @@ struct Desktop {
     backup: Option<Vec<String>>,
     pending_box: Option<String>,
     hovered: Option<(String, f32)>,
+    file_keys: FocusHandle,
     selection: selection::State,
     move_card: Option<desktop::Move>,
     dragging: Option<(String, Point<Pixels>, [f32; 2])>,
@@ -197,6 +194,8 @@ struct Desktop {
     tray_reloading: bool,
     attention: tray::Attention,
     maximized_notices: HashMap<isize, Task<()>>,
+    island_messages: HashMap<isize, native::IslandMessage>,
+    demo_generation: u32,
     tray_press: Option<tray::Press>,
     tray_context: Option<Task<()>>,
     loading_tray: bool,
@@ -206,6 +205,7 @@ struct Desktop {
     hits: Vec<Entry>,
     search_status: String,
     search_generation: u64,
+    search_control: shell::SearchControl,
     modes: Vec<display::Mode>,
     chosen: Option<display::Mode>,
     trial: Option<display::Trial>,
@@ -291,6 +291,10 @@ impl Desktop {
         let icon_paths = std::mem::take(&mut original.icons);
         theme::set_dark(layout.dark.unwrap_or_else(system::dark));
         theme::set_accent(Some(layout.accent.unwrap_or(controls::DEFAULT_ACCENT)));
+        layout.album.clean();
+        layout.focus_tick(focus::Sample::now());
+        layout.experience.apply();
+        let clock = layout.experience.clock();
         glass::set_tint(layout.glass_tint);
         glass::refresh_accessibility();
         cx.observe_window_activation(window, |d, w, cx| {
@@ -377,34 +381,37 @@ impl Desktop {
         .detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        cx.subscribe_in(
-            &search,
-            window,
-            |this, _, ev: &InputEvent, window, cx| match ev {
-                InputEvent::Changed => {
-                    if this.panel == Panel::City {
-                        this.widgets.reset_search();
+        // The model is also rendered by every board, menu and Dock. An
+        // entity-scoped callback follows whichever surface drew it last.
+        // Input must retain the overlay's window, including for IME confirm.
+        let owner = cx.weak_entity();
+        window
+            .subscribe(&search, cx, move |_, ev: &InputEvent, window, cx| {
+                let _ = owner.update(cx, |this, cx| match ev {
+                    InputEvent::Changed => {
+                        if this.panel == Panel::City {
+                            this.widgets.reset_search();
+                        }
+                        if this.panel == Panel::Launch {
+                            this.reset_launch_input(cx);
+                        } else {
+                            this.launch_page = 0;
+                            this.selected = 0;
+                        }
+                        this.input_error = None;
+                        if this.panel == Panel::Search {
+                            this.preview_search(cx);
+                        }
+                        // The field and its results belong to the overlay.
+                        // Notifying the whole model here invalidates every
+                        // monitor's wallpaper, status bar and Dock per character.
+                        window.refresh();
                     }
-                    if this.panel == Panel::Launch {
-                        this.reset_launch_input(cx);
-                    } else {
-                        this.launch_page = 0;
-                        this.selected = 0;
-                    }
-                    this.input_error = None;
-                    if this.panel == Panel::Search {
-                        this.preview_search(cx);
-                    }
-                    // The field and its results belong to the overlay.
-                    // Notifying the whole model here invalidates every
-                    // monitor's wallpaper, status bar and Dock per character.
-                    window.refresh();
-                }
-                InputEvent::Confirm => this.confirm(window, cx),
-                InputEvent::Cancel => this.back(window, cx),
-            },
-        )
-        .detach();
+                    InputEvent::Confirm => this.confirm(window, cx),
+                    InputEvent::Cancel => this.back(window, cx),
+                });
+            })
+            .detach();
         let (queue, images) = art::Queue::start(icon_paths);
         let preview_wallpaper = preview && !std::env::args().any(|a| a == "--backdrop");
         let mut this = Self {
@@ -446,7 +453,7 @@ impl Desktop {
                 .unwrap(),
             ],
             bin: Default::default(),
-            arke: art::vector(include_bytes!(
+            manager_icon: art::vector(include_bytes!(
                 "../../Arke-Tahoe-Glass/Arke/crates/app/assets/brand/arke.svg"
             )),
             focus,
@@ -465,7 +472,7 @@ impl Desktop {
             background: Vec::new(),
             loading_background: false,
             icons: IconCache::default(),
-            bundled_arke: shell::arke(),
+            bundled_manager: shell::manager_exe(),
             targets: HashMap::new(),
             queue,
             images,
@@ -473,7 +480,7 @@ impl Desktop {
             menu: None,
             exporting_logs: false,
             log_status: None,
-            clock: system::time(),
+            clock,
             island: island::State::default(),
             power_choice: None,
             power_modes: power::Modes::default(),
@@ -489,6 +496,7 @@ impl Desktop {
             backup: None,
             pending_box: None,
             hovered: None,
+            file_keys: cx.focus_handle(),
             selection: selection::State::default(),
             move_card: None,
             dragging: None,
@@ -514,6 +522,8 @@ impl Desktop {
             tray_reloading: false,
             attention: Default::default(),
             maximized_notices: HashMap::new(),
+            island_messages: HashMap::new(),
+            demo_generation: 0,
             tray_press: None,
             tray_context: None,
             loading_tray: false,
@@ -524,6 +534,7 @@ impl Desktop {
             hits: Vec::new(),
             search_status: String::new(),
             search_generation: 0,
+            search_control: Default::default(),
             modes: vec![],
             chosen: None,
             trial: None,
@@ -611,10 +622,10 @@ impl Desktop {
                             cx.emit(Redraw::Menu);
                         }
                         let attention = d.attention.tick();
-                        if (attention.changed || attention.dock_settled) && !d.layout.quiet_badges {
+                        if (attention.changed || attention.dock_settled) && !d.layout.paused() {
                             cx.emit(Redraw::Dock(None));
                         }
-                        if attention.changed && !d.layout.quiet_badges {
+                        if attention.changed && !d.layout.paused() {
                             cx.emit(Redraw::Menu);
                             if matches!(d.panel, Panel::Tray | Panel::TrayManager) {
                                 cx.emit(Redraw::Overlay);
@@ -623,6 +634,7 @@ impl Desktop {
                         if d.tick_lyrics() {
                             d.refresh_media(cx);
                         }
+                        if ticks.is_multiple_of(2){d.check_transfers(cx)}
                         let sliding = d.dragging_slider.active();
                         let display_event = !sliding && native::display_changed();
                         let fallback = d.events.is_none() || !geometry.reliable();
@@ -639,6 +651,9 @@ impl Desktop {
                         // A single trailing check catches transitions completed after the
                         // event. No task enumeration or fullscreen scan on idle ticks.
                         d.check_modes(false, moved, cx);
+                        if !d.island_messages.is_empty() {
+                            d.prune_island_messages(now, cx);
+                        }
                         if let Some(event) = attention.announcement {
                             d.announce_maximized(event, cx);
                         }
@@ -662,6 +677,11 @@ impl Desktop {
                         }
                         d.check_island_hover(cx);
                         if ticks.is_multiple_of(5) {
+                            if (d.layout.focus.enabled || d.layout.focus.until.is_some())
+                                && d.layout.focus_tick(focus::Sample::now()) {
+                                d.focus_changed(cx);
+                            }
+                            d.rotate_background(now,cx);
                             changed |= d.update_island(cx);
                             if d.details.tick_clock() {
                                 cx.emit(Redraw::Settings);
@@ -677,17 +697,19 @@ impl Desktop {
                                 d.refresh_bin(cx);
                             }
                         }
-                        if ticks.is_multiple_of(10) && !sliding {
-                            let now = system::time();
+                        if (d.layout.experience.seconds || ticks.is_multiple_of(5)) && !sliding {
+                            let now = d.layout.experience.clock();
                             if d.clock != now {
                                 d.clock = now;
-                                cx.emit(Redraw::Menu);
+                                cx.emit(Redraw::Island);
+                                if d.visible_settings_page(cx)==Some(Page::MenuBar){cx.emit(Redraw::Settings);}
                             }
-                            if matches!(d.panel, Panel::Quick | Panel::Audio)
-                                || d.visible_settings_page(cx) == Some(Page::Sound)
-                            {
-                                d.refresh_audio(false,cx);
-                            }
+                        }
+                        if ticks.is_multiple_of(10) && !sliding
+                            && (matches!(d.panel, Panel::Quick | Panel::Audio)
+                                || d.visible_settings_page(cx) == Some(Page::Sound))
+                        {
+                            d.refresh_audio(false,cx);
                         }
                         if (d.attention.notifications_changed()
                             || ticks.is_multiple_of(if d.panel == Panel::Notices {
@@ -902,7 +924,7 @@ impl Desktop {
         let plain = path.starts_with("plain:");
         // A temporary tile should not block rendering to stat a network path.
         let (symbol, color) = if !plain
-            && !desktop_app_icons::is_app(path)
+            && !desktop_kit::application::is_app(path)
             && Path::new(path).extension().is_none()
         {
             (Icon::Folder, 0x128cef)
@@ -1000,6 +1022,7 @@ impl Desktop {
             self.favorites = self.layout.launch_personal;
             self.launch = launch::State::default();
         }
+        self.search_control.cancel();
         self.search_generation += 1;
         self.hits.clear();
         self.search_status.clear();
@@ -1026,7 +1049,7 @@ impl Desktop {
             Panel::Folder => "在此文件夹中搜索",
             Panel::NewBox => "输入整理盒名称",
             Panel::Search if self.layout.windows_files => "在文件资源管理器中搜索",
-            Panel::Search => "用 Arke 搜索电脑中的文件",
+            Panel::Search => "搜索电脑中的文件",
             Panel::Launch => "",
             _ => "搜索设置",
         };
@@ -1209,7 +1232,7 @@ impl Desktop {
         match self.panel {
             Panel::Search => {
                 if q.is_empty() {
-                    self.dispatch(Action::Arke, w, cx)
+                    self.dispatch(Action::FileManager, w, cx)
                 } else {
                     self.dispatch(Action::Search(q), w, cx)
                 }
@@ -1283,7 +1306,10 @@ impl Desktop {
         self.sync_monitor(cx);
     }
     fn preview_search(&mut self, cx: &mut Context<Self>) {
+        self.search_control.cancel();
         self.search_generation += 1;
+        self.search_control = Default::default();
+        let control = self.search_control.clone();
         let sequence = self.search_generation;
         self.hits.clear();
         self.search_status.clear();
@@ -1303,15 +1329,17 @@ impl Desktop {
                 return;
             }
             let result = cx
-                .background_spawn(async move { shell::find(&query) })
+                .background_spawn(async move { shell::find(&query, &control) })
                 .await;
             let _ = weak.update(cx, |d, cx| {
                 if d.search_generation != sequence {
                     return;
                 }
                 match result {
-                    Ok(items) => {
-                        d.search_status = if items.is_empty() {
+                    Ok((items, incomplete)) => {
+                        d.search_status = if items.is_empty() && incomplete {
+                            "按回车在 Arke 中继续搜索".into()
+                        } else if items.is_empty() {
                             "没有找到匹配的文件".into()
                         } else {
                             "按回车在 Arke 中查看全部结果".into()
@@ -1356,6 +1384,9 @@ impl Desktop {
 
 fn main() {
     let args = std::env::args().collect::<Vec<_>>();
+    if args.get(1).is_some_and(|a| a == menu_host::HOST) {
+        std::process::exit(menu_host::host())
+    }
     if args.get(1).is_some_and(|a| a == "--export-logs") {
         diagnostics::export_cli(args.iter().any(|a| a == "--no-open"));
         return;
@@ -1435,7 +1466,7 @@ fn main() {
                     appears_transparent: true,
                     ..Default::default()
                 }),
-                window_decorations: preview.then_some(arke_ui::chrome::DECORATIONS),
+                window_decorations: preview.then_some(desktop_kit::chrome::DECORATIONS),
                 window_min_size: preview.then_some(size(px(840.), px(550.))),
                 is_resizable: preview,
                 is_minimizable: preview,

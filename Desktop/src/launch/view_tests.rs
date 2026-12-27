@@ -48,8 +48,10 @@ fn personal_and_all_apps_views_are_independent() {
     let all_folder = "folder:local-1";
     let apps = [app("Personal", personal_app), app("All", all_app)];
 
-    let mut layout = Layout::default();
-    layout.favorites = vec![personal_folder.to_owned()];
+    let mut layout = Layout {
+        favorites: vec![personal_folder.to_owned()],
+        ..Layout::default()
+    };
     layout.launch_order = vec![all_folder.to_owned()];
     layout.launch_folders.insert(
         personal_folder.to_owned(),
@@ -75,8 +77,10 @@ fn legacy_start_folder_is_ignored_and_its_installed_apps_stay_at_root() {
     let legacy_folder = "folder:start-folder:sh";
     let apps = [app("Installed", installed_app)];
 
-    let mut layout = Layout::default();
-    layout.launch_order = vec![legacy_folder.to_owned()];
+    let mut layout = Layout {
+        launch_order: vec![legacy_folder.to_owned()],
+        ..Layout::default()
+    };
     layout.launch_folders.insert(
         legacy_folder.to_owned(),
         folder("旧开始菜单文件夹", &[installed_app]),
@@ -94,16 +98,20 @@ fn all_apps_order_is_case_insensitive_and_deduplicated() {
     let beta = r"C:\Apps\Beta.lnk";
     let apps = [app("Alpha", alpha), app("Beta", beta)];
 
-    let mut canonical = Layout::default();
-    canonical.launch_order = vec![beta.to_owned(), alpha.to_owned()];
+    let canonical = Layout {
+        launch_order: vec![beta.to_owned(), alpha.to_owned()],
+        ..Layout::default()
+    };
 
-    let mut varied_case = Layout::default();
-    varied_case.launch_order = vec![
-        beta.to_ascii_uppercase(),
-        beta.to_owned(),
-        alpha.to_ascii_uppercase(),
-        alpha.to_owned(),
-    ];
+    let varied_case = Layout {
+        launch_order: vec![
+            beta.to_ascii_uppercase(),
+            beta.to_owned(),
+            alpha.to_ascii_uppercase(),
+            alpha.to_owned(),
+        ],
+        ..Layout::default()
+    };
 
     let expected = vec![beta.to_owned(), alpha.to_owned()];
     assert_eq!(canonical.visible_order(&apps, false), expected);
@@ -117,8 +125,10 @@ fn local_group_keeps_its_position_when_a_later_scan_finds_an_app() {
     let last = r"C:\Apps\Last.lnk";
     let discovered_later = r"C:\Apps\Later.lnk";
     let group_key = "folder:local-0";
-    let mut layout = Layout::default();
-    layout.launch_order = vec![first.to_owned(), group_key.to_owned(), last.to_owned()];
+    let mut layout = Layout {
+        launch_order: vec![first.to_owned(), group_key.to_owned(), last.to_owned()],
+        ..Layout::default()
+    };
     layout
         .launch_folders
         .insert(group_key.to_owned(), folder("My group", &[grouped]));
@@ -156,8 +166,10 @@ fn launch_personal_is_serialized_and_legacy_config_defaults_to_false() {
     let legacy: Layout = serde_json::from_str(r#"{"favorites":[]}"#).unwrap();
     assert!(!legacy.launch_personal);
 
-    let mut layout = Layout::default();
-    layout.launch_personal = true;
+    let layout = Layout {
+        launch_personal: true,
+        ..Layout::default()
+    };
     let serialized = serde_json::to_string(&layout).unwrap();
     let restored: Layout = serde_json::from_str(&serialized).unwrap();
 

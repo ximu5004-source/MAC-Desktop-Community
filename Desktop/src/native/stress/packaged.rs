@@ -1,4 +1,5 @@
 //! Exercise the unmodified packaged binary on the worker's non-input desktop.
+mod components;
 use super::{Duration, Instant, isolated, test_desktop};
 use std::{path::PathBuf, process::Command, thread::sleep};
 use windows::{
@@ -13,6 +14,7 @@ use windows::{
 struct Preview {
     pid: u32,
     window: HWND,
+    allow_hidden: bool,
 }
 
 unsafe extern "system" fn find(h: HWND, data: LPARAM) -> BOOL {
@@ -22,7 +24,7 @@ unsafe extern "system" fn find(h: HWND, data: LPARAM) -> BOOL {
         GetWindowThreadProcessId(h, Some(&mut pid));
         let mut rect = RECT::default();
         if pid == child.pid
-            && IsWindowVisible(h).as_bool()
+            && (child.allow_hidden || IsWindowVisible(h).as_bool())
             && GetClientRect(h, &mut rect).is_ok()
             && rect.right >= 600
             && rect.bottom >= 360
@@ -62,15 +64,16 @@ fn packaged_preview_windows() {
         for panel in ["--launchpad", "--quick", "--settings"] {
             let dir = profile.join(&panel[2..]);
             let started = Instant::now();
-            let mut child = Command::new(&exe)
+            let mut command = Command::new(&exe);
+            command
                 .current_dir(exe.parent().unwrap())
                 .env("MAC_DESKTOP_PROFILE", &dir)
-                .args(["--preview", "--keep-taskbar", panel])
-                .spawn()
-                .unwrap();
+                .args(["--preview", "--preserve-explorer", "--keep-taskbar", panel]);
+            let mut child = command.spawn().unwrap();
             let mut preview = Preview {
                 pid: child.id(),
                 window: HWND::default(),
+                allow_hidden: false,
             };
             let mut ready = None;
             while started.elapsed() < Duration::from_secs(12) {
@@ -122,5 +125,6 @@ fn packaged_preview_windows() {
                 close.elapsed().as_millis()
             );
         }
+        components::verify(&exe, &profile);
     });
 }

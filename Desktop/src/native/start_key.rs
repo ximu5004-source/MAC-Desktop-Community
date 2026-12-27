@@ -529,7 +529,7 @@ mod tests {
         use super::{Layout, win_routes};
         let mut l: Layout = serde_json::from_str(r#"{"close_explorer_on_start":true}"#).unwrap();
         assert_eq!(l.manager_name(), "Arke");
-        assert_eq!(l.monitor_target(), crate::shell::ARGUS);
+        assert_eq!(l.monitor_target(), crate::shell::ACTIVITY);
         for native_files in [true, false] {
             for native_tasks in [true, false] {
                 l.windows_files = native_files;

@@ -32,6 +32,17 @@ impl Slide {
         self.transition = None;
         self.pending = None;
     }
+    // Accessibility removes travel but retains the intentional edge delay.
+    pub fn presentation(&mut self, frame: Frame, reduced: bool) -> Frame {
+        if reduced
+            && frame == Frame::Animate
+            && let Some((_, _, goal)) = self.transition.take()
+        {
+            self.offset = goal;
+            return Frame::Rest;
+        }
+        frame
+    }
     fn sample(&mut self, now: Instant) {
         let Some((start, from, to)) = self.transition else {
             return;
@@ -93,6 +104,22 @@ impl Slide {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reduced_motion_retains_the_edge_delay_without_sliding() {
+        let t = Instant::now();
+        let mut slide = Slide::default();
+        let mut frame = slide.step(true, false, 480, t);
+        frame = slide.presentation(frame, true);
+        assert!(matches!(frame,Frame::Wake(d) if d==Duration::from_millis(480)));
+        assert_eq!(slide.offset, 0.);
+        let frame = slide.step(true, false, 480, t + Duration::from_millis(480));
+        assert!(slide.presentation(frame, true) == Frame::Rest);
+        assert_eq!(slide.offset, 1.);
+        let frame = slide.step(false, true, 480, t + Duration::from_millis(500));
+        assert!(slide.presentation(frame, true) == Frame::Rest);
+        assert_eq!(slide.offset, 0.);
+    }
+
     #[test]
     fn maximize_starts_sliding_immediately_but_edge_reveals_keep_their_delay() {
         let mut slide = Slide::default();

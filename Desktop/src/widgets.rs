@@ -1,5 +1,19 @@
 use super::*;
 mod appearance;
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum Style {
+    #[default]
+    Automatic,
+    Color,
+    Glass,
+}
+impl Style {
+    pub const CHOICES: [(Self, &'static str); 3] = [
+        (Self::Automatic, "自动"),
+        (Self::Color, "全彩"),
+        (Self::Glass, "玻璃"),
+    ];
+}
 mod expanded;
 use appearance::Tint;
 mod cards;
@@ -61,6 +75,9 @@ impl Desktop {
         }
         let enabled = !widgets[kind].as_bool().unwrap_or(false);
         widgets[kind] = json!(enabled);
+        if enabled {
+            self.layout.experience.hide_widgets = false
+        }
         if enabled && kind == "weather" {
             self.refresh_weather(false, cx)
         }
@@ -117,7 +134,7 @@ impl Desktop {
     }
     pub fn refresh_weather(&mut self, force: bool, cx: &mut Context<Self>) {
         let data = &self.layout.organizer.widgets;
-        if self.widgets.updating || data["weather"] != true {
+        if self.widgets.updating || data["weather"] != true || self.layout.experience.hide_widgets {
             return;
         }
         let (Some(lat), Some(lon)) = (data["lat"].as_f64(), data["lon"].as_f64()) else {
@@ -241,7 +258,9 @@ impl Desktop {
             .fold(0., f32::max)
     }
     pub fn tick_widget_clock(&mut self) -> bool {
-        if self.layout.organizer.widgets["clock"] != true && self.panel != Panel::Widgets {
+        if (self.layout.organizer.widgets["clock"] != true || self.layout.experience.hide_widgets)
+            && self.panel != Panel::Widgets
+        {
             return false;
         }
         let second = stamp();
@@ -260,6 +279,9 @@ impl Desktop {
         data["wide"][kind] = json!(wide);
         self.save();
         cx.notify();
+    }
+    pub(crate) fn widget_wide(&self, kind: &str) -> bool {
+        placement::wide(&self.layout.organizer.widgets, kind)
     }
     fn widget_menu(&mut self, kind: &'static str, p: Point<Pixels>, cx: &mut Context<Self>) {
         let wide = placement::wide(&self.layout.organizer.widgets, kind);
@@ -293,7 +315,9 @@ impl Desktop {
         cx.notify()
     }
     fn widget_content(&self, kind: &str, wide: bool, preview: bool, cx: &Context<Self>) -> Div {
-        let tint = self.widgets.tint(preview);
+        let tint = self
+            .widgets
+            .tint(preview, self.layout.experience.widget_style);
         match kind {
             "calendar" => cards::month_card(wide, tint),
             "clock" => cards::clock_card(wide, tint),

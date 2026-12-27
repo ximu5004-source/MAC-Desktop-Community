@@ -10,22 +10,13 @@ use std::{
 use windows::{
     Win32::{
         Foundation::*,
-        Graphics::{Dwm::*, Gdi::*},
+        Graphics::Dwm::*,
         System::{Com::*, Threading::*},
         UI::{Shell::*, WindowsAndMessaging::*},
     },
     core::{BOOL, GUID, HSTRING, PCWSTR, PWSTR, w},
 };
 
-pub(crate) struct WindowRef(HWND);
-impl WindowRef {
-    pub(crate) fn raw(self) -> isize {
-        self.0.0 as isize
-    }
-}
-pub(crate) fn window_ref(window: &gpui::Window) -> Option<WindowRef> {
-    hwnd(window).map(WindowRef)
-}
 pub fn hwnd(window: &gpui::Window) -> Option<HWND> {
     let RawWindowHandle::Win32(h) = HasWindowHandle::window_handle(window).ok()?.as_raw() else {
         return None;
@@ -120,7 +111,8 @@ pub fn entries(dir: &Path) -> Vec<Entry> {
 }
 pub fn special_name(p: &str) -> Option<String> {
     unsafe {
-        let obj: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(p), None).ok()?;
+        let obj: IShellItem =
+            SHCreateItemFromParsingName(&desktop_kit::shell::parsing_name(p), None).ok()?;
         let name = obj.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?;
         let text = name.to_string().ok();
         CoTaskMemFree(Some(name.0.cast()));
@@ -170,11 +162,16 @@ pub(crate) struct Applications {
 /// the installed-app filter, which also removes duplicate executable targets.
 pub(crate) fn applications() -> Applications {
     let mut entries = crate::catalog::discover();
-    if let Some(exe) = argus() {
-        entries.push(Entry {
-            name: "活动监视器 · Argus".into(),
-            path: exe.to_string_lossy().into_owned(),
-        });
+    for (name, tool) in [
+        ("Argus 活动监视器", activity_exe()),
+        ("Arke 文件管理器", manager_exe()),
+    ] {
+        if let Some(exe) = tool {
+            entries.push(Entry {
+                name: name.into(),
+                path: exe.to_string_lossy().into_owned(),
+            });
+        }
     }
     let mut aliases = std::collections::HashMap::new();
     let mut names: std::collections::HashSet<_> =
@@ -231,42 +228,11 @@ pub(crate) fn applications() -> Applications {
     entries.sort_by_cached_key(|e| e.name.to_lowercase());
     Applications { entries, aliases }
 }
-pub fn find(query: &str) -> Result<Vec<Entry>, String> {
-    if windows_files() {
-        return Ok(Vec::new());
-    }
-    use std::{io::Write, os::windows::process::CommandExt, process::Stdio};
-    let mut cmd = Command::new(arke().ok_or("Arke 未安装")?);
-    let mut child = cmd
-        .args(["--api", "-"])
-        .creation_flags(0x08000000)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    let req = serde_json::json!({"v":1,"cmd":"search","query":query,"limit":6});
-    if let Some(mut writer) = child.stdin.take() {
-        let _ = writer.write_all(req.to_string().as_bytes());
-    }
-    let r = child.wait_with_output().map_err(|e| e.to_string())?;
-    let reply: serde_json::Value = serde_json::from_slice(&r.stdout).map_err(|e| e.to_string())?;
-    let items = reply["hits"].as_array().ok_or("Arke 索引当前不可用")?;
-    Ok(items
-        .iter()
-        .filter_map(|v| {
-            let path = v["path"].as_str()?;
-            if !Path::new(path).is_absolute() {
-                return None;
-            }
-            Some(Entry {
-                name: label(path),
-                path: path.into(),
-            })
-        })
-        .collect())
-}
-pub const ARGUS: &str = "macdesktop:argus";
+mod arke;
+#[cfg(test)]
+pub(crate) use arke::request_at;
+pub(crate) use arke::{SearchControl, file_preferences, find};
+pub const ACTIVITY: &str = "macdesktop:argus";
 
 // Shell operations also run on COM workers without access to the GPUI entity.
 // Publish the two preferences together, before dispatching any new work.
@@ -282,35 +248,23 @@ pub(crate) fn windows_tasks() -> bool {
     WINDOWS_TOOLS.load(std::sync::atomic::Ordering::Relaxed) & 2 != 0
 }
 
-fn argus() -> Option<PathBuf> {
-    let here = std::env::current_exe().ok()?.parent()?.to_path_buf();
-    let exe = here.join("argus.exe");
-    if exe.is_file() {
-        return Some(exe);
-    }
-    // Only a local Cargo build may look outside its own program directory.
-    let target = here.parent()?;
-    if target.file_name()? != "target" {
-        return None;
-    }
-    let root = target.parent()?.parent()?;
-    let candidate = root.join(r"build-argus\quick\argus.exe");
-    candidate.is_file().then_some(candidate)
+/// Resolve tools beside the desktop executable. Never search a user's
+/// current directory or PATH for a similarly named program.
+fn bundled(name: &str) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?.parent()?.join(name);
+    exe.is_file().then_some(exe)
 }
-
-pub fn arke() -> Option<PathBuf> {
-    let here = std::env::current_exe().ok()?.parent()?.to_path_buf();
-    [
-        here.join("arke.exe"),
-        here.join(r"..\..\..\build-arke\release-fast\arke.exe"),
-    ]
-    .into_iter()
-    .find(|p| p.is_file())
+pub fn activity_exe() -> Option<PathBuf> {
+    bundled("argus.exe")
 }
-fn arke_window(exe: &Path) -> Command {
-    // Keep desktop windows in the bundled build even if another Arke is resident.
+pub fn manager_exe() -> Option<PathBuf> {
+    bundled("arke.exe")
+}
+fn manager_window(exe: &Path) -> Command {
     let mut cmd = Command::new(exe);
-    cmd.arg("--no-resident");
+    if let Some(dir) = exe.parent() {
+        cmd.current_dir(dir);
+    }
     cmd
 }
 fn explorer_target(path: Option<&str>, query: Option<&str>) -> String {
@@ -328,18 +282,18 @@ pub fn file_manager(path: Option<&str>, query: Option<&str>) -> Result<(), Strin
     if windows_files() {
         return execute_native(&explorer_target(path, query), 0);
     }
-    let exe = arke().ok_or_else(|| {
-        crate::diagnostics::error("arke.launch", "missing_executable");
-        "未找到 Arke，请将 arke.exe 放在桌面程序旁。"
+    let exe = manager_exe().ok_or_else(|| {
+        crate::diagnostics::error("files.launch", "missing_executable");
+        "未找到Arke，请将 arke.exe 放在桌面程序旁。"
     })?;
-    let mut cmd = arke_window(&exe);
+    let mut cmd = manager_window(&exe);
     if let Some(q) = query {
         cmd.arg("--search").arg(q);
     } else if let Some(p) = path {
         cmd.arg(p);
     }
     cmd.spawn().map(|_| ()).map_err(|e| {
-        crate::diagnostics::io_error("arke.launch", &e);
+        crate::diagnostics::io_error("files.launch", &e);
         e.to_string()
     })
 }
@@ -360,7 +314,7 @@ pub fn is_recycle_bin(path: &str) -> bool {
         .is_some_and(|id| id.eq_ignore_ascii_case(BIN_ID))
 }
 
-pub fn is_arke(path: &str) -> bool {
+pub fn is_manager(path: &str) -> bool {
     Path::new(path)
         .file_name()
         .is_some_and(|name| name.eq_ignore_ascii_case("arke.exe"))
@@ -410,27 +364,60 @@ pub(crate) fn open_on_worker(path: &str) -> Result<(), String> {
     );
     result
 }
-fn open_with_mask(path: &str, mask: u32) -> Result<(), String> {
-    if path == ARGUS {
+#[derive(Clone, Copy)]
+pub(crate) enum ActivityView {
+    Resume,
+    Tasks,
+    Performance,
+    Services,
+    Startup,
+    Network,
+    History,
+    Widgets,
+    Preferences,
+}
+impl ActivityView {
+    fn page(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Resume => return None,
+            Self::Tasks => "processes",
+            Self::Performance => "performance",
+            Self::Services => "services",
+            Self::Startup => "startup",
+            Self::Network => "network",
+            Self::History => "history",
+            Self::Widgets => "components",
+            Self::Preferences => "settings",
+        })
+    }
+    pub(crate) fn open(self, mask: u32) -> Result<(), String> {
         if windows_tasks() {
             return execute_native("taskmgr.exe", mask);
         }
-        let exe = argus().ok_or("没有找到随桌面提供的 argus.exe，请检查安装目录。")?;
+        let exe = activity_exe().ok_or("没有找到随桌面提供的 argus.exe，请检查安装目录。")?;
         let mut cmd = Command::new(&exe);
+        if let Some(page) = self.page() {
+            cmd.arg("--page").arg(page);
+        }
         if let Some(parent) = exe.parent() {
             cmd.current_dir(parent);
         }
-        return cmd.spawn().map(|_| ()).map_err(|e| {
-            crate::diagnostics::io_error("argus.launch", &e);
-            format!("无法打开活动监视器，{e}")
-        });
+        cmd.spawn().map(|_| ()).map_err(|e| {
+            crate::diagnostics::io_error("activity.launch", &e);
+            format!("无法打开 Argus，{e}")
+        })
+    }
+}
+fn open_with_mask(path: &str, mask: u32) -> Result<(), String> {
+    if path == ACTIVITY || path == "macdesktop:activity" {
+        return ActivityView::Resume.open(mask);
     }
     let current = current_system_shortcut(path)
         .or_else(|| packaged::installed(path).map(|app| app.entry.unwrap_or(app.file)));
     let path = current.as_deref().unwrap_or(path);
     if windows_files() {
         // Let Windows preserve shortcut arguments and the user's explicit
-        // choice to launch an application, including a separate Arke install.
+        // choice to launch a different file manager.
         return execute_native(
             if is_recycle_bin(path) {
                 RECYCLE_BIN
@@ -447,11 +434,10 @@ fn open_with_mask(path: &str, mask: u32) -> Result<(), String> {
         || link
             .as_ref()
             .is_some_and(|(target, args)| !args && system_explorer(target))
-        || is_arke(path)
-        || (Path::new(path)
-            .file_name()
-            .is_some_and(|n| n.eq_ignore_ascii_case("Arke.lnk"))
-            && link.as_ref().is_some_and(|(target, _)| is_arke(target)))
+        || is_manager(path)
+        || link
+            .as_ref()
+            .is_some_and(|(target, has_args)| !has_args && is_manager(target))
     {
         return file_manager(None, None);
     }
@@ -485,8 +471,8 @@ fn execute_native(path: &str, mask: u32) -> Result<(), String> {
 pub fn properties(path: &str) -> Result<(), String> {
     if !windows_files()
         && Path::new(path).is_absolute()
-        && let Some(exe) = arke()
-        && arke_window(&exe)
+        && let Some(exe) = manager_exe()
+        && manager_window(&exe)
             .arg("--properties")
             .arg(path)
             .spawn()
@@ -510,15 +496,21 @@ pub fn reveal(path: &str) -> Result<(), String> {
         // An absolute PIDL with no children selects this item in its parent.
         unsafe {
             let mut pidl = std::ptr::null_mut();
-            SHParseDisplayName(&HSTRING::from(file), None, &mut pidl, 0, None)
-                .map_err(|e| format!("无法定位文件，{e}"))?;
+            SHParseDisplayName(
+                &desktop_kit::shell::parsing_name(file),
+                None,
+                &mut pidl,
+                0,
+                None,
+            )
+            .map_err(|e| format!("无法定位文件，{e}"))?;
             let result = SHOpenFolderAndSelectItems(pidl, None, 0);
             CoTaskMemFree(Some(pidl.cast()));
             return result.map_err(|e| format!("无法打开文件所在位置，{e}"));
         }
     }
-    let exe = arke().ok_or("未找到 Arke，请将 arke.exe 放在桌面程序旁。")?;
-    arke_window(&exe)
+    let exe = manager_exe().ok_or("未找到Arke，请将 arke.exe 放在桌面程序旁。")?;
+    manager_window(&exe)
         .arg("--select")
         .arg(path)
         .spawn()
@@ -526,8 +518,15 @@ pub fn reveal(path: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 pub fn windows_properties(path: &str) -> Result<(), String> {
-    if unsafe { SHObjectProperties(None, SHOP_FILEPATH, &HSTRING::from(path), PCWSTR::null()) }
-        .as_bool()
+    if unsafe {
+        SHObjectProperties(
+            None,
+            SHOP_FILEPATH,
+            &desktop_kit::shell::parsing_name(path),
+            PCWSTR::null(),
+        )
+    }
+    .as_bool()
     {
         Ok(())
     } else {
@@ -1063,76 +1062,32 @@ pub fn thumbnail(path: &str) -> Option<Arc<gpui::RenderImage>> {
     ) {
         return None;
     }
-    shell_picture(path, SIIGBF_THUMBNAILONLY)
+    desktop_kit::picture::load(path, 64, desktop_kit::picture::Kind::Thumbnail)
 }
 pub fn icon(path: &str) -> Option<Arc<gpui::RenderImage>> {
-    shell_picture(path, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)
-}
-fn shell_picture(path: &str, flags: SIIGBF) -> Option<Arc<gpui::RenderImage>> {
-    unsafe {
-        let factory: IShellItemImageFactory =
-            SHCreateItemFromParsingName(&HSTRING::from(path), None).ok()?;
-        let bitmap = factory.GetImage(SIZE { cx: 64, cy: 64 }, flags).ok()?;
-        let result = read_bitmap(bitmap);
-        let _ = DeleteObject(bitmap.into());
-        result
-    }
-}
-fn read_bitmap(bitmap: HBITMAP) -> Option<Arc<gpui::RenderImage>> {
-    let mut b = BITMAP::default();
-    unsafe {
-        if GetObjectW(
-            bitmap.into(),
-            size_of::<BITMAP>() as i32,
-            Some((&raw mut b).cast()),
-        ) == 0
-        {
-            return None;
-        }
-        let (width, height) = (b.bmWidth, b.bmHeight);
-        if !(1..=512).contains(&width) || !(1..=512).contains(&height) {
-            return None;
-        }
-        let mut info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: width,
-                biHeight: -height,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut bytes = vec![0u8; (width * height * 4) as usize];
-        let dc = CreateCompatibleDC(None);
-        if dc.is_invalid() {
-            return None;
-        }
-        let n = GetDIBits(
-            dc,
-            bitmap,
-            0,
-            height as u32,
-            Some(bytes.as_mut_ptr().cast()),
-            &mut info,
-            DIB_RGB_COLORS,
-        );
-        let _ = DeleteDC(dc);
-        if n != height {
-            return None;
-        }
-        let pixels = image::RgbaImage::from_raw(width as u32, height as u32, bytes)?;
-        Some(Arc::new(gpui::RenderImage::new(vec![image::Frame::new(
-            pixels,
-        )])))
-    }
+    desktop_kit::picture::load(path, 64, desktop_kit::picture::Kind::Icon)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn activity_actions_match_the_local_cli_without_launching_another_program() {
+        use ActivityView::*;
+        assert_eq!(Resume.page(), None);
+        for (page, name) in [
+            (Tasks, "processes"),
+            (Performance, "performance"),
+            (Services, "services"),
+            (Startup, "startup"),
+            (Network, "network"),
+            (History, "history"),
+            (Widgets, "components"),
+            (Preferences, "settings"),
+        ] {
+            assert_eq!(page.page(), Some(name));
+        }
+    }
     #[test]
     fn only_ordinary_explorer_directory_arguments_are_redirected() {
         let path = std::env::temp_dir();
@@ -1174,10 +1129,10 @@ mod tests {
 
     #[test]
     fn only_the_file_manager_uses_the_bundled_executable() {
-        assert!(is_arke(r"D:\Program Files\Arke\Arke.EXE"));
-        assert!(is_arke("arke.exe"));
-        assert!(!is_arke(r"C:\Apps\OtherArke.exe"));
-        assert!(!is_arke("Arke.txt"));
+        assert!(is_manager(r"D:\Program Files\Arke\arke.EXE"));
+        assert!(is_manager("arke.exe"));
+        assert!(!is_manager(r"C:\Apps\Otherarke.exe"));
+        assert!(!is_manager("Arke.txt"));
     }
     #[test]
     fn explorer_routes_preserve_paths_and_encode_search_as_one_query() {
@@ -1191,11 +1146,15 @@ mod tests {
         );
     }
     #[test]
-    fn desktop_windows_use_the_supplied_arke_copy() {
+    fn desktop_windows_use_the_supplied_file_manager() {
         let path = Path::new(r"C:\Desktop Preview\arke.exe");
-        let cmd = arke_window(path);
+        let cmd = manager_window(path);
         assert_eq!(cmd.get_program(), path);
-        assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["--no-resident"]);
+        assert_eq!(
+            cmd.get_args().count(),
+            0,
+            "reuse or detach follows the file manager preference"
+        );
     }
     #[test]
     fn only_folder_windows_can_close_on_start() {
