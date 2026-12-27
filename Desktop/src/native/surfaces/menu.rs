@@ -67,14 +67,14 @@ impl Presentation {
         let visible = match mode {
             MenuMode::Visible => true,
             MenuMode::Maximized => island && !desktop.layout.hide_island_with_menu,
-            MenuMode::Fullscreen => false,
+            MenuMode::CaptionOverlap | MenuMode::Fullscreen => false,
         };
-        let reduced = mode == MenuMode::Fullscreen || desktop.attention.reduced();
+        let reduced = mode.clears_strip() || desktop.attention.reduced();
         let alpha = self.opacity.update(visible, reduced, now);
         let expanded = island
             && desktop.panel == Panel::Island
             && crate::native::overlay_screen().is_none_or(|s| s.handle == monitor);
-        let message = if island && !expanded && mode != MenuMode::Fullscreen {
+        let message = if island && !expanded && !mode.clears_strip() {
             desktop.island_message(monitor, window)
         } else {
             None
@@ -140,7 +140,23 @@ impl Presentation {
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, Fade, Instant};
+    use super::{Duration, Fade, Instant, MenuMode};
+    #[test]
+    fn restored_caption_releases_input_even_during_a_reveal() {
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        let mut bar = Fade::default();
+        let hide = MenuMode::CaptionOverlap.clears_strip();
+        assert_eq!(bar.update(true, false, t), 1.);
+        assert_eq!(bar.update(false, hide, at(2)), 0.);
+        assert!(bar.start.is_none());
+        assert_eq!(bar.update(true, false, at(10)), 0.);
+        assert!((0.0..1.).contains(&bar.update(true, false, at(85))));
+        assert_eq!(bar.update(false, hide, at(86)), 0.);
+        assert!(bar.start.is_none());
+        assert!(!MenuMode::Maximized.clears_strip());
+    }
+
     #[test]
     fn reversals_keep_the_current_opacity_and_each_display_has_its_own_clock() {
         let t = Instant::now();

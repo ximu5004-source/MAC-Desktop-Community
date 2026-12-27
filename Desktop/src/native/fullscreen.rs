@@ -32,6 +32,9 @@ struct Visibility {
     // Which monitors currently retract the overlaid menu.
     released: BTreeSet<isize>,
     maximized: BTreeSet<isize>,
+    // Ordinary windows can start at the screen edge even without maximizing.
+    // Never charge a title-bar collision to the Dock or the work area.
+    captions: BTreeSet<isize>,
 }
 
 impl Visibility {
@@ -50,6 +53,8 @@ impl Visibility {
             MenuMode::Fullscreen
         } else if self.released.contains(&id) {
             MenuMode::Maximized
+        } else if self.captions.contains(&id) && !self.detected.contains_key(&id) {
+            MenuMode::CaptionOverlap
         } else {
             MenuMode::Visible
         }
@@ -65,11 +70,19 @@ impl Visibility {
 pub(super) enum MenuMode {
     Visible,
     Maximized,
+    CaptionOverlap,
     Fullscreen,
 }
 
+impl MenuMode {
+    // Both HWNDs must relinquish input immediately, including during a fade.
+    pub(super) fn clears_strip(self) -> bool {
+        matches!(self, Self::CaptionOverlap | Self::Fullscreen)
+    }
+}
+
 thread_local! {
-    static SCREENS: RefCell<Visibility> = const { RefCell::new(Visibility { detected: BTreeMap::new(), keep_bars: false, overlay: false, released: BTreeSet::new(), maximized: BTreeSet::new() }) };
+    static SCREENS: RefCell<Visibility> = const { RefCell::new(Visibility { detected: BTreeMap::new(), keep_bars: false, overlay: false, released: BTreeSet::new(), maximized: BTreeSet::new(), captions: BTreeSet::new() }) };
 }
 
 fn covers_work(frame: RECT, work: RECT, scale: f32) -> bool {
@@ -104,7 +117,7 @@ pub(crate) fn island_allowed(monitor: isize, hide_with_menu: bool) -> bool {
     match menu_mode(monitor) {
         MenuMode::Visible => true,
         MenuMode::Maximized => !hide_with_menu,
-        MenuMode::Fullscreen => false,
+        MenuMode::CaptionOverlap | MenuMode::Fullscreen => false,
     }
 }
 // A covered board needn't submit a 4K frame for the seconds hand. Explicit
@@ -189,9 +202,41 @@ struct Observed {
     overlaps: Vec<isize>,
     windowed: HashSet<isize>,
     maximized: BTreeSet<isize>,
+    captions: BTreeSet<isize>,
+}
+
+fn intersects_strip(frame: RECT, screen: display::Screen) -> bool {
+    let height = (surfaces::MENU_HEIGHT * screen.scale()).round() as i32;
+    frame.top < screen.top + height
+        && frame.bottom > screen.top
+        && frame.left < screen.left + screen.width
+        && frame.right > screen.left
 }
 
 impl Observed {
+    fn check_caption(
+        &mut self,
+        monitors: &[display::Monitor],
+        outer: RECT,
+        visible_frame: impl FnOnce() -> RECT,
+    ) {
+        // Only ask DWM about windows near a top edge. In particular, don't
+        // let the invisible resize border hide a menu on the next monitor.
+        if !monitors.iter().any(|m| intersects_strip(outer, m.screen)) {
+            return;
+        }
+        let frame = visible_frame();
+        for m in monitors {
+            let screen = m.screen;
+            let height = (surfaces::MENU_HEIGHT * screen.scale()).round() as i32;
+            // On stacked displays the body can cover the other screen's top
+            // without its caption ever entering that strip.
+            if frame.top > screen.top - height && intersects_strip(frame, screen) {
+                self.captions.insert(screen.handle);
+            }
+        }
+    }
+
     fn overlaps_display(&mut self, frame: RECT, screen: display::Screen) {
         let width = frame.right.min(screen.left + screen.width) - frame.left.max(screen.left);
         let height = frame.bottom.min(screen.top + screen.height) - frame.top.max(screen.top);
@@ -237,6 +282,7 @@ impl Observed {
             keep_bars: settings.keep_bars_in_fullscreen,
             overlay: !settings.keep_menu_when_maximized,
             maximized: self.maximized.clone(),
+            captions: self.captions,
             released: if settings.keep_menu_when_maximized {
                 BTreeSet::new()
             } else {
@@ -425,6 +471,23 @@ fn regular_window(style: u32, extended: u32, class: &str, owned: bool) -> bool {
                 && (style & WS_CAPTION.0 != 0 || extended & WS_EX_APPWINDOW.0 != 0)))
 }
 
+fn visible_bounds(h: HWND, outer: RECT) -> RECT {
+    let mut frame = RECT::default();
+    let measured = unsafe {
+        DwmGetWindowAttribute(
+            h,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&raw mut frame).cast(),
+            size_of::<RECT>() as u32,
+        )
+    };
+    if measured.is_ok() && frame.right > frame.left && frame.bottom > frame.top {
+        frame
+    } else {
+        outer
+    }
+}
+
 fn inspect(
     h: HWND,
     tracked: Option<&shell::Task>,
@@ -512,26 +575,22 @@ fn inspect(
         for other in monitors.iter().filter(|m| m.screen.handle != id) {
             observed.overlaps_display(outer, other.screen);
         }
+        let ordinary = || {
+            crate::settings_window::is_settings_window(h.0 as isize)
+                || regular_window(style, extended, &class, GetWindow(h, GW_OWNER).is_ok())
+        };
         if !fills_work {
-            let ordinary = crate::settings_window::is_settings_window(h.0 as isize)
-                || regular_window(style, extended, &class, GetWindow(h, GW_OWNER).is_ok());
+            let ordinary = ordinary();
+            if !zoomed && ordinary {
+                observed.check_caption(monitors, outer, || visible_bounds(h, outer));
+            }
             if ordinary || tracked.is_some() {
                 observed.restored(id, ordinary);
             }
             return;
         }
-        let mut frame = RECT::default();
-        let measured = DwmGetWindowAttribute(
-            h,
-            DWMWA_EXTENDED_FRAME_BOUNDS,
-            (&raw mut frame).cast(),
-            size_of::<RECT>() as u32,
-        )
-        .is_ok()
-            && frame.right > frame.left
-            && frame.bottom > frame.top;
         let frame = Frame {
-            bounds: if measured { frame } else { outer },
+            bounds: visible_bounds(h, outer),
             client: window.rcClient,
             screen: info.rcMonitor,
             work,
@@ -544,6 +603,9 @@ fn inspect(
             .settled(outer)
             .classify(|| game::is_game(&class, path, settings, foreground));
         if foreground || tracked.is_some() || is_fullscreen(mode.as_ref()) {
+            if !zoomed && mode.is_none() && ordinary() {
+                observed.check_caption(monitors, outer, || frame.bounds);
+            }
             if zoomed && mode == Some(Mode::Maximized) {
                 observed.maximized.insert(id);
             }
@@ -693,8 +755,8 @@ pub fn sync_fullscreen(desktop: &mut Desktop, cx: &mut Context<Desktop>) {
             // Entering/leaving exclusive content or withdrawing a live notice
             // still has to update both windows.
             let refresh_island = settings.hide_island_with_menu
-                || previous_menu == MenuMode::Fullscreen
-                || menu == MenuMode::Fullscreen
+                || previous_menu.clears_strip()
+                || menu.clears_strip()
                 || desktop.island_messages.contains_key(&s.handle)
                 || desktop.panel == Panel::Island;
             affected.push(if refresh_island {
@@ -712,7 +774,7 @@ pub fn sync_fullscreen(desktop: &mut Desktop, cx: &mut Context<Desktop>) {
         diagnostics::info(
             "display.mode",
             format_args!(
-                "origin={},{} mode={:?} hide_menu={hide_menu} release_top={release} hide_dock={hide} auto_hide={}",
+                "origin={},{} mode={:?} hide_menu={hide_menu} release_top={release} hide_dock={hide} auto_hide={} menu={menu:?}",
                 s.left,
                 s.top,
                 screens.detected.get(&s.handle),
@@ -733,12 +795,13 @@ pub fn sync_fullscreen(desktop: &mut Desktop, cx: &mut Context<Desktop>) {
         desktop
             .maximized_notices
             .retain(|&id, _| menu_mode(id) == MenuMode::Maximized);
-        if popover::current().is_some_and(|s| menu_mode(s.handle) == MenuMode::Fullscreen)
-            && (desktop.panel == Panel::Island
-                || desktop.status_open()
-                || desktop.panel == Panel::Folder
-                || (desktop.menu.is_some() && desktop.panel == Panel::Home))
-        {
+        if popover::current().is_some_and(|s| {
+            let mode = menu_mode(s.handle);
+            (mode.clears_strip() && (desktop.panel == Panel::Island || desktop.status_open()))
+                || (mode == MenuMode::Fullscreen
+                    && (desktop.panel == Panel::Folder
+                        || (desktop.menu.is_some() && desktop.panel == Panel::Home)))
+        }) {
             if desktop.island.passive() {
                 release_hover_clip(desktop.main_handle);
             }
@@ -924,6 +987,123 @@ mod tests {
     }
 
     use super::{Frame, Mode, RECT, SCREENS, covers, covers_work, dock_obstructed, edge_allowed};
+
+    fn monitor(id: isize, left: i32, top: i32, dpi: u32) -> super::display::Monitor {
+        super::display::Monitor {
+            screen: super::display::Screen {
+                handle: id,
+                device: [0; 32],
+                primary: id == 1,
+                left,
+                top,
+                width: 3840,
+                height: 2160,
+                dpi,
+            },
+            label: String::new(),
+            key: String::new(),
+            copies: 1,
+        }
+    }
+
+    #[test]
+    fn explorer_touching_the_strip_only_releases_the_two_top_windows() {
+        use super::{MenuMode, Observed, WS_OVERLAPPEDWINDOW, regular_window};
+        let screens = [monitor(1, 0, 0, 96), monitor(2, -3840, 0, 144)];
+        let ordinary = regular_window(WS_OVERLAPPEDWINDOW.0, 0, "CabinetWClass", false);
+        assert!(ordinary);
+        for keep in [false, true] {
+            let settings = crate::layout::Layout {
+                keep_menu_when_maximized: keep,
+                ..Default::default()
+            };
+            for top in [0, 1, 32, 33, 49, 0, 100] {
+                let mut seen = Observed::default();
+                let frame = RECT {
+                    left: 8,
+                    top,
+                    right: 1944,
+                    bottom: top + 950,
+                };
+                seen.check_caption(&screens, frame, || {
+                    assert!(top < 33, "unnecessary DWM query");
+                    frame
+                });
+                seen.restored(1, ordinary);
+                SCREENS.replace(seen.visibility(&settings));
+                assert_eq!(super::menu_hidden(1), top < 33);
+                assert_eq!(super::island_allowed(1, false), top >= 33);
+                assert_eq!(super::menu_mode(2), MenuMode::Visible);
+                assert!(super::island_allowed(2, true));
+                assert_eq!(super::reserves_work_area(), keep);
+                assert!(!super::space_released(1));
+                assert!(!super::accepts_messages(1));
+                assert!(!super::board_covered(1));
+                assert!(!dock_obstructed(1, true));
+                assert!(edge_allowed(1) && super::hot_corner_allowed(1));
+            }
+        }
+        super::reset();
+    }
+
+    #[test]
+    fn caption_respects_dwm_edges_and_the_dpi_of_each_display() {
+        use super::{MenuMode, Observed};
+        let screens = [
+            monitor(1, 0, 0, 96),
+            monitor(2, -3840, 0, 144),
+            monitor(3, -3840, -2160, 120),
+        ];
+        let visible = RECT {
+            left: -980,
+            top: 0,
+            right: 0,
+            bottom: 950,
+        };
+        let check = |bounds: RECT| {
+            let mut seen = Observed::default();
+            let outer = RECT {
+                left: bounds.left - 8,
+                top: bounds.top - 8,
+                right: bounds.right + 8,
+                bottom: bounds.bottom + 8,
+            };
+            seen.check_caption(&screens, outer, || bounds);
+            seen.captions
+        };
+        assert_eq!(check(visible), [2].into());
+        assert_eq!(
+            check(RECT {
+                right: 800,
+                ..visible
+            }),
+            [1, 2].into()
+        );
+        assert_eq!(check(RECT { top: 49, ..visible }), [2].into());
+        assert!(check(RECT { top: 50, ..visible }).is_empty());
+        assert_eq!(
+            check(RECT {
+                top: -2160,
+                ..visible
+            }),
+            [3].into()
+        );
+        assert!(
+            check(RECT {
+                top: -2119,
+                ..visible
+            })
+            .is_empty()
+        );
+        let mut seen = Observed::default();
+        seen.check_caption(&screens, visible, || visible);
+        seen.record(2, Some(Mode::Maximized));
+        seen.maximized.insert(2);
+        let view = seen.visibility(&crate::layout::Layout::default());
+        assert_eq!(view.menu(2), MenuMode::Maximized);
+        assert!(view.accepts_messages(2));
+    }
+
     #[test]
     fn capture_overlay_does_not_hide_dock_or_disable_game_detection() {
         use super::{WS_CAPTION, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, capture_overlay};

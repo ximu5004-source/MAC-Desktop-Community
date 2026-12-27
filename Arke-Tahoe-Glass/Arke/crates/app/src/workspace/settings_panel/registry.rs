@@ -522,7 +522,7 @@ pub(super) static ROWS: &[Row] = &[
         "settings.portable",
         general::portable_note,
     )
-    .when(|_| crate::paths::is_portable()),
+    .when(|_| crate::paths::integration_blocked()),
     Row::new(
         (P::General, G::GeneralTop, 10),
         "language",
@@ -1474,7 +1474,7 @@ pub(super) static ROWS: &[Row] = &[
         "settings.portable",
         general::portable_note,
     )
-    .when(|_| crate::paths::is_portable()),
+    .when(|_| crate::paths::integration_blocked()),
     Row::new(
         (P::Integration, G::WindowsShell, 10),
         "takeover",

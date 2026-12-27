@@ -92,9 +92,10 @@ pub(crate) fn follow_autostart_setting(
     services: &Services,
     cx: &mut App,
 ) {
-    // Portable mode writes nothing to the system (#345).
+    // The desktop suite owns sign-in. Do not turn a previously inactive
+    // preference from a local data directory into an extra startup link.
     if paths::is_portable() {
-        log::info!("portable: no startup shortcut");
+        log::info!("local data: no startup shortcut");
         return;
     }
     let shell = Arc::clone(&services.shell);
@@ -138,7 +139,7 @@ pub(crate) fn follow_start_menu_setting(
         return;
     }
     // Portable mode writes nothing to the system (#345).
-    if paths::is_portable() {
+    if paths::integration_blocked() {
         log::info!("portable: no Start menu shortcut");
         return;
     }
@@ -247,7 +248,7 @@ pub(crate) fn follow_takeover_setting(
             return;
         }
         // Not in portable mode: it is the folder registration's half (#345).
-        let wanted = store.settings.folders_open_in_arke() && !paths::is_portable();
+        let wanted = store.settings.folders_open_in_arke() && !paths::integration_blocked();
         platform::tray::set_takeover(wanted);
         let mut watcher = watcher.borrow_mut();
         if wanted && watcher.is_none() {

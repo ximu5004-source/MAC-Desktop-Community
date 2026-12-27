@@ -186,6 +186,16 @@ Section "Uninstall"
     !insertmacro CheckUnlocked "arke.exe"
     !insertmacro CheckUnlocked "argus.exe"
     SetOutPath "$TEMP"
+    ; Restore folder verbs before removing the executable they point to.
+    ; Never run the standalone file manager's account-wide uninstall.
+    ${If} ${FileExists} "$INSTDIR\arke.exe"
+        ClearErrors
+        ExecWait '"$INSTDIR\arke.exe" --desktop-remove-integrations' $0
+        ${If} ${Errors}
+        ${OrIf} $0 != 0
+            !insertmacro Refuse "无法还原文件夹关联。已保留程序文件，请关闭文件管理器的系统集成后重试。"
+        ${EndIf}
+    ${EndIf}
     ; Only delete known files from this package. Preserve all user-created files.
     !include "${REMOVE_FILES}"
     ReadRegDWORD $0 HKCU "${UNKEY}" "DesktopShortcut"

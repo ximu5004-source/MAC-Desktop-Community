@@ -33,18 +33,27 @@ pub(in crate::workspace) const START_MENU_TITLE: &str = if cfg!(windows) {
 
 /// `row`, dimmed in a portable copy.
 fn unless_portable(row: AnyElement) -> AnyElement {
-    needs(!crate::paths::is_portable(), row)
+    needs(!crate::paths::integration_blocked(), row)
 }
 
 pub(super) fn autostart(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
-    unless_portable(card(
-        Icon::Bolt,
-        t!(AUTOSTART_TITLE),
-        Some(t!("settings.autostart_desc")),
-        switch("autostart", p.s.autostart, |st| {
-            st.autostart = !st.autostart;
-        }),
-    ))
+    // Windows integration does not opt desktop installations into creating
+    // a second sign-in entry. The suite manages login from its own settings.
+    needs(
+        !crate::paths::is_portable(),
+        card(
+            Icon::Bolt,
+            t!(AUTOSTART_TITLE),
+            Some(t!("settings.autostart_desc")),
+            switch(
+                "autostart",
+                p.s.autostart && !crate::paths::is_portable(),
+                |st| {
+                    st.autostart = !st.autostart;
+                },
+            ),
+        ),
+    )
 }
 
 pub(super) fn tray_icon(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
@@ -198,7 +207,7 @@ pub(super) fn takeover(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElem
     // A portable copy never opens folders in Arke, whatever its settings file says (one copied
     // from a copy that wasn't portable may say on): shown off, so the dimmed switch never looks
     // on with no way to turn it off.
-    let portable = crate::paths::is_portable();
+    let portable = crate::paths::integration_blocked();
     let active = p.s.folders_open_in_arke() && !portable;
     let row = card(
         Icon::Folder,
@@ -277,7 +286,7 @@ pub(super) fn win_e(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement 
         // (#34). The choice is kept for when folders open in Arke again.
         switch(
             "win-e",
-            p.s.win_e_opens_arke_now() && !crate::paths::is_portable(),
+            p.s.win_e_opens_arke_now() && !crate::paths::integration_blocked(),
             |st| {
                 let on = !st.win_e_opens_arke_now();
                 st.win_e_opens_arke = on;

@@ -35,7 +35,7 @@ pub(crate) struct Handler {
 }
 
 impl Handler {
-    /// The real thing: this exe, the current user's registry, `%APPDATA%\Arke`'s backup file.
+    /// This exe, the current user's registry and this copy's settings backup.
     /// `None` when the exe or the settings folder is unknown, or when a test environment asks to
     /// keep the shell alone.
     pub(crate) fn real() -> Option<Self> {
@@ -85,19 +85,18 @@ impl Handler {
     /// when COM works they never hold an empty `DelegateExecute` on the way, not even while
     /// repairing a registration (#540). A check that passes again changes nothing.
     fn register(&self, win_e: bool) -> Result<folder_handler::Applied, folder_handler::Error> {
+        let apply = if crate::paths::desktop_installed() {
+            folder_handler::apply_desktop_mode
+        } else {
+            folder_handler::apply_mode
+        };
         let now = if folder_handler::uses_com(&*self.registry) {
             VerbMode::Com
         } else {
             verbs_without_com()
         };
         let Some(check) = &self.com_check else {
-            return folder_handler::apply_mode(
-                &*self.registry,
-                &*self.backup,
-                &self.exe,
-                win_e,
-                now,
-            );
+            return apply(&*self.registry, &*self.backup, &self.exe, win_e, now);
         };
         let class = folder_handler::register_com_class(&*self.registry, &*self.backup, &self.exe)?;
         let mode = if check() {
@@ -114,8 +113,7 @@ impl Handler {
                 }
             );
         }
-        let verbs =
-            folder_handler::apply_mode(&*self.registry, &*self.backup, &self.exe, win_e, mode)?;
+        let verbs = apply(&*self.registry, &*self.backup, &self.exe, win_e, mode)?;
         Ok(folder_handler::Applied {
             written: class.written + verbs.written,
             repaired: class.repaired + verbs.repaired,
@@ -190,7 +188,12 @@ impl Handler {
 
     /// Puts the registry back and removes the backup.
     pub(crate) fn restore(&self) -> bool {
-        match folder_handler::restore(&*self.registry, &*self.backup) {
+        let result = if crate::paths::desktop_installed() {
+            folder_handler::restore_desktop(&*self.registry, &*self.backup, &self.exe)
+        } else {
+            folder_handler::restore(&*self.registry, &*self.backup)
+        };
+        match result {
             Ok(done) => {
                 log::info!(
                     "folder handler: restored {} values ({} left as other programs set them, {} \
@@ -219,7 +222,7 @@ const fn verbs_without_com() -> VerbMode {
     VerbMode::Command
 }
 
-/// `%APPDATA%\Arke`.
+/// The settings directory, including the installed desktop's local data directory.
 fn settings_dir() -> Option<PathBuf> {
     crate::settings::default_path()?
         .parent()
@@ -230,7 +233,7 @@ fn settings_dir() -> Option<PathBuf> {
 /// hook); live checks and test runs turn it off through the environment.
 pub(crate) fn shell_allowed() -> bool {
     // A portable copy leaves the registry alone, even to undo (#345).
-    !crate::paths::is_portable() && allowed_here(|name| std::env::var_os(name).is_some())
+    !crate::paths::integration_blocked() && allowed_here(|name| std::env::var_os(name).is_some())
 }
 
 /// Live checks (`ARKE_TAKEOVER_TEST_ROOT`) and `ARKE_NO_FOLDER_HANDLER` never touch the shell
@@ -363,8 +366,12 @@ fn run(mut handler: Handler, rx: &flume::Receiver<Wish>) {
 /// resident or not (a standalone Arke started through the folder verb keeps it repaired too). Only
 /// the resident Arke answers COM, so only it decides whether the verbs use it.
 pub(crate) fn follow_registration(store: &Entity<SettingsStore>, resident: bool, cx: &mut App) {
-    if crate::paths::is_portable() {
+    if crate::paths::integration_blocked() {
         log::info!("portable: no folder handler registration");
+        // Portable desktop bundles never own the standalone program's backup.
+        if crate::build_info::DESKTOP_PACKAGE {
+            return;
+        }
         // What another run of Arke registered may name an exe that is gone, or this one from
         // before it became portable: nothing else would ever undo it, and a portable copy can't
         // even turn the setting off. Off the UI thread: a few registry reads, and the restore
@@ -431,8 +438,9 @@ pub(crate) fn gives_back_on_quit(
 /// registered [`Wishes`]); after the registry work that was asked for before, on its thread, and
 /// waited for, as the process ends right after. A crash skips it: folders stay Arke's.
 pub(crate) fn give_back_on_quit(reason: Option<crate::update_quiet::QuitReason>, cx: &App) {
-    let installed =
-        crate::update::installed_by_setup() || crate::update::package_manager().is_some();
+    let installed = crate::paths::desktop_installed()
+        || crate::update::installed_by_setup()
+        || crate::update::package_manager().is_some();
     if !gives_back_on_quit(installed, reason) {
         return;
     }
@@ -473,6 +481,14 @@ pub(crate) fn describe() -> Vec<String> {
 /// copy's, so it goes by that one's backup and settings in `%APPDATA%\Arke`, not its own.
 pub(crate) fn restore_cli() -> bool {
     if !allowed_here(|name| std::env::var_os(name).is_some()) {
+        return false;
+    }
+    if crate::paths::desktop_installed() {
+        return Handler::real().is_some_and(|h| h.restore())
+            && crate::settings::default_path()
+                .is_some_and(|p| crate::settings::turn_off_takeover(&p));
+    }
+    if crate::build_info::DESKTOP_PACKAGE && crate::paths::is_portable() {
         return false;
     }
     let (Ok(exe), Some(roaming)) = (crate::paths::own_exe(), crate::paths::roaming_root()) else {
@@ -577,7 +593,7 @@ mod tests {
     const DIR_CMD: &str = r"Software\Classes\Folder\shell\open\command";
     const EXPLORE_CMD: &str = r"Software\Classes\Folder\shell\explore\command";
     const COM_SERVER: &str =
-        r"Software\Classes\CLSID\{AAA139D4-3681-4773-ACD9-2B7AD8A12002}\LocalServer32";
+        r"Software\Classes\CLSID\{7F3CF214-1919-46AE-86F9-C7035ABA06E2}\LocalServer32";
     const STOCK_DELEGATE: &str = "{11dbb47c-a525-400b-9e80-a54615a090c0}";
 
     fn wait_for(cx: &mut TestAppContext, what: &str, done: impl Fn() -> bool) {

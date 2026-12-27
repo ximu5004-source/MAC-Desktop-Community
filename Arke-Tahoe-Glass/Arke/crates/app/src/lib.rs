@@ -259,6 +259,14 @@ pub fn run() -> std::process::ExitCode {
     }
     // Before app_main: no log file (it would hold %LOCALAPPDATA%\Arke open), residency or window.
     #[cfg(windows)]
+    if args.get(1).map(String::as_str) == Some("--desktop-remove-integrations") {
+        return if args.len() == 2 && platform::windows::remove_desktop_integrations() {
+            std::process::ExitCode::SUCCESS
+        } else {
+            std::process::ExitCode::FAILURE
+        };
+    }
+    #[cfg(windows)]
     if args.get(1).map(String::as_str) == Some(uninstall::ARG) {
         rust_i18n::set_locale(&platform::sys::ui_locale());
         return uninstall::run_cli(&args[2..]);

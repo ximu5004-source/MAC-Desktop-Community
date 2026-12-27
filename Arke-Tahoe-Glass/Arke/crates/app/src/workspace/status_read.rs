@@ -56,7 +56,7 @@ impl Workspace {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let text = if crate::paths::is_portable() {
+        let text = if crate::paths::integration_blocked() {
             t!("settings.portable").into_owned()
         } else {
             let state = if crate::tray::toggle_takeover(cx) {

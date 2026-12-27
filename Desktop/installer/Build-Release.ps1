@@ -135,8 +135,8 @@ foreach ($program in $programs) {
     }
     Copy-Item -LiteralPath $exe -Destination (Join-Path $payload $binary)
 }
-# Arke's portable marker gives this copy its own pipe and data folder. Do not
-# forward requests to a different installation or overwrite its preferences.
+# Keep the per-copy pipe and data directory in both distributions. Only the
+# registered install path enables the opt-in Windows integration controls.
 [IO.File]::WriteAllText((Join-Path $payload 'portable.txt'), 'MAC Desktop Files')
 @('@echo off', 'start "" "%~dp0mac-desktop.exe" --export-logs') |
     Set-Content -LiteralPath (Join-Path $payload '导出诊断日志.cmd') -Encoding ascii

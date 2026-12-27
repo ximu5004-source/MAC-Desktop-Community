@@ -149,6 +149,57 @@ pub fn is_portable() -> bool {
     portable_dir().is_some()
 }
 
+/// File location and permission to integrate with Windows are separate.
+/// The desktop installer shares the archive's files and keeps its per-copy
+/// data directory and pipe across upgrades. A copied folder is never enough
+/// to opt the current user into Windows integration.
+pub fn desktop_installed() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+        static INSTALLED: OnceLock<bool> = OnceLock::new();
+        *INSTALLED.get_or_init(|| {
+            let Ok(exe) = std::env::current_exe() else {
+                return false;
+            };
+            let root = crate::windows::read_reg_string(
+                HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Uninstall\MACDesktop",
+                "InstallLocation",
+            );
+            desktop_install_at(&exe, root.as_deref().map(Path::new))
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+#[cfg(windows)]
+fn desktop_install_at(exe: &Path, registered: Option<&Path>) -> bool {
+    let (Some(dir), Some(root)) = (exe.parent(), registered) else {
+        return false;
+    };
+    if !root.is_absolute()
+        || !exe
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("arke.exe"))
+    {
+        return false;
+    }
+    // Don't follow a copy to an unrelated user's installation.
+    dir.as_os_str().eq_ignore_ascii_case(root.as_os_str())
+        && dir.join("Uninstall MAC Desktop.exe").is_file()
+        && dir.join("mac-desktop.exe").is_file()
+}
+
+/// Only an installed bundle may integrate with Windows while keeping local
+/// data. A standalone, unmarked build retains its usual behavior.
+pub fn integration_blocked() -> bool {
+    is_portable() && !desktop_installed()
+}
+
 /// `exe_dir\data` when `exe_dir` has a `data` folder or a `portable` marker file.
 pub fn detect_portable(exe_dir: &Path) -> Option<PathBuf> {
     let data = exe_dir.join(PORTABLE_DATA_DIR);
@@ -323,6 +374,33 @@ mod tests {
         if cfg!(windows) {
             assert_eq!(cache_dir(), local_dir());
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn desktop_install_requires_registration_and_both_siblings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let exe = root.join("arke.exe");
+        std::fs::write(&exe, "").unwrap();
+        std::fs::write(root.join("portable.txt"), "MAC Desktop Files").unwrap();
+        std::fs::create_dir(root.join("data")).unwrap();
+        assert!(!desktop_install_at(&exe, Some(root)));
+        std::fs::write(root.join("mac-desktop.exe"), "").unwrap();
+        assert!(!desktop_install_at(&exe, Some(root)));
+        std::fs::write(root.join("Uninstall MAC Desktop.exe"), "").unwrap();
+        assert!(desktop_install_at(&exe, Some(root)));
+        assert!(desktop_install_at(
+            &exe,
+            Some(Path::new(&root.to_string_lossy().to_ascii_uppercase()))
+        ));
+        assert_eq!(detect_portable(root), Some(root.join("data")));
+        assert!(!desktop_install_at(&exe, None));
+        assert!(!desktop_install_at(&exe, Some(&root.join("copy"))));
+        assert!(!desktop_install_at(&root.join("other.exe"), Some(root)));
+        std::fs::remove_file(root.join("portable.txt")).unwrap();
+        assert!(desktop_install_at(&exe, Some(root)));
+        assert_eq!(detect_portable(root), Some(root.join("data")));
     }
 
     /// Portable mode is a `data` folder or a marker file next to the exe; nothing is created.

@@ -204,6 +204,27 @@ fn set_start_menu(on: bool) -> Result<(), ShellError> {
     set_shortcut(&start_menu_shortcut(&appdata()?), on, "")
 }
 
+/// Restore only this bundle's associations and links before removing its exe.
+pub(crate) fn remove_desktop_integrations() -> bool {
+    if !crate::paths::desktop_installed() || !folder_handler::shell_allowed() {
+        return false;
+    }
+    let (Ok(exe), Ok(root)) = (crate::paths::own_exe(), appdata()) else {
+        return false;
+    };
+    if folder_handler::restore_folder_handler().is_err() {
+        return false;
+    }
+    remove_owned_shortcut(&start_menu_shortcut(&root), &exe)
+}
+
+fn remove_owned_shortcut(file: &Path, exe: &Path) -> bool {
+    if read_shortcut(file).is_some_and(|(target, _)| crate::instance::same_file(&target, exe)) {
+        return remove_shortcut(file).is_ok();
+    }
+    true
+}
+
 /// Removes a shortcut file; one that isn't there is fine.
 pub(crate) fn remove_shortcut(path: &std::path::Path) -> std::io::Result<()> {
     match std::fs::remove_file(path) {
@@ -218,10 +239,24 @@ fn set_shortcut(path: &std::path::Path, on: bool, args: &str) -> Result<(), Shel
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile};
     use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
     use windows::core::Interface;
+    let exe = crate::paths::own_exe()?;
+    if crate::paths::desktop_installed()
+        && path.exists()
+        && !read_shortcut(path).is_some_and(|(target, _)| crate::instance::same_file(&target, &exe))
+    {
+        return if on {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "Shortcut belongs to another application",
+            )
+            .into())
+        } else {
+            Ok(())
+        };
+    }
     if !on {
         return Ok(remove_shortcut(path)?);
     }
-    let exe = crate::paths::own_exe()?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -4674,6 +4709,29 @@ fn read_shortcut_record(path: &Path) -> Option<(PathBuf, Option<bool>)> {
 #[cfg(test)]
 mod shortcut_tests {
     use super::*;
+
+    #[test]
+    fn desktop_cleanup_only_removes_shortcuts_to_the_installation() {
+        let _com = crate::platform::windows::fileops::Com::init().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let installed = dir.join("arke.exe");
+        let other = dir.join("Standalone").join("arke.exe");
+        std::fs::create_dir(dir.join("Standalone")).unwrap();
+        for exe in [&installed, &other] {
+            std::fs::write(exe, "").unwrap();
+        }
+        for link in [autostart_shortcut(dir), start_menu_shortcut(dir)] {
+            std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+            save_shortcut(&other, &link).unwrap();
+            assert!(remove_owned_shortcut(&link, &installed));
+            assert!(link.exists());
+            save_shortcut(&installed, &link).unwrap();
+            assert!(remove_owned_shortcut(&link, &installed));
+            assert!(!link.exists());
+            assert!(remove_owned_shortcut(&link, &installed));
+        }
+    }
 
     /// A shortcut to a server holds no path, only a shell item (#938); one to This PC is no
     /// server and stays unread.

@@ -314,7 +314,7 @@ pub(crate) fn run_cli(args: &[String]) -> Option<std::process::ExitCode> {
         return None;
     }
     let code = match std::env::current_exe() {
-        Ok(own) => match parse(args, &own, crate::paths::is_portable()) {
+        Ok(own) => match parse(args, &own, crate::paths::integration_blocked()) {
             Ok(job) => perform(&super::registry::MachineRegistry, &job),
             Err(_) => REFUSED,
         },
@@ -332,7 +332,7 @@ pub(super) mod tests {
 
     const EXE: &str = r"D:\APP\Tool\Arke\arke.exe";
     const SERVER: &str =
-        r"Software\Classes\CLSID\{AAA139D4-3681-4773-ACD9-2B7AD8A12002}\LocalServer32";
+        r"Software\Classes\CLSID\{7F3CF214-1919-46AE-86F9-C7035ABA06E2}\LocalServer32";
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|&a| a.to_owned()).collect()
@@ -480,8 +480,8 @@ pub(super) mod tests {
     #[test]
     fn leaves_an_all_users_install_alone() {
         let fake = FakeMachine::new(true);
-        let class = r"Software\Classes\CLSID\{AAA139D4-3681-4773-ACD9-2B7AD8A12002}";
-        let app_id = r"Software\Classes\AppID\{AAA139D4-3681-4773-ACD9-2B7AD8A12002}";
+        let class = r"Software\Classes\CLSID\{7F3CF214-1919-46AE-86F9-C7035ABA06E2}";
+        let app_id = r"Software\Classes\AppID\{7F3CF214-1919-46AE-86F9-C7035ABA06E2}";
         fake.reg
             .put(class, "AppID", arke_core::folder_handler::ARKE_CLSID);
         fake.reg.put(app_id, "RunAs", machine::RUN_AS);

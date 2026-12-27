@@ -54,11 +54,12 @@ const REG_DWORD: u32 = 4;
 
 /// The Win+E handler's class id.
 const WIN_E_CLSID: &str = "{52205fd8-5dfb-447d-801a-d0b52f2e83e1}";
-/// Arke's own folder-open COM class: the folder verbs' `DelegateExecute` when it works (#340).
+/// MAC Desktop Files has its own class, distinct from standalone Arke.
+/// It is the folder verbs' `DelegateExecute` when it works (#340).
 /// The shell then calls the running Arke over COM, or COM starts `arke.exe -Embedding`, instead of
 /// the caller starting `arke.exe "%1"` itself, which some programs can't (they block every
 /// program they would start).
-pub const ARKE_CLSID: &str = "{AAA139D4-3681-4773-ACD9-2B7AD8A12002}";
+pub const ARKE_CLSID: &str = "{7F3CF214-1919-46AE-86F9-C7035ABA06E2}";
 /// The verb of File Explorer's "Open in new window" (#1528). The shell tells Arke's COM class
 /// which verb it was made for by this name.
 pub const NEW_WINDOW_VERB: &str = "opennewwindow";
@@ -242,6 +243,9 @@ pub enum Pattern {
     /// Arke's class id (the shell calls Arke over COM). Both are Arke's, so switching between them
     /// never takes the other for the value that was there before.
     Delegate,
+    /// A desktop copy shares the file name, not the installation, with standalone Arke.
+    /// Keep the exact sibling command so giving it back also protects its delegate.
+    DesktopDelegate(String),
 }
 
 impl Pattern {
@@ -257,7 +261,9 @@ impl Pattern {
             Self::Command(suffix) => command_exe(&text, suffix)
                 .and_then(|exe| exe.file_name().map(|n| n.to_string_lossy().into_owned()))
                 .is_some_and(|name| is_arke_exe(&name)),
-            Self::Delegate => text.is_empty() || text.eq_ignore_ascii_case(ARKE_CLSID),
+            Self::Delegate | Self::DesktopDelegate(_) => {
+                text.is_empty() || text.eq_ignore_ascii_case(ARKE_CLSID)
+            }
         }
     }
 }
@@ -556,6 +562,46 @@ pub fn apply_mode(
     Ok(applied)
 }
 
+/// Unlike standalone Arke, MAC Desktop Files can have a different settings directory
+/// and a different lifetime from another arke.exe on the same computer.
+fn desktop_specs(exe: &Path, win_e: bool, mode: VerbMode) -> Vec<Spec> {
+    let mut managed = specs(exe, win_e, mode);
+    let commands: BTreeMap<_, _> = managed
+        .iter()
+        .filter(|spec| matches!(spec.pattern, Pattern::Command(_)))
+        .map(|spec| (spec.key.clone(), spec.data.clone()))
+        .collect();
+    for spec in &mut managed {
+        if let Some(command) = commands.get(&spec.key) {
+            spec.pattern = if spec.value.is_empty() {
+                Pattern::Literal(command.clone())
+            } else {
+                Pattern::DesktopDelegate(command.clone())
+            };
+        }
+    }
+    managed
+}
+
+/// Registers MAC Desktop Files, preserving commands from other copies of arke.exe.
+/// Use [`restore_desktop`] to remove only this installation's registration.
+///
+/// # Errors
+/// As [`apply_mode`].
+pub fn apply_desktop_mode(
+    reg: &dyn Registry,
+    store: &dyn BackupStore,
+    exe: &Path,
+    win_e: bool,
+    mode: VerbMode,
+) -> Result<Applied, Error> {
+    let mut applied = apply_specs(reg, store, &desktop_specs(exe, win_e, mode))?;
+    if !win_e {
+        applied.dropped = drop_win_e(reg, store)?;
+    }
+    Ok(applied)
+}
+
 /// Registers only Arke's COM class (for the exe at `exe`), with its backup entry, and leaves the
 /// folder verbs alone: what has to be in place before checking whether COM reaches Arke. Turning
 /// the setting off removes it with the rest.
@@ -660,13 +706,21 @@ fn apply_specs(
             continue;
         }
         // What to put back later: whatever is there that Arke didn't write.
-        let foreign = current.filter(|v| !spec.pattern.matches(v));
+        // Another file manager may have the same empty DelegateExecute. Its command
+        // distinguishes its empty value (which must be saved) from one we wrote.
+        let other_owner = match &spec.pattern {
+            Pattern::DesktopDelegate(command) => reg
+                .read(&spec.key, "")?
+                .is_some_and(|value| value != RegValue::sz(command)),
+            _ => false,
+        };
+        let foreign = current.filter(|v| other_owner || !spec.pattern.matches(v));
         let known = backup
             .entries
             .iter_mut()
             .find(|e| e.key == spec.key && e.value == spec.value);
         if let Some(entry) = known {
-            if foreign.is_some() && entry.prior != foreign {
+            if (other_owner || foreign.is_some()) && entry.prior != foreign {
                 // Changed by someone else since: that is the original now.
                 entry.prior = foreign;
                 dirty = true;
@@ -725,6 +779,7 @@ fn drop_win_e(reg: &dyn Registry, store: &dyn BackupStore) -> Result<usize, Erro
     };
     let (mut win_e, rest): (Vec<BackupEntry>, Vec<BackupEntry>) =
         backup.entries.drain(..).partition(|e| under(&e.key));
+    leave_other_delegates(reg, &mut win_e)?;
     in_put_back_order(&mut win_e);
     if win_e.is_empty() {
         backup.entries = rest;
@@ -747,6 +802,29 @@ fn drop_win_e(reg: &dyn Registry, store: &dyn BackupStore) -> Result<usize, Erro
     Ok(done)
 }
 
+/// Check before restoring commands. A different copy may have taken the same verb
+/// in the meantime, including its empty DelegateExecute.
+fn leave_other_delegates(
+    reg: &dyn Registry,
+    entries: &mut Vec<BackupEntry>,
+) -> Result<usize, Error> {
+    let mut skipped = 0;
+    for i in (0..entries.len()).rev() {
+        let entry = &entries[i];
+        if let Pattern::DesktopDelegate(command) = &entry.ours {
+            check_allowed(&entry.key)?;
+            if reg
+                .read(&entry.key, "")?
+                .is_some_and(|value| value != RegValue::sz(command))
+            {
+                entries.remove(i);
+                skipped += 1;
+            }
+        }
+    }
+    Ok(skipped)
+}
+
 /// What [`put_back`] did with one value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PutBack {
@@ -766,7 +844,10 @@ fn put_back(reg: &dyn Registry, entry: &BackupEntry) -> Result<PutBack, Error> {
     }
     // A backup from an older build may hold another Arke's command as the value before Arke:
     // that is Arke's too, so it goes away instead of coming back.
-    let prior = entry.prior.as_ref().filter(|p| !entry.ours.matches(p));
+    let prior = entry
+        .prior
+        .as_ref()
+        .filter(|p| matches!(entry.ours, Pattern::DesktopDelegate(_)) || !entry.ours.matches(p));
     match (prior, current) {
         (Some(prior), current) if current.as_ref() != Some(prior) => {
             reg.write(&entry.key, &entry.value, prior)?;
@@ -787,14 +868,71 @@ fn put_back(reg: &dyn Registry, entry: &BackupEntry) -> Result<PutBack, Error> {
 /// # Errors
 /// A registry or backup call failed; the backup is kept so it can be retried.
 pub fn restore(reg: &dyn Registry, store: &dyn BackupStore) -> Result<Restored, Error> {
+    restore_with(reg, store, None)
+}
+
+/// Restores the desktop copy's backup. Without it, only a verb that explicitly
+/// names this executable belongs to us. Never infer ownership from arke.exe alone.
+///
+/// # Errors
+/// As [`restore`].
+pub fn restore_desktop(
+    reg: &dyn Registry,
+    store: &dyn BackupStore,
+    exe: &Path,
+) -> Result<Restored, Error> {
+    restore_with(reg, store, Some(exe))
+}
+
+fn restore_with(
+    reg: &dyn Registry,
+    store: &dyn BackupStore,
+    desktop: Option<&Path>,
+) -> Result<Restored, Error> {
     let mut done = Restored::default();
     let backup = store.load()?;
     done.had_backup = backup.is_some();
-    let (mut entries, created) = if let Some(b) = backup {
+    let (mut entries, created) = if let Some(mut b) = backup {
+        if let Some(exe) = desktop {
+            // Older backups and a COM-only probe may use filename-wide patterns.
+            // Rebuild the ownership checks from this copy's actual path.
+            let ours = desktop_specs(exe, true, VerbMode::Command);
+            b.entries.retain_mut(|entry| {
+                let Some(spec) = ours
+                    .iter()
+                    .find(|s| s.key == entry.key && s.value == entry.value)
+                else {
+                    return false;
+                };
+                entry.ours = spec.pattern.clone();
+                true
+            });
+        }
         (b.entries, b.created_keys)
     } else {
         // No record of the originals: assume there were none.
-        let entries: Vec<BackupEntry> = specs(Path::new("arke.exe"), true, VerbMode::Command)
+        let fallback = if let Some(exe) = desktop {
+            let mut owned = Vec::new();
+            for spec in desktop_specs(exe, true, VerbMode::Command) {
+                if spec.stock {
+                    continue;
+                }
+                let command = match &spec.pattern {
+                    Pattern::DesktopDelegate(command) => command,
+                    _ => &spec.data,
+                };
+                if reg.read(&spec.key, "")?.as_ref() == Some(&RegValue::sz(command)) {
+                    owned.push(spec);
+                }
+            }
+            if owned.is_empty() {
+                return Ok(done);
+            }
+            owned
+        } else {
+            specs(Path::new("arke.exe"), true, VerbMode::Command)
+        };
+        let entries: Vec<BackupEntry> = fallback
             .into_iter()
             .map(|s| BackupEntry {
                 key: s.key,
@@ -806,6 +944,7 @@ pub fn restore(reg: &dyn Registry, store: &dyn BackupStore) -> Result<Restored, 
         let created = entries.iter().flat_map(|e| chain(&e.key)).collect();
         (entries, created)
     };
+    done.left_alone += leave_other_delegates(reg, &mut entries)?;
     in_put_back_order(&mut entries);
     for entry in &entries {
         check_allowed(&entry.key)?;
@@ -1289,7 +1428,7 @@ mod tests {
     const WIN_E_CMD: &str = r"Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command";
     const STOCK_DELEGATE: &str = "{11dbb47c-a525-400b-9e80-a54615a090c0}";
     const COM_SERVER: &str =
-        r"Software\Classes\CLSID\{AAA139D4-3681-4773-ACD9-2B7AD8A12002}\LocalServer32";
+        r"Software\Classes\CLSID\{7F3CF214-1919-46AE-86F9-C7035ABA06E2}\LocalServer32";
 
     fn exe() -> &'static Path {
         Path::new(EXE)
@@ -1556,6 +1695,108 @@ mod tests {
 
     fn cmd(exe: &str) -> String {
         format!(r#""{exe}" "%1""#)
+    }
+
+    const OTHER_EXE: &str = r"D:\Standalone Arke\arke.exe";
+    const OTHER_CLASS: &str = "{AAA139D4-3681-4773-ACD9-2B7AD8A12002}";
+
+    fn other_copy(reg: &MemoryRegistry, delegate: &str) {
+        for (verb, suffix) in FOLDER_VERBS {
+            let key = verb_key(verb);
+            reg.put(&key, "", &format!(r#""{OTHER_EXE}"{suffix}"#));
+            reg.put(&key, "DelegateExecute", delegate);
+        }
+        reg.put(WIN_E_CMD, "", &format!(r#""{OTHER_EXE}" --home"#));
+        reg.put(WIN_E_CMD, "DelegateExecute", "");
+        reg.put(
+            &classes_key(&format!(r"CLSID\{OTHER_CLASS}\LocalServer32")),
+            "",
+            &format!(r#""{OTHER_EXE}""#),
+        );
+    }
+
+    #[test]
+    fn desktop_turning_off_restores_the_previous_copy_including_empty_delegates() {
+        for delegate in ["", OTHER_CLASS] {
+            let reg = MemoryRegistry::default();
+            let backup = MemoryBackup::default();
+            other_copy(&reg, delegate);
+            let before = reg.snapshot();
+            register_com_class(&reg, &backup, exe()).unwrap();
+            for mode in [VerbMode::Command, VerbMode::Com, VerbMode::Com] {
+                apply_desktop_mode(&reg, &backup, exe(), true, mode).unwrap();
+                assert_eq!(reg.text(OPEN_CMD, "").unwrap(), cmd(EXE));
+            }
+            assert_eq!(reg.text(OPEN_CMD, "DelegateExecute").unwrap(), ARKE_CLSID);
+            apply_desktop_mode(&reg, &backup, exe(), false, VerbMode::Com).unwrap();
+            assert_eq!(
+                reg.text(WIN_E_CMD, "").unwrap(),
+                format!(r#""{OTHER_EXE}" --home"#)
+            );
+            assert_eq!(reg.text(WIN_E_CMD, "DelegateExecute").as_deref(), Some(""));
+            restore_desktop(&reg, &backup, exe()).unwrap();
+            assert_eq!(before, reg.snapshot());
+        }
+    }
+
+    #[test]
+    fn desktop_uninstall_leaves_a_later_handler_and_its_empty_delegate_alone() {
+        for delegate in ["", OTHER_CLASS] {
+            let reg = MemoryRegistry::default();
+            let backup = MemoryBackup::default();
+            apply_desktop_mode(&reg, &backup, exe(), true, VerbMode::Com).unwrap();
+            other_copy(&reg, delegate);
+            let other = MemoryRegistry::default();
+            other_copy(&other, delegate);
+            restore_desktop(&reg, &backup, exe()).unwrap();
+            assert_eq!(reg.snapshot(), other.snapshot());
+            restore_desktop(&reg, &backup, exe()).unwrap();
+            assert_eq!(reg.snapshot(), other.snapshot());
+        }
+    }
+
+    #[test]
+    fn desktop_without_registration_does_not_write_or_repair_unrelated_verbs() {
+        let reg = MemoryRegistry::default();
+        let store = MemoryBackup::default();
+        other_copy(&reg, "");
+        reg.make_key(THIS_PC);
+        let before = reg.snapshot();
+        let restored = restore_desktop(&reg, &store, exe()).unwrap();
+        assert_eq!(restored, Restored::default());
+        assert_eq!(before, reg.snapshot());
+        assert_eq!(reg.writes(), 0);
+    }
+
+    #[test]
+    fn desktop_dropping_win_e_keeps_the_newer_command_and_its_delegate() {
+        let reg = MemoryRegistry::default();
+        let store = MemoryBackup::default();
+        apply_desktop_mode(&reg, &store, exe(), true, VerbMode::Command).unwrap();
+        let later = format!(r#""{OTHER_EXE}" --home"#);
+        reg.put(WIN_E_CMD, "", &later);
+        apply_desktop_mode(&reg, &store, exe(), false, VerbMode::Command).unwrap();
+        restore_desktop(&reg, &store, exe()).unwrap();
+        assert_eq!(reg.text(WIN_E_CMD, ""), Some(later));
+        assert_eq!(reg.text(WIN_E_CMD, "DelegateExecute").as_deref(), Some(""));
+    }
+
+    #[test]
+    fn desktop_without_backup_only_releases_its_own_commands() {
+        let reg = MemoryRegistry::default();
+        let backup = MemoryBackup::default();
+        apply_desktop_mode(&reg, &backup, exe(), true, VerbMode::Com).unwrap();
+        reg.put(OPEN_CMD, "", &cmd(OTHER_EXE));
+        reg.put(OPEN_CMD, "DelegateExecute", "");
+        backup.remove().unwrap();
+        let result = restore_desktop(&reg, &backup, exe()).unwrap();
+        assert!(!result.had_backup);
+        assert_eq!(reg.text(OPEN_CMD, "").unwrap(), cmd(OTHER_EXE));
+        assert_eq!(reg.text(OPEN_CMD, "DelegateExecute").as_deref(), Some(""));
+        for key in [EXPLORE_CMD, NEW_WINDOW_CMD, WIN_E_CMD, COM_SERVER] {
+            assert!(reg.text(key, "").is_none());
+            assert!(reg.text(key, "DelegateExecute").is_none());
+        }
     }
 
     #[test]

@@ -230,9 +230,9 @@ mod tests {
 
     const EXE: &str = r"C:\Users\me\Tools\Arke\arke.exe";
     const SERVER: &str =
-        r"Software\Classes\CLSID\{AAA139D4-3681-4773-ACD9-2B7AD8A12002}\LocalServer32";
-    const CLASS: &str = r"Software\Classes\CLSID\{AAA139D4-3681-4773-ACD9-2B7AD8A12002}";
-    const APP_ID: &str = r"Software\Classes\AppID\{AAA139D4-3681-4773-ACD9-2B7AD8A12002}";
+        r"Software\Classes\CLSID\{7F3CF214-1919-46AE-86F9-C7035ABA06E2}\LocalServer32";
+    const CLASS: &str = r"Software\Classes\CLSID\{7F3CF214-1919-46AE-86F9-C7035ABA06E2}";
+    const APP_ID: &str = r"Software\Classes\AppID\{7F3CF214-1919-46AE-86F9-C7035ABA06E2}";
 
     fn exe() -> &'static Path {
         Path::new(EXE)
