@@ -164,7 +164,7 @@ pub(crate) fn applications() -> Applications {
     let mut entries = crate::catalog::discover();
     for (name, tool) in [
         ("Argus 活动监视器", activity_exe()),
-        ("Arke 文件管理器", manager_exe()),
+        ("MAC Desktop Files", manager_exe()),
     ] {
         if let Some(exe) = tool {
             entries.push(Entry {
@@ -284,7 +284,7 @@ pub fn file_manager(path: Option<&str>, query: Option<&str>) -> Result<(), Strin
     }
     let exe = manager_exe().ok_or_else(|| {
         crate::diagnostics::error("files.launch", "missing_executable");
-        "未找到Arke，请将 arke.exe 放在桌面程序旁。"
+        "未找到文件管理器，请将 arke.exe 放在桌面程序旁。"
     })?;
     let mut cmd = manager_window(&exe);
     if let Some(q) = query {
@@ -509,7 +509,7 @@ pub fn reveal(path: &str) -> Result<(), String> {
             return result.map_err(|e| format!("无法打开文件所在位置，{e}"));
         }
     }
-    let exe = manager_exe().ok_or("未找到Arke，请将 arke.exe 放在桌面程序旁。")?;
+    let exe = manager_exe().ok_or("未找到文件管理器，请将 arke.exe 放在桌面程序旁。")?;
     manager_window(&exe)
         .arg("--select")
         .arg(path)

@@ -118,7 +118,7 @@ pub(crate) fn in_front() -> String {
     // SAFETY: `class` is writable for its whole length.
     let len = unsafe { GetClassNameW(window, &mut class) };
     let whose = if process == std::process::id() {
-        "Arke"
+        "MAC Desktop Files"
     } else {
         "another program"
     };

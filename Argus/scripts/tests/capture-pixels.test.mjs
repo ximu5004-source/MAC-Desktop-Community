@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { spawnSync } from "node:child_process";
-import { differences, parityDifferences, pixels } from "../lib/capture-pixels.mjs";
+import { clientOrigin, compareChartPixels, differences, parityDifferences, pixels } from "../lib/capture-pixels.mjs";
 
 // An RGBA PNG from rows of [r, g, b, a] pixels; `filters` gives each row's PNG filter (0 or 1).
 function png(rows, filters = rows.map(() => 0)) {
@@ -31,6 +31,33 @@ function png(rows, filters = rows.map(() => 0)) {
 }
 
 const grey = (value) => [value, value, value, 255];
+test("client coordinates follow native and custom resize strips at every DPI", () => {
+  const client = { width: 1000, height: 680 };
+  for (const x of [0, 1, 8, 10, 12, 16]) {
+    const shot = { width: 1000 + 2 * x, height: 680 + x };
+    assert.deepEqual(clientOrigin(shot, client), { x, y: 0 });
+  }
+  assert.deepEqual(clientOrigin({ width: 1016, height: 696 }, client), { x: 8, y: 8 });
+});
+
+test("compare translated chart pixels without relaxing the tolerance for the adjacent UI", () => {
+  const dir = mkdtempSync(join(tmpdir(), "argus-clip-"));
+  try {
+    const a = join(dir, "a.png"), b = join(dir, "b.png");
+    const rows = Array.from({ length: 32 }, () => Array.from({ length: 48 }, () => grey(0)));
+    writeFileSync(a, png(rows));
+    rows[5][27] = grey(2); // Rightmost pixel of a 10 × 10 DP chart at 2x, inset 8.
+    rows[5][30] = grey(1); // Outside its existing two-pixel AA margin.
+    writeFileSync(b, png(rows));
+    const result = compareChartPixels(a, b, [{ clip: [0, 0, 10, 10] }], 2, { width: 32, height: 24 });
+    assert.equal(result.changedPixels, 2);
+    assert.equal(result.maxChannelDelta, 2);
+    assert.equal(result.maxOutsideCharts, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 const image = (edit = () => {}) => {
   const rows = Array.from({ length: 6 }, () => Array.from({ length: 5 }, () => grey(40)));
   edit(rows);

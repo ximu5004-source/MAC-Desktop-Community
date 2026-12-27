@@ -506,7 +506,10 @@ impl WelcomePage {
         let icons = self.cards(
             ("welcome-icons", Group::Icons, t!("settings.file_icons")),
             // The app's name, the same in every language.
-            [Cow::Borrowed("Arke"), t!("settings.file_icons_system")],
+            [
+                Cow::Borrowed("MAC Desktop Files"),
+                t!("settings.file_icons_system"),
+            ],
             FILE_ICONS.iter().position(|i| *i == s.file_icons),
             icon_picks,
             FILE_ICONS.map(icon_samples),

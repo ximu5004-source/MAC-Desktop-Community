@@ -577,6 +577,69 @@ QuadFragmentInput quad_vertex(uint vertex_id: SV_VertexID, uint instance_id: SV_
     return output;
 }
 
+// The same smooth, rolled cross-section drives the transmitted ray, the
+// caustic and the specular lobe. All measurements are in device pixels.
+struct GlassProfile {
+    float depth;
+    float width;
+    float2 outward;
+    float slope;
+};
+
+GlassProfile glass_profile(float2 p, float2 half_size, float radius, float scale) {
+    float2 q = abs(p) - half_size + radius;
+    float2 outside = max(q, 0.);
+    float len = length(outside);
+    GlassProfile g;
+    g.depth = radius - len - min(max(q.x, q.y), 0.);
+    g.outward = sign(p) * (len > 0.0001
+        ? outside / max(len, 0.0001)
+        : (q.x > q.y ? float2(1., 0.) : float2(0., 1.)));
+    g.width = max(0.5, min(radius * 0.68, 22. * scale));
+    float t = saturate(1. - g.depth / g.width);
+    g.slope = t * t * (2.48 - 1.48 * t);
+    return g;
+}
+
+// Snell's law for a normally incident ray through the curved top surface.
+// A flat center stays registered with the texture instead of magnifying the
+// whole rectangle. Use different indices at the two ends of the spectrum.
+float2 glass_offset(GlassProfile g, float eta) {
+    float z = sqrt(saturate(1. - g.slope * g.slope));
+    float k = sqrt(saturate(1. - eta * eta * g.slope * g.slope)) - eta * z;
+    float travel = (g.width * 1.39) * k * g.slope / (eta + k * z);
+    return -g.outward * travel;
+}
+
+float4 glass_coating(float4 tint, float2 p, float2 half_size, float radius,
+                     float scale, float2 light, float strength) {
+    GlassProfile g = glass_profile(p, half_size, radius, scale);
+    // A plane-parallel face transmits its backdrop without a bright centre.
+    // Keep the pigment continuous through the roll; do not paint a second
+    // inner shape or a radial wash, even while the pointer is moving.
+    if (g.depth >= g.width) return tint;
+    float2 uv = p / max(half_size, 1.);
+    float2 delta = (light - p) / (82. * scale);
+    float spot = exp2(-dot(delta, delta) * 1.42);
+    float facing = dot(g.outward, normalize(float2(-0.58, -0.815) - uv * 0.23));
+    float key = saturate(facing);
+    float bounce = saturate(-facing);
+    float2 square = float2(key * key, bounce * bounce);
+    float2 lobe = square * square;
+    float d = max(g.depth, 0.) / scale;
+    float glint = exp2(-2.55 * (d - 0.48) * (d - 0.48));
+    float roll = g.slope * g.slope;
+    float caustic = roll * exp2(-0.40 * (d - 2.65) * (d - 2.65));
+    // Two unequal specular arcs, a soft internal reflection and a faint
+    // opposing absorption lobe. All contributions reach zero at the plane.
+    float shine = glint * (0.64 * lobe.x + 0.46 * lobe.y + 0.28 * spot)
+        + roll * (0.092 * lobe.x + 0.054 * lobe.y + 0.114 * spot)
+        + caustic * (0.114 * bounce + 0.066 * spot);
+    float shade = roll * (0.028 + 0.062 * (1. - abs(facing))) + caustic * key * 0.035;
+    float4 body = over(tint, float4(0.013, 0.035, 0.074, strength * shade));
+    return over(body, float4(0.963, 0.988, 1., saturate(shine) * strength));
+}
+
 float4 quad_fragment(QuadFragmentInput input): SV_Target {
     if ((input.quad_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
         return input.background.color0;
@@ -598,6 +661,14 @@ float4 quad_fragment(QuadFragmentInput input): SV_Target {
 
     // Radius of the nearest corner
     float corner_radius = pick_corner_radius(center_to_point, quad.corner_radii);
+
+    [branch]
+    if (quad.background.tag == 4u && corner_radius > 0.) {
+        background = glass_coating(background, center_to_point, half_size, corner_radius,
+            max(0.5, quad.background.gradient_angle_or_pattern_height),
+            float2(quad.background.colors[0].percentage, quad.background.colors[1].percentage),
+            quad.background.colors[0].color.a);
+    }
 
     float2 border = float2(
         center_to_point.x < 0.0 ? quad.border_widths.left : quad.border_widths.right,
@@ -908,7 +979,7 @@ struct Shadow {
     Bounds shape_bounds;
     Corners shape_corner_radii;
     uint inset;
-    uint pad; // align to 8 bytes
+    uint exterior;
 };
 
 struct PreparedBlurredRoundedRect {
@@ -1018,7 +1089,15 @@ float4 shadow_fragment(ShadowFragmentInput input): SV_TARGET {
         alpha = blurred_rounded_rect(source_pixel(input.position, input.face_pixel) - center, input.blur);
     }
 
-    if (shadow.inset != 0u) {
+    if (shadow.exterior != 0u) {
+        // An outer-only contact shadow is essential when the live scene
+        // sits below this transparent swap chain. Normal drop shadows are
+        // solid under a panel and turn its clear centre into dark plastic.
+        float2 at = source_pixel(input.position, input.face_pixel);
+        float distance = quad_sdf(at, shadow.shape_bounds, shadow.shape_corner_radii);
+        float v = saturate((at.y - shadow.shape_bounds.origin.y) / max(1., shadow.shape_bounds.size.y));
+        alpha *= saturate(0.5 + distance) * (0.22 + 0.78 * v);
+    } else if (shadow.inset != 0u) {
         // The inset shadow is the complement of the (blurred) hole rect, clipped to the element.
         // `saturate(0.5 - d)` gives a 1-pixel antialiased edge: d <= -0.5 -> 1, d >= 0.5 -> 0.
         alpha = 1.0 - alpha;
@@ -1353,7 +1432,8 @@ SubpixelSpriteFragmentOutput subpixel_sprite_fragment(MonochromeSpriteFragmentIn
 
 struct PolychromeSprite {
     uint order;
-    uint pad;
+    float lens_scale;
+    float4 lens_crop;
     AtlasTile tile;
     uint grayscale;
     float opacity;
@@ -1380,12 +1460,15 @@ PolychromeSpriteFragmentInput polychrome_sprite_vertex(uint vertex_id: SV_Vertex
     PolychromeSprite sprite = poly_sprites[sprite_id];
     ClippedVertex vertex = clip_to_mask(unit_vertex, sprite.bounds, sprite.content_mask);
     float4 device_position = to_device_position_impl(vertex.position);
-    float2 tile_position = to_tile_position(vertex.unit_vertex, sprite.tile);
+    float2 uv = sprite.lens_scale == 0. ? vertex.unit_vertex
+        : sprite.lens_crop.xy + vertex.unit_vertex * sprite.lens_crop.zw;
+    float2 tile_position = to_tile_position(uv, sprite.tile);
 
     PolychromeSpriteFragmentInput output;
     output.position = device_position;
     output.tile_position = tile_position;
-    bool simple = !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u;
+    bool simple = !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u
+        && sprite.lens_scale == 0.;
     output.sprite_id = sprite_id | (simple ? SIMPLE_PRIMITIVE_FLAG : 0u);
     output.opacity = sprite.opacity;
     float2 atlas_size;
@@ -1402,12 +1485,43 @@ float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Targe
     // Arke: an image drawn bigger than it is samples past the middle of its outermost texels,
     // which blends in the image beside it in the atlas; stay inside its own.
     float2 tile_position = clamp(input.tile_position, input.tile_inner.xy, input.tile_inner.zw);
-    float4 color = t_sprite.Sample(s_sprite, tile_position);
     if ((input.sprite_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
+        float4 color = t_sprite.SampleLevel(s_sprite, tile_position, 0.);
         return float4(color.rgb, color.a * input.opacity);
     }
 
     PolychromeSprite sprite = poly_sprites[input.sprite_id];
+    [branch]
+    if (sprite.lens_scale != 0.) {
+        float2 half_size = 0.5 * sprite.bounds.size;
+        float2 p = source_pixel(input.position, input.face_pixel) - sprite.bounds.origin - half_size;
+        GlassProfile g = glass_profile(p, half_size, pick_corner_radius(p, sprite.corner_radii),
+                                       abs(sprite.lens_scale));
+        bool detail = sprite.lens_scale < 0.;
+        // The optical slope is smooth all the way into the face. A separate
+        // threshold here draws a second, visibly inset outline on gradients.
+        float weight = detail ? g.slope : 1.;
+        if (weight <= 0. || g.depth <= -0.5) return 0.;
+        float2 atlas_size;
+        t_sprite.GetDimensions(atlas_size.x, atlas_size.y);
+        float2 texel = sprite.lens_crop.zw * float2(sprite.tile.bounds.size)
+            / (atlas_size * max(sprite.bounds.size, 1.));
+        float2 low = input.tile_inner.xy;
+        float2 high = input.tile_inner.zw;
+        float2 uv = input.tile_position + glass_offset(g, 0.68) * texel;
+        float4 through = t_sprite.SampleLevel(s_sprite, clamp(uv, low, high), 0.);
+        // Confine chromatic separation to the high-detail rim, including
+        // each channel's own clamp to the current atlas tile.
+        if (detail) {
+            float2 red = input.tile_position + glass_offset(g, 0.694) * texel;
+            float2 blue = input.tile_position + glass_offset(g, 0.666) * texel;
+            through.r = t_sprite.SampleLevel(s_sprite, clamp(red, low, high), 0.).r;
+            through.b = t_sprite.SampleLevel(s_sprite, clamp(blue, low, high), 0.).b;
+        }
+        through.a *= input.opacity * weight * saturate(0.5 + g.depth);
+        return through;
+    }
+    float4 color = t_sprite.SampleLevel(s_sprite, tile_position, 0.);
     if (sprite.grayscale != 0u) {
         color.rgb = dot(color.rgb, GRAYSCALE_FACTORS);
     }

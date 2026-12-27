@@ -1472,10 +1472,19 @@ impl NativeTable {
                 ));
         }
         let processes = self.page == Page::Processes;
+        let name_space = self
+            .columns
+            .first()
+            .map_or(self.available, |column| column.width.min(self.available));
+        let compact_name = processes && name_space < px(180.);
         // Connections gathered under their programs fold as process groups do.
         let grouped = self.page == Page::Network
             && app.is_some_and(|desktop| desktop.net_lists.connection_view == ConnectionView::Apps);
-        let mut element = element.gap_2();
+        let mut element = if compact_name {
+            element.gap_1()
+        } else {
+            element.gap_2()
+        };
         if processes || grouped {
             let visual_depth = row.depth.min(super::widths::MAX_VISUAL_TREE_DEPTH);
             element = element.pl(px(6. + inset + visual_depth as f32 * 20.));
@@ -1588,7 +1597,12 @@ impl NativeTable {
         // The image name gives way first in a narrow column, cut short with
         // an ellipsis before the name is; it does not fill the column, so the
         // marks after it stay beside the text however wide the column is.
-        if processes && !facts.detail.is_empty() {
+        // In a compact name column keep the primary name, fold affordance
+        // and status badges legible. The executable remains in the name tip.
+        // A group also carries a member count and can carry a status
+        // glyph. Make room for its title before adding a second name.
+        let detail_threshold = if group { 256. } else { 208. };
+        if processes && !facts.detail.is_empty() && name_space >= px(detail_threshold) {
             element = element.child(
                 cell_text::cached_inline_text(
                     facts.detail.clone(),
@@ -1605,7 +1619,31 @@ impl NativeTable {
         // states (efficiency mode, suspended), then what the program is
         // (administrator, 32-bit, unsigned): a mark never shrinks, so a
         // narrow column cuts the least pressing from the end.
-        if processes {
+        if compact_name {
+            // A full pill can take the whole name away beside the fold
+            // control and member count. Preserve the warning level and
+            // expose every label from both the dot and the name tooltip.
+            let marks = facts.marks.shown(self.cell_values.shown_marks);
+            let warning = marks.hung > 0 || marks.invalid > 0 || facts.leak.is_some();
+            if warning
+                || facts.efficiency_count > 0
+                || facts.all_suspended
+                || marks.elevated > 0
+                || marks.x86 > 0
+                || marks.unsigned > 0
+            {
+                let dot = plain()
+                    .flex_shrink_0()
+                    .size(px(7.))
+                    .rounded_full()
+                    .bg(if warning { p.io } else { p.muted });
+                element = element.child(hint(
+                    dot,
+                    "marks",
+                    near.then(|| self.name_marks_line(row)).flatten(),
+                ));
+            }
+        } else if processes {
             let marks = facts.marks.shown(self.cell_values.shown_marks);
             // A window that stopped responding: in amber like a leak, for how
             // long under the pointer.

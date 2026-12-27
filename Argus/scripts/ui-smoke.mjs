@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import assert from "node:assert/strict";
 import { cleanupTestProfile, panics, testDirectories } from "./lib/owned-test.mjs";
-import { compareChartPixels, pixels } from "./lib/capture-pixels.mjs";
+import { clientOrigin, compareChartPixels, pixels } from "./lib/capture-pixels.mjs";
 import { outdatedSize, windowProbe } from "./lib/window-probe.mjs";
 const root = resolve(import.meta.dirname, "..");
 process.chdir(root);
@@ -234,7 +234,8 @@ const compareCompositedCaptures = (left, right, layoutLabel) => {
   const state = events.findLast(e => e.event === "ui-chart-states" && e.label === layoutLabel);
   const conditions = events.findLast(e => e.event === "ui-conditions" && e.label === layoutLabel);
   assert(state && conditions, "comparison chart bounds missing");
-  const scoped = compareChartPixels(resolve(output, `${left}.png`), resolve(output, `${right}.png`), state.charts, conditions.dpiScale);
+  const client = events.findLast(e => e.event === "ui-layout" && e.label === layoutLabel).nativeWindow;
+  const scoped = compareChartPixels(resolve(output, `${left}.png`), resolve(output, `${right}.png`), state.charts, conditions.dpiScale, client);
   assert.equal(scoped.maxChannelDelta, native.maxChannelDelta, "pixel decoder disagrees with native probe");
   assert.equal(scoped.changedPixels, native.changedPixels, "pixel count disagrees with native probe");
   return scoped;
@@ -247,10 +248,11 @@ function vitalBackground(picture, layoutLabel, chart) {
   const { dpiScale } = events.findLast(e => e.event === "ui-conditions" && e.label === layoutLabel);
   const [left, top, width] = state.charts.find(c => c.chart === chart).clip;
   const shot = pixels(resolve(output, `${picture}.png`));
-  // Window captures include a one-pixel border around client coordinates.
-  const y = 1 + Math.round((top + 4) * dpiScale);
-  const first = 1 + Math.ceil((left + width * 0.25) * dpiScale);
-  const last = 1 + Math.floor((left + width * 0.7) * dpiScale);
+  const client = events.findLast(e => e.event === "ui-layout" && e.label === layoutLabel).nativeWindow;
+  const origin = clientOrigin(shot, client);
+  const y = origin.y + Math.round((top + 4) * dpiScale);
+  const first = origin.x + Math.ceil((left + width * 0.25) * dpiScale);
+  const last = origin.x + Math.floor((left + width * 0.7) * dpiScale);
   const rgb = x => shot.data.readUIntBE((y * shot.width + x) * shot.channels, 3);
   const reference = rgb(last);
   for (let x = first; x < last; x++) assert.equal(rgb(x), reference, `${picture}: stripe at (${x}, ${y})`);
@@ -947,10 +949,13 @@ try {
 }
 if (exitCode !== 0 || error || events.some((e) => e.event === "focusViolation"))
   throw Error(`Native validation failed: ${[error, ...panics(logs)].join("\n")}`);
-for (const event of events.filter((e) => e.event === "ui-caption" && !e.label.endsWith("-dialog"))) {
+for (const event of events.filter((e) => e.event === "ui-caption")) {
   assert(event.dragPoints > 0, `${event.label}: empty title bar lost its native drag region`);
-  assert(event.actionsAreClient, `${event.label}: search box or page bar controls were classified as draggable caption`);
-  assert(event.stretchDrags, `${event.label}: the page bar's empty stretch does not drag the window`);
+  // A modal blocks page actions, but never the lights or the pin.
+  if (!event.label.endsWith("-dialog")) {
+    assert(event.actionsAreClient, `${event.label}: search box or page bar controls were classified as draggable caption`);
+    assert(event.stretchDrags, `${event.label}: the page bar's empty stretch does not drag the window`);
+  }
   assert(event.minimize && event.maximize && event.close, `${event.label}: native caption controls were lost`);
   assert(event.keepOnTopIsClient, `${event.label}: the keep-on-top button was classified as a caption area`);
   assert(event.underCaptionsDrags, `${event.label}: the title row under the caption buttons does not drag the window`);

@@ -15,7 +15,7 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "CompanyName", "Arke contributors"
+      VALUE "CompanyName", "MAC Desktop / JONA"
       VALUE "FileDescription", "MAC Desktop Files (based on Arke)"
       VALUE "FileVersion", "@VERSION@"
       VALUE "InternalName", "arke"

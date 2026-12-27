@@ -178,7 +178,7 @@ pub(crate) fn find_running(
     process_match(name_matches, |path, _| path_matches(path))
 }
 pub(crate) fn process_match(
-    name_matches: impl Fn(&str) -> bool,
+    mut name_matches: impl FnMut(&str) -> bool,
     mut path_matches: impl FnMut(&str, HANDLE) -> bool,
 ) -> Option<String> {
     use windows::Win32::System::Threading::{

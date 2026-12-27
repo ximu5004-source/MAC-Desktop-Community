@@ -289,6 +289,11 @@ impl NativeTable {
                 })
                 .collect::<Vec<_>>();
             let mut allocated = widths::allocate(&naturals, room);
+            if fields.first().is_some_and(|field| field.key == "name")
+                && preferences.set_width("name").is_none()
+            {
+                widths::reserve_readings(&mut allocated, room);
+            }
             // Full width: the name column takes the room the others leave,
             // unless it was dragged to a width of its own.
             if preferences.full_width && preferences.set_width("name").is_none() {
@@ -382,6 +387,9 @@ impl NativeTable {
                 flexible.retain(|&f| f != i);
             }
             free = free.max(0.);
+        }
+        if page == Page::Network {
+            widths::fit_list_start(&mut widths, room + CELL_PADDING, false);
         }
         // A column bound for another width glides there from where it is
         // drawn now; one already on its way to that width keeps going.
@@ -562,10 +570,16 @@ impl NativeTable {
                 },
             })
             .collect::<Vec<_>>();
-        widths::fill(
-            &shares,
-            f32::from(self.available) - ROW_INSET * 2. - CELL_PADDING,
-        )
+        let room = f32::from(self.available) - ROW_INSET * 2. - CELL_PADDING;
+        let (mut widths, reach) = widths::fill(&shares, room);
+        if dragged.is_none() && self.list_widths.is_empty() {
+            // Paint reaches through the scrollbar gutter. End the last
+            // complete cell at the visible edge, so no sliver of text from
+            // the following column appears behind the thumb.
+            widths::fit_list_start(&mut widths, room + CELL_PADDING, true);
+            widths::fit_list_end(&mut widths, room);
+        }
+        (widths, reach)
     }
     /// A list column's edge being dragged (the table's width for it has
     /// moved off the column's): the columns share the room as they will once

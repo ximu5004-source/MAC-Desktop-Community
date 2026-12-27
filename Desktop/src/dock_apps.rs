@@ -35,7 +35,7 @@ impl Background {
     }
 }
 
-pub(crate) fn background_apps(pins: &[String]) -> Vec<Background> {
+fn background_apps(pins: &[String]) -> (Vec<Background>, bool) {
     let candidates: Vec<_> = pins
         .iter()
         .map(String::as_str)
@@ -53,8 +53,12 @@ pub(crate) fn background_apps(pins: &[String]) -> Vec<Background> {
         .iter()
         .map(|p| executable(p).to_ascii_lowercase())
         .collect();
+    // Reuse this off-thread snapshot. Merely checking a process name does not
+    // require a handle, a separate enumeration or polling from the glass pass.
+    let mut moving_wallpaper = false;
     crate::inventory::process_match(
         |name| {
+            moving_wallpaper |= crate::glass::wallpaper_player(name);
             Messenger::from_path(name).is_some()
                 || !ids.is_empty()
                 || names.contains(&name.to_ascii_lowercase())
@@ -85,7 +89,7 @@ pub(crate) fn background_apps(pins: &[String]) -> Vec<Background> {
             false
         },
     );
-    apps
+    (apps, moving_wallpaper)
 }
 
 fn executable(path: &str) -> &str {
@@ -259,11 +263,14 @@ impl Desktop {
             .map(|p| self.dock_target(p).to_owned())
             .collect::<Vec<_>>();
         cx.spawn(async move |weak, cx| {
-            let next = cx
+            let (next, moving_wallpaper) = cx
                 .background_spawn(async move { background_apps(&pins) })
                 .await;
             let _ = weak.update(cx, |d, cx| {
                 d.loading_background = false;
+                if !d.preview {
+                    d.glass_wallpaper_mode(moving_wallpaper, cx);
+                }
                 if next != d.background {
                     d.background = next;
                     d.sync_dock_order();

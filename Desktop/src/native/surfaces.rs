@@ -802,6 +802,7 @@ impl Render for Surface {
                 Role::Dock => {
                     d.use_dock(raw);
                     glass::begin(w, None, cx);
+                    d.project_glass(w, screen);
                     if !w.is_window_hovered() {
                         d.leave_dock();
                         d.dock_shown = false;

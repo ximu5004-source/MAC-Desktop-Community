@@ -48,7 +48,8 @@ try {
                 # Argus configures its own runtime linkage and embeds two task manager helpers.
                 $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]31
                 $env:ARGUS_BUILD_ASSETS = Join-Path $env:CARGO_TARGET_DIR 'release'
-                $env:ARGUS_BUILD_METADATA = 'macdesktop.110'
+                $desktopVersion = (Select-String -LiteralPath (Join-Path $root 'Cargo.toml') -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+                $env:ARGUS_BUILD_METADATA = 'macdesktop.' + ($desktopVersion -replace '\+','.')
                 node scripts/build.mjs
             }
             if ($LASTEXITCODE) { throw "$name 构建失败 ($LASTEXITCODE)" }

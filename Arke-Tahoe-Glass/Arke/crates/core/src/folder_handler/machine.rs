@@ -18,7 +18,7 @@
 //!
 //! Keys here are relative to `HKEY_LOCAL_MACHINE`, through the same [`Registry`] trait as the
 //! per-user registration. On their own the values open nothing: only the folder verbs of an
-//! account with "Open folders in Arke" on name the class.
+//! account with "Open folders in MAC Desktop Files" on name the class.
 
 use std::path::Path;
 
@@ -30,9 +30,9 @@ pub const RUN_AS: &str = "Interactive User";
 /// installer's).
 pub const MARK_VALUE: &str = "RegisteredBy";
 /// [`MARK_VALUE`]'s text.
-pub const MARK: &str = "Open folders in Arke";
+pub const MARK: &str = "Open folders in MAC Desktop Files";
 /// The class's name, as the installer writes it.
-const NAME: &str = "Arke";
+const NAME: &str = "MAC Desktop Files";
 
 /// `Software\Classes\CLSID\{class}`.
 fn class_key() -> String {
@@ -230,9 +230,9 @@ mod tests {
 
     const EXE: &str = r"C:\Users\me\Tools\Arke\arke.exe";
     const SERVER: &str =
-        r"Software\Classes\CLSID\{8F3B6C21-4E7A-4D2B-9C5E-A1D04F7E3340}\LocalServer32";
-    const CLASS: &str = r"Software\Classes\CLSID\{8F3B6C21-4E7A-4D2B-9C5E-A1D04F7E3340}";
-    const APP_ID: &str = r"Software\Classes\AppID\{8F3B6C21-4E7A-4D2B-9C5E-A1D04F7E3340}";
+        r"Software\Classes\CLSID\{AAA139D4-3681-4773-ACD9-2B7AD8A12002}\LocalServer32";
+    const CLASS: &str = r"Software\Classes\CLSID\{AAA139D4-3681-4773-ACD9-2B7AD8A12002}";
+    const APP_ID: &str = r"Software\Classes\AppID\{AAA139D4-3681-4773-ACD9-2B7AD8A12002}";
 
     fn exe() -> &'static Path {
         Path::new(EXE)
@@ -249,7 +249,7 @@ mod tests {
 
     /// What `installer/arke.iss` writes for an all-users install at `exe`.
     fn installer(reg: &MemoryRegistry, exe: &str) {
-        reg.put(CLASS, "", "Arke");
+        reg.put(CLASS, "", "MAC Desktop Files");
         reg.put(CLASS, "AppID", ARKE_CLSID);
         reg.put(SERVER, "", &format!("\"{exe}\""));
         reg.put(APP_ID, "RunAs", RUN_AS);

@@ -332,7 +332,7 @@ pub(super) mod tests {
 
     const EXE: &str = r"D:\APP\Tool\Arke\arke.exe";
     const SERVER: &str =
-        r"Software\Classes\CLSID\{8F3B6C21-4E7A-4D2B-9C5E-A1D04F7E3340}\LocalServer32";
+        r"Software\Classes\CLSID\{AAA139D4-3681-4773-ACD9-2B7AD8A12002}\LocalServer32";
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|&a| a.to_owned()).collect()
@@ -480,8 +480,8 @@ pub(super) mod tests {
     #[test]
     fn leaves_an_all_users_install_alone() {
         let fake = FakeMachine::new(true);
-        let class = r"Software\Classes\CLSID\{8F3B6C21-4E7A-4D2B-9C5E-A1D04F7E3340}";
-        let app_id = r"Software\Classes\AppID\{8F3B6C21-4E7A-4D2B-9C5E-A1D04F7E3340}";
+        let class = r"Software\Classes\CLSID\{AAA139D4-3681-4773-ACD9-2B7AD8A12002}";
+        let app_id = r"Software\Classes\AppID\{AAA139D4-3681-4773-ACD9-2B7AD8A12002}";
         fake.reg
             .put(class, "AppID", arke_core::folder_handler::ARKE_CLSID);
         fake.reg.put(app_id, "RunAs", machine::RUN_AS);

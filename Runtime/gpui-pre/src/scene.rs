@@ -912,7 +912,7 @@ pub struct Shadow {
     pub shape_bounds: Bounds<ScaledPixels>,
     pub shape_corner_radii: Corners<ScaledPixels>,
     pub inset: PaddedBool32,
-    pub pad: u32, // align to 8 bytes
+    pub exterior: PaddedBool32,
 }
 
 impl From<Shadow> for Primitive {
@@ -1149,7 +1149,12 @@ impl From<SubpixelSprite> for Primitive {
 #[expect(missing_docs)]
 pub struct PolychromeSprite {
     pub order: DrawOrder,
-    pub pad: u32,
+    /// Zero on ordinary sprites. The magnitude is the lens scale in device
+    /// pixels per point. Negative selects the higher detail edge pass.
+    pub lens_scale: f32,
+    /// Normalized source (left, top, width, height) before atlas quantization.
+    /// Used only for glass. The whole atlas tile stays available to the ray.
+    pub lens_crop: [f32; 4],
     pub tile: AtlasTile,
     pub grayscale: PaddedBool32,
     pub opacity: f32,

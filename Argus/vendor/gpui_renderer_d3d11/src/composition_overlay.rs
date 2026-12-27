@@ -311,7 +311,7 @@ impl D3D11Renderer {
         }
         unsafe {
             if attaching {
-                comp.comp_target.SetRoot(&layers.root)?;
+                comp.comp_target.set_root(Some(&layers.root))?;
             }
             crate::ui_activity::commit(|| comp.comp_device.Commit())?;
         }
@@ -341,7 +341,7 @@ impl D3D11Renderer {
             .as_mut()
             .context("missing compositor")?;
         unsafe {
-            comp.comp_target.SetRoot(comp.swap_visual.as_ref())?;
+            comp.comp_target.set_root(comp.swap_visual.as_ref())?;
             commit_overlay_handoff(&mut comp.overlay, || {
                 crate::ui_activity::commit(|| comp.comp_device.Commit())
             })?;

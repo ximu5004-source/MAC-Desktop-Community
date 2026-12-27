@@ -89,7 +89,7 @@ pub fn owners_of_host_passwords(places: &[RemoteUrl]) -> Vec<&RemoteUrl> {
 }
 
 /// Prefix of every target name Arke writes (`Arke:...`).
-pub const TARGET_PREFIX: &str = "Arke:";
+pub const TARGET_PREFIX: &str = "JONA.MACDesktop.Files:";
 
 /// Whether a Credential Manager target name is one of Arke's (case as Windows compares them).
 #[must_use]
@@ -385,7 +385,7 @@ mod tests {
     fn only_arke_targets_are_forgotten() {
         assert!(is_arke_target("Arke:nas.local"));
         assert!(is_arke_target("arke:files.example.com"));
-        assert!(!is_arke_target("Arke:"));
+        assert!(!is_arke_target("JONA.MACDesktop.Files:"));
         assert!(!is_arke_target("Arkey:host"));
         assert!(!is_arke_target("git:https://github.com"));
         assert!(!is_arke_target("Ark"));

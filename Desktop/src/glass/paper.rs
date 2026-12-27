@@ -3,7 +3,7 @@
 use super::*;
 use image::imageops::{self, FilterType};
 
-struct Textures {
+pub(super) struct Textures {
     center: Picture,
     rim: Option<Picture>,
     backdrop: Option<(Region, Bounds<Pixels>, Picture)>,
@@ -57,6 +57,29 @@ pub(super) struct Paper {
     textures: Textures,
 }
 
+/// The live desktop needs just one sharp detail texture per static wallpaper.
+/// Filter on the wallpaper worker, never on mouse move or window activation.
+pub(super) fn reflection(image: &Picture) -> Option<Picture> {
+    let dimensions = image.size(0);
+    let source = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(
+        dimensions.width.0 as u32,
+        dimensions.height.0 as u32,
+        image.as_bytes(0)?,
+    )?;
+    let long = source.width().max(source.height());
+    if source.width().min(source.height()) < 32 {
+        return None;
+    }
+    let factor = (1440. / long as f32).min(1.);
+    let small = imageops::resize(
+        &source,
+        (source.width() as f32 * factor).round().max(1.) as u32,
+        (source.height() as f32 * factor).round().max(1.) as u32,
+        FilterType::Triangle,
+    );
+    Some(texture(&small, 0.8, crate::frost::GLASS_CHROMA))
+}
+
 fn texture(small: &image::RgbaImage, sigma: f32, chroma: f32) -> Picture {
     let mut frame = imageops::blur(small, sigma.clamp(0.5, 14.));
     // GPUI stores sampled bitmaps as BGRA.
@@ -99,9 +122,27 @@ impl Textures {
             imageops::resize(&pixels, width, height, FilterType::Triangle)
         };
         let sigma = blur * ratio / factor.max(0.01);
+        // Preserve thin lines for the optical band. Sharing the diffuse
+        // image's 5:1 reduction erased them before they reached the shader.
+        let rim = (!quick).then(|| {
+            let ratio = (factor * 0.66)
+                .min(1.)
+                .min(1600. / pixels.width().max(pixels.height()) as f32);
+            let sharp = imageops::resize(
+                &pixels,
+                (pixels.width() as f32 * ratio).round().max(1.) as u32,
+                (pixels.height() as f32 * ratio).round().max(1.) as u32,
+                FilterType::Triangle,
+            );
+            texture(
+                &sharp,
+                (blur * ratio / factor.max(0.01) * 0.075).max(0.6),
+                crate::frost::GLASS_CHROMA,
+            )
+        });
         Some(Self {
-            center: texture(&small, sigma, 1.38),
-            rim: (!quick).then(|| texture(&small, crate::frost::RIM_RATIO * sigma, 1.56)),
+            center: texture(&small, sigma, crate::frost::GLASS_CHROMA),
+            rim,
             backdrop: None,
         })
     }
@@ -116,45 +157,29 @@ impl Textures {
         }
     }
 
-    fn paint(
+    pub(super) fn paint(
         &self,
         w: &mut Window,
         b: Bounds<Pixels>,
         cover: Bounds<Pixels>,
-        region: Region,
+        radius: Pixels,
     ) -> bool {
-        let scale = w.scale_factor();
-        let zoom = region.magnification();
-        let magnify = |amount: f32| {
-            Bounds::new(
-                b.center() + (cover.origin - b.center()) * amount,
-                size(cover.size.width * amount, cover.size.height * amount),
-            )
-        };
-        let mut center = b;
-        let mut radius = px(region.radius / scale);
-        if let Some(rim) = &self.rim
-            && let Some(inner) = region.interior(scale)
-        {
-            // Bend the less diffused band a little more strongly than the body.
-            let lens = 1. + (zoom - 1.) * 1.9;
-            if w.paint_image(b, magnify(lens), radius.into(), rim.clone(), 0, false)
-                .is_ok()
-            {
-                let inset = px((inner.left - region.left) / scale);
-                center = b.inset(inset);
-                radius = px(inner.radius / scale);
-            }
+        if radius < px(4.) {
+            return w
+                .paint_image(b, cover, radius.into(), self.center.clone(), 0, false)
+                .is_ok();
         }
-        w.paint_image(
-            center,
-            magnify(zoom),
-            radius.into(),
-            self.center.clone(),
-            0,
-            false,
-        )
-        .is_ok()
+        if w.paint_glass_image(b, cover, radius, self.center.clone(), false)
+            .is_err()
+        {
+            return false;
+        }
+        if let Some(rim) = &self.rim {
+            // A soft transition using the same ray as the diffuse body. A
+            // missing detail texture should never punch a hole in the lens.
+            let _ = w.paint_glass_image(b, cover, radius, rim.clone(), true);
+        }
+        true
     }
 }
 
@@ -165,7 +190,8 @@ impl Paper {
 
     pub(super) fn paint(&self, w: &mut Window, b: Bounds<Pixels>, region: Region) -> bool {
         let (_, bounds) = cover(w, &self.source);
-        self.textures.paint(w, b, bounds, region)
+        self.textures
+            .paint(w, b, bounds, px(region.radius / w.scale_factor()))
     }
 
     pub(super) fn paint_backdrop(
@@ -290,13 +316,20 @@ impl Sample {
         factor: f32,
         blur: f32,
         w: &mut Window,
-    ) -> Option<Picture> {
+    ) -> Option<Textures> {
+        // The preview wallpaper is already in the atlas. Reuse it only for
+        // the thin, sharper refracted rim and keep ownership with the view.
+        let pair = |texture: Picture| Textures {
+            center: texture,
+            rim: Some(image.clone()),
+            backdrop: None,
+        };
         if let Some(s) = slot
             && s.source == *image
             && s.factor == factor
             && s.blur == blur
         {
-            return Some(s.texture.clone());
+            return Some(pair(s.texture.clone()));
         }
         let texture = Textures::render(image, factor, blur, true)?.center;
         if let Some(old) = slot.replace(Self {
@@ -307,7 +340,7 @@ impl Sample {
         }) {
             old.release(w);
         }
-        Some(texture)
+        Some(pair(texture))
     }
 }
 
@@ -362,10 +395,11 @@ mod tests {
         let center = pair.center.as_bytes(0).unwrap();
         let rim = pair.rim.as_ref().unwrap().as_bytes(0).unwrap();
         assert!(center.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
-        assert_eq!(center.len(), rim.len());
+        assert!(rim.len() > center.len());
         // Measure well inside adjacent stripes, away from the texture border.
         let contrast = |bytes: &[u8]| bytes[85 * 4].abs_diff(bytes[95 * 4]);
-        assert!(contrast(rim) > contrast(center) + 60);
+        let sharp = |x: f32| rim[((x * 0.66).round() as usize) * 4];
+        assert!(sharp(425.).abs_diff(sharp(475.)) > contrast(center) + 60);
         let clear = Textures::render(&source, 1., 7., false).unwrap();
         let dense = Textures::render(&source, 1., 36., false).unwrap();
         assert!(contrast(clear.center.as_bytes(0).unwrap()) > contrast(center));

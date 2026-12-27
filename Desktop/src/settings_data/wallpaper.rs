@@ -75,6 +75,32 @@ fn connected(wall: &IDesktopWallpaper, position: Position) -> R<Vec<Target>> {
     Ok(targets)
 }
 
+/// Resolve the shell's actual crop on each display, off the render thread.
+/// Other layouts and slideshows use the live compositor exclusively.
+pub(crate) fn static_backgrounds() -> R<Vec<([i32; 4], String)>> {
+    com(|| {
+        let wall = host()?;
+        let position = unsafe { wall.GetPosition() }.map_err(err)?;
+        if position != DWPOS_FILL {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        for target in connected(&wall, position)? {
+            if target.slideshow || target.path.is_empty() {
+                continue;
+            }
+            let key = HSTRING::from(&target.id);
+            if let Ok(r) = unsafe { wall.GetMonitorRECT(&key) } {
+                out.push((
+                    [r.left, r.top, r.right - r.left, r.bottom - r.top],
+                    target.path,
+                ));
+            }
+        }
+        Ok(out)
+    })
+}
+
 pub fn read(s: &mut Sheet) -> R<()> {
     let wall = host()?;
     let position = unsafe { wall.GetPosition() }.map_err(err)?;

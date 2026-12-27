@@ -39,6 +39,8 @@ pub struct Layout {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub glass_tint: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub dock_tint: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub quick_controls: Option<Vec<String>>,
     pub wallpaper: Option<String>,
     pub album: crate::backgrounds::Album,
@@ -85,14 +87,14 @@ impl Layout {
         if self.windows_files {
             "文件资源管理器"
         } else {
-            "Arke"
+            "文件管理器"
         }
     }
     pub fn open_manager_label(&self) -> &'static str {
         if self.windows_files {
             "打开文件资源管理器"
         } else {
-            "打开 Arke"
+            "打开文件管理器"
         }
     }
     pub fn monitor_name(&self) -> &'static str {

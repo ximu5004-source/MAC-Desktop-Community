@@ -53,17 +53,19 @@ impl ScrimState {
 }
 
 /// The desktop and charts share one dim behind all dialogs. A fade lasts
-/// 167 ms. On Mica it needs its own composition surface to keep the page's
-/// low-alpha card fills stable. A single-surface Mica window uses a fixed dim.
+/// 167 ms. When the client is rounded, blend the panel and the page before
+/// clipping. Otherwise the dim sprite and the page each cover the edge
+/// separately, brightening the arc on every transition.
 pub(in crate::frontend) struct Scrim {
     pub state: Rc<ScrimState>,
 }
 
 impl Render for Scrim {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mica = crate::platform::supports_backdrop();
-        let separate = mica && window.supports_composition_overlay();
-        let fade = !cx.reduce_motion() && (!mica || separate);
+        let square = window.is_maximized() || window.is_fullscreen();
+        let composite = square && crate::platform::supports_backdrop();
+        let separate = composite && window.supports_composition_overlay();
+        let fade = !cx.reduce_motion() && (!composite || separate);
         let (level, moving) = self.state.sample(Instant::now(), fade);
         let color = theme::token("scrim", Palette::current(cx).dark);
         let ramp = self.state.ramp.get();
@@ -74,7 +76,7 @@ impl Render for Scrim {
         if moving || native_exit {
             window.request_animation_frame();
         }
-        if mica
+        if composite
             && (moving || level > 0. || native_exit)
             && let Some(mut ramp) = ramp
         {

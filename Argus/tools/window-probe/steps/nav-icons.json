@@ -23,8 +23,9 @@
     {"control": {"navPosition": "side"}, "wait": 900, "inspect": "layout", "label": "side", "expect": {"pageBar.tabIcons": false}, "expectNot": {"pageBar.level": 2}, "capture": "side-640"},
     {"probe": "size 1000 680", "control": {"navExpanded": false}, "inspect": "layout", "label": "side-collapsed", "expect": {"pageBar.sideMarker.fullWidth": true}, "capture": "side-collapsed"},
     {"control": {"navExpanded": true}, "inspect": "layout", "label": "side-expanded", "expect": {"pageBar.sideMarker.fullWidth": true}, "capture": "side-expanded"},
-    {"probe": "size 1000 480", "control": {"uiScale": 150}, "inspect": "layout", "label": "short-expanded", "expect": {"pageBar.sideMarker.fullWidth": false}},
-    {"control": {"navExpanded": false}, "inspect": "layout", "label": "short-collapsed", "expect": {"pageBar.sideMarker.fullWidth": false}},
+    {"probe": "size 1000 480", "control": {"uiScale": 150}, "inspect": "layout", "label": "short-top-fallback", "expect": {"pageBar.level": 3, "pageBar.tabIcons": true, "pageBar.selectedTabVisible": true, "caption.keepOnTopIsClient": true}, "capture": "short-top-fallback"},
+    {"probe": "size 1400 480", "wait": 500, "inspect": "layout", "label": "short-expanded", "expect": {"pageBar.sideMarker.fullWidth": false}, "capture": "short-side-restored"},
+    {"probe": "size 1000 480", "control": {"navExpanded": false}, "inspect": "layout", "label": "short-collapsed", "expect": {"pageBar.sideMarker.fullWidth": false}},
     {"probe": "size 1000 680", "control": {"uiScale": 100}, "inspect": "layout", "label": "side-height-restored", "expect": {"pageBar.sideMarker.fullWidth": true}}
   ]
 }

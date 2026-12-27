@@ -201,6 +201,8 @@ pub(in crate::frontend) struct DialogFrame {
 #[derive(Clone, Copy)]
 struct DialogLayout {
     viewport: Pixels,
+    /// The title row stays clear even when the dialog needs to scroll.
+    top_edge: Pixels,
     edge: Pixels,
     limit: Pixels,
     centered: bool,
@@ -232,19 +234,22 @@ impl DialogFrame {
     ) -> (Pixels, Pixels) {
         let DialogLayout {
             viewport,
+            top_edge,
             edge,
             limit,
             centered,
         } = layout;
+        let top_edge = top_edge.max(edge);
+        let available = (viewport - top_edge - edge).max(px(0.)).min(limit);
         if self.viewport != viewport {
-            let fits = natural.min((viewport - edge * 2.).max(px(0.))).min(limit);
-            self.top = ((viewport - fits) / 2.).max(edge);
+            let fits = natural.min(available);
+            self.top = ((viewport - fits) / 2.).max(top_edge);
             self.viewport = viewport;
             self.from = fits;
             self.to = fits;
         }
         let cap = if centered {
-            viewport - edge * 2.
+            available
         } else {
             viewport - self.top - edge
         }
@@ -259,7 +264,7 @@ impl DialogFrame {
         self.length = length;
         let height = self.height(now, length);
         if centered {
-            self.top = ((viewport - height) / 2.).max(edge);
+            self.top = ((viewport - height) / 2.).max(top_edge);
         }
         (height, cap)
     }
@@ -741,6 +746,7 @@ impl Desktop {
                     natural,
                     DialogLayout {
                         viewport,
+                        top_edge: theme::dimension("toolbarHeight"),
                         edge,
                         limit,
                         centered,
@@ -793,7 +799,7 @@ impl Desktop {
             .text_size(theme::font(13.))
             .bg(widgets::solid(p.flyout))
             .border_color(p.stroke_strong)
-            .rounded(px(8.))
+            .rounded(px(16.))
             .shadow(widgets::flyout_shadow(p.dark))
             .close_button(false)
             // The entrance, the exit and the scrim (`Scrim`, drawn over the chart
@@ -923,8 +929,8 @@ impl Desktop {
         let Some(modal) = self.find_modal(id).cloned() else {
             return dialog;
         };
-        // How far each dialog stays from the window's top and bottom edges
-        // (the interface's `max-height`/`height` margins; 16 px by default).
+        // Body height budgets keep the sheet below the window controls.
+        // The per-dialog inset sets the minimum bottom margin.
         match modal.kind {
             ModalKind::Onboarding => {
                 // Only its own buttons and Escape close the onboarding.
@@ -1067,11 +1073,32 @@ mod frame_tests {
     }
 
     #[test]
+    fn tall_dialogs_keep_the_caption_and_their_footer_visible() {
+        let now = Instant::now();
+        for centered in [false, true] {
+            let mut frame = frame(now);
+            for viewport in [680., 480., 384., 320., 900.] {
+                let layout = DialogLayout {
+                    viewport: px(viewport),
+                    top_edge: px(52.),
+                    edge: px(24.),
+                    limit: px(viewport - 32.),
+                    centered,
+                };
+                let (height, _) = frame.place(px(1040.), layout, now, Duration::ZERO);
+                assert_eq!(frame.top, px(52.));
+                assert_eq!(frame.top + height, px(viewport - 24.));
+            }
+        }
+    }
+
+    #[test]
     fn a_height_drawn_without_easing_is_settled_at_once() {
         let now = Instant::now();
         let motion = Duration::from_millis(167);
         let layout = DialogLayout {
             viewport: px(900.),
+            top_edge: px(32.),
             edge: px(32.),
             limit: px(868.),
             centered: false,
@@ -1114,6 +1141,7 @@ mod frame_tests {
         let motion = Duration::from_millis(200);
         let layout = DialogLayout {
             viewport: px(900.),
+            top_edge: px(32.),
             edge: px(32.),
             limit: px(868.),
             centered: true,
@@ -1143,6 +1171,7 @@ mod frame_tests {
         let now = Instant::now();
         let layout = DialogLayout {
             viewport: px(900.),
+            top_edge: px(32.),
             edge: px(32.),
             limit: px(868.),
             centered: false,

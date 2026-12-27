@@ -37,7 +37,7 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "MAC Desktop contributors"
 VIAddVersionKey /LANG=2052 "OriginalFilename" "MAC-Desktop-${VERSION}-Windows-x64-Setup.exe"
 
 !define MUI_WELCOMEPAGE_TITLE "安装 MAC Desktop"
-!define MUI_WELCOMEPAGE_TEXT "版本 ${VERSION}  ·  Windows 11 x64$\r$\n$\r$\n安装桌面、顶栏、Dock、Arke 文件管理器和 Argus，仅供当前用户使用。$\r$\n$\r$\n安装不会修改开机启动项。启动新版前，请先退出原版 MAC UI 或正在运行的便携版。$\r$\n$\r$\n使用 Ctrl + Alt + Q 可退出 MAC Desktop，恢复 Windows 桌面。"
+!define MUI_WELCOMEPAGE_TEXT "版本 ${VERSION}  ·  Windows 11 x64$\r$\n$\r$\n安装桌面、顶栏、Dock、文件管理器和 Argus，仅供当前用户使用。$\r$\n$\r$\n安装不会修改开机启动项。启动新版前，请先退出原版 MAC UI 或正在运行的便携版。$\r$\n$\r$\n使用 Ctrl + Alt + Q 可退出 MAC Desktop，恢复 Windows 桌面。"
 !insertmacro MUI_PAGE_WELCOME
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckDirectory
 !insertmacro MUI_PAGE_DIRECTORY
@@ -52,7 +52,7 @@ VIAddVersionKey /LANG=2052 "OriginalFilename" "MAC-Desktop-${VERSION}-Windows-x6
 !define MUI_FINISHPAGE_SHOWREADME_FUNCTION DesktopShortcut
 !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
 !insertmacro MUI_PAGE_FINISH
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "将移除 MAC Desktop、随附的 Arke 和 Argus、本安装版的快捷方式及开机启动项。个人设置、文件和独立安装的应用将保留。$\r$\n$\r$\n请先退出安装目录中的 Arke 和 Argus，并用 Ctrl + Alt + Q 退出 MAC Desktop。"
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "将移除 MAC Desktop、随附的文件管理器和 Argus、本安装版的快捷方式及开机启动项。个人设置、文件和独立安装的应用将保留。$\r$\n$\r$\n请先退出安装目录中的文件管理器和 Argus，并用 Ctrl + Alt + Q 退出 MAC Desktop。"
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_UNPAGE_FINISH
@@ -123,7 +123,7 @@ FunctionEnd
     ${If} ${FileExists} "$INSTDIR\${File}"
         System::Call 'kernel32::CreateFileW(w "$INSTDIR\${File}",i 0x40000000,i 0,p 0,i 3,i 0,p 0)p.r0'
         ${If} $0 == -1
-            !insertmacro Refuse "文件 ${File} 正在使用或不可写。请先退出此目录中的 MAC Desktop、Arke 和 Argus，确认文件夹可写后重试。"
+            !insertmacro Refuse "文件 ${File} 正在使用或不可写。请先退出此目录中的 MAC Desktop、文件管理器和 Argus，确认文件夹可写后重试。"
         ${EndIf}
         System::Call 'kernel32::CloseHandle(p r0)'
     ${EndIf}

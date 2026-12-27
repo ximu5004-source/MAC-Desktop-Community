@@ -36,6 +36,25 @@
 
 ## 截图与录制
 
+窗口探针按指定步骤操作测试实例并采集画面。截图和像素分析共用同一个验证标签。
+
+### 窗口圆角与标题栏
+
+在 MAC Desktop 集成版的默认透明窗口上，先在 Windows 11 上运行已构建好的探针，检查标题栏和右键菜单，再核对捕获图的像素。
+
+```powershell
+node scripts/ui-shots.mjs caption-check tools/window-probe/steps/caption-buttons.json
+node scripts/ui-shots.mjs caption-menu tools/window-probe/steps/process-menu-overflow.json
+node scripts/ui-shots.mjs caption-flyouts tools/window-probe/steps/flyout-caption.json
+node scripts/check-caption.mjs caption-check caption-menu
+```
+
+最后一步只读取前面生成的记录和图像。它以实际客户区为原点，检查深浅主题、三个悬停状态、两种窄窗口布局和不同缩放比例下的 12 px 按钮与 26 px 圆角，输出按键中心、外弧杂色像素数和过渡像素数。此像素检查使用 WGC 以黑色记录的透明区，不用于强制不透明窗口。
+
+第二个参数用于核对 150% 缩放下进程菜单与子菜单展开时的标题栏，单独检查窗口时可以省略。对话框、页面和底部说明的交互可分别使用 `caption-compact.json`、`window-pages.json` 与 `table-footer-hint.json`。
+
+### 探针与截图参数
+
 `node scripts/ui-shots.mjs <标签> <步骤文件>` 按步骤驱动一个隔离、不激活的测试窗口，用于核对新界面和做回归检查。默认使用开发构建 `target/debug/argus.exe` 和模拟快照 `tools/window-probe/fixtures/desktop.json`。
 
 探针需先构建：

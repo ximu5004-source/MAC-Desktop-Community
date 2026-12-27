@@ -18,6 +18,7 @@ mod storage;
 mod touchpad;
 mod wallpaper;
 pub(crate) use apps::login;
+pub(crate) use wallpaper::static_backgrounds;
 mod devices;
 mod network;
 mod privacy;

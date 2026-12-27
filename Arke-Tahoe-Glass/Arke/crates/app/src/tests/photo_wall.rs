@@ -610,6 +610,45 @@ fn ctrl_wheel_sizes_the_pictures(cx: &mut TestAppContext) {
     assert!(cells(&view, cx)[1].w > width, "wider columns");
 }
 
+/// Folders, plain files and archives all track the width of their real cells.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn unpictured_files_fill_the_wall_when_zooming(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\wall",
+        vec![dir("albums"), file("notes.txt", 22), file("sample.zip", 13)],
+    );
+    let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\wall");
+    wait_until(cx, &view, "load", loaded(r"C:\wall"));
+    cx.simulate_keystrokes("ctrl-shift-9");
+    redraw(cx);
+    let art = |cx: &mut VisualTestContext, name: &'static str, graphic: &'static str| {
+        let cell = cx.debug_bounds(name).unwrap();
+        let icon = cx.debug_bounds(graphic).unwrap();
+        assert_eq!(icon.size.width, icon.size.height);
+        assert!((icon.center().x - cell.center().x).abs() <= px(1.));
+        assert!(icon.top() >= cell.top() && icon.bottom() < cell.bottom() - px(20.));
+        assert!(icon.left() > cell.left() && icon.right() < cell.right());
+        icon.size.width
+    };
+    let before = art(cx, "photo-0", "photo-0-art");
+    assert_eq!(art(cx, "photo-1", "photo-1-art"), before);
+    assert_eq!(art(cx, "photo-2", "photo-2-art"), before);
+    let list = view.update(cx, |v, _| v.list_bounds_for_test());
+    cx.simulate_event(ScrollEvent {
+        position: list.origin + point(px(80.), px(120.)),
+        delta: ScrollDelta::Lines(point(0., 6.)),
+        modifiers: Modifiers::control(),
+        ..ScrollEvent::default()
+    });
+    cx.run_until_parked();
+    redraw(cx);
+    let after = art(cx, "photo-0", "photo-0-art");
+    let area = cx.debug_bounds("photo-0").unwrap();
+    assert!(after > before && after > area.size.width * 0.65);
+}
+
 /// The pictures run through December: the timeline bar shows, its period opens the jump list,
 /// and Esc closes it without touching the selection.
 #[gpui::test]

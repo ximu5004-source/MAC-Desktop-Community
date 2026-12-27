@@ -291,6 +291,14 @@ pub struct Style {
     /// Box shadow of the element
     pub box_shadow: Vec<BoxShadow>,
 
+    /// Soft shadow outside a transparent lens. Unlike a box shadow this
+    /// leaves the material's entire interior free of shadow pigment.
+    pub contact_shadow: Option<Hsla>,
+
+    /// Keep any contrast adjustment made by the panel's background canvas
+    /// local to this subtree. Buttons with their own solid fill opt out.
+    pub text_on_glass: bool,
+
     /// The text style of this element
     #[refineable]
     pub text: TextStyleRefinement,
@@ -709,12 +717,16 @@ impl Style {
             .clamp_radii_for_quad_size(bounds.size);
 
         window.paint_drop_shadows(bounds, corner_radii, &self.box_shadow);
+        if let Some(color) = self.contact_shadow {
+            window.paint_contact_shadow(bounds, corner_radii, color);
+        }
 
         let background_color = self.background.as_ref().and_then(Fill::color);
         if background_color.is_some_and(|color| !color.is_transparent()) {
             let mut border_color = match background_color {
                 Some(color) => match color.tag {
                     BackgroundTag::Solid
+                    | BackgroundTag::LiquidGlass
                     | BackgroundTag::PatternSlash
                     | BackgroundTag::Checkerboard => color.solid,
 
@@ -739,7 +751,16 @@ impl Style {
 
         window.paint_inset_shadows(bounds, corner_radii, &self.box_shadow);
 
-        continuation(window, cx);
+        let ink_scope = self.text_on_glass
+            || (window.glass_ink.is_some()
+                && background_color.is_some_and(|c| c.solid.a >= 0.65));
+        if ink_scope {
+            let previous = window.glass_ink.take();
+            continuation(window, cx);
+            window.glass_ink = previous;
+        } else {
+            continuation(window, cx);
+        }
 
         if self.is_border_visible() {
             let border_widths = self.border_widths.to_pixels(rem_size);
@@ -806,6 +827,8 @@ impl Default for Style {
             border_style: BorderStyle::default(),
             corner_radii: Corners::default(),
             box_shadow: Default::default(),
+            contact_shadow: None,
+            text_on_glass: false,
             text: TextStyleRefinement::default(),
             mouse_cursor: None,
             opacity: None,

@@ -338,7 +338,7 @@ fn live_background_pin_resolution() {
     assert!(!pins.is_empty());
     let tray = crate::tray::list();
     let tasks = crate::shell::tasks_in_worker();
-    let background = super::background_apps(&pins);
+    let (background, _) = super::background_apps(&pins);
     let mut order = vec![];
     super::sync_visible(&mut order, &tasks, &background);
     for (i, path) in pins.iter().enumerate() {
@@ -615,7 +615,7 @@ fn live_wechat_has_one_dock_entry_without_pins_or_tray_data() {
     if std::env::var_os("MAC_DESKTOP_REQUIRE_WECHAT").is_none() {
         return;
     }
-    let background = super::background_apps(&[]);
+    let (background, _) = super::background_apps(&[]);
     let mut order = Vec::new();
     super::sync_visible(&mut order, &crate::shell::tasks(), &background);
     assert_eq!(

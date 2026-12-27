@@ -630,6 +630,9 @@ unsafe extern "system" fn desktop_proc(
             surfaces::DISPLAY_CHANGED.set(true);
             tasks_changed();
         }
+        if msg == WM_SETTINGCHANGE && wp.0 == SPI_SETDESKWALLPAPER.0 as usize {
+            crate::glass::wallpaper_changed();
+        }
         if msg == WM_TIMER && wp.0 == SHELL_TIMER {
             let _ = KillTimer(Some(h), SHELL_TIMER);
             replace_system_panel(h.0 as isize);

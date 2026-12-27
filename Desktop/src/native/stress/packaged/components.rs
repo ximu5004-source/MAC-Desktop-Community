@@ -1,5 +1,6 @@
 //! Real reopen, selection, navigation and cold API requests. All clients belong
 //! to a throwaway copy of the package on the test host's private desktop.
+mod caption;
 mod capture;
 use super::*;
 use crate::shell::{SearchControl, request_at};
@@ -145,6 +146,9 @@ fn hidden_fixtures(case: &Path) {
 // Query what the actual Arke view can select rather than inspecting its settings alone.
 fn verify_visibility(bin: &Path, case: &Path, hidden: bool, protected: bool) {
     let mut names = vec!["初稿.txt", "正式稿 02.txt", "图片"];
+    if case.join("归档.zip").is_file() {
+        names.push("归档.zip");
+    }
     if hidden {
         names.push("普通隐藏样本");
     }
@@ -222,6 +226,13 @@ fn files(dir: &Path, bin: &Path) {
     let mut first = OwnedClient(session(bin).arg(&case).spawn().unwrap());
     let pid = first.0.id();
     let h = window_of(pid, false);
+    let mut class = [0_u16; 96];
+    let n = unsafe { GetClassNameW(h, &mut class) };
+    assert_eq!(
+        String::from_utf16_lossy(&class[..n as usize]),
+        "MACDesktopFilesWindow",
+        "expected the bundled file manager"
+    );
     capture::save(h, &dir.join("arke.png"));
     for n in 0..4 {
         let target = case.join(targets[n % 2]);
@@ -287,6 +298,37 @@ fn files(dir: &Path, bin: &Path) {
     verify_visibility(bin, &case, false, false);
     toggle_hidden();
     verify_visibility(bin, &case, true, false);
+    // Exercise real photo-wall fallbacks at two sizes. This process is a
+    // portable copy on the worker desktop, and owns all of these sample files.
+    let mut empty_zip = [0u8; 22];
+    empty_zip[..4].copy_from_slice(b"PK\x05\x06");
+    fs::write(case.join("归档.zip"), empty_zip).unwrap();
+    toggle_hidden();
+    verify_visibility(bin, &case, false, false);
+    let reply = handle(json!({"v":1,"cmd":"run","id":"invert_selection"})).unwrap();
+    assert!(reply.get("error").is_none(), "invert_selection: {reply}");
+    for (size, filename) in [
+        ("view_icons", "arke-wall.png"),
+        ("view_icons_extra_large", "arke-wall-large.png"),
+    ] {
+        for id in [size, "view_photos"] {
+            let reply = handle(json!({"v":1,"cmd":"run","id":id})).unwrap();
+            assert!(reply.get("error").is_none(), "{id}: {reply}");
+        }
+        sleep(Duration::from_millis(1000));
+        assert!(owned_by(h, again.0.id()) && responsive(h));
+        capture::save(h, &dir.join(filename));
+    }
+    toggle_hidden();
+    verify_visibility(bin, &case, true, false);
+    // The integration channel queues commands. Wait for the coalesced
+    // preference write before sending the test copy its quit command.
+    assert!(wait(5, || {
+        fs::read(&config)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .is_some_and(|v| v["show_hidden"] == true && v["show_protected"] == false)
+    }));
     client(session(bin).arg("--quit"));
     assert!(finished(&mut again.0, 10));
     let saved: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
@@ -368,6 +410,7 @@ fn activity(dir: &Path, bin: &Path) {
     writeln!(pipe, "{}", json!({"exit":true})).unwrap();
     assert!(finished(&mut first.0, 8));
     println!("packaged_preview panel=--activity restored=8");
+    caption::exercise(dir, bin);
 }
 
 pub(super) fn verify(exe: &Path, profile: &Path) {

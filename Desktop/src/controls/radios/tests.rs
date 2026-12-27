@@ -199,31 +199,5 @@ async fn exercise(handle: WindowHandle<Desktop>, cx: &mut AsyncApp) {
         }
     }
     eprintln!("network editor: popup + settings, click, focus, Esc, invalid Enter, cleared field");
-    if !crate::glass::forced_solid() {
-        handle
-            .update(cx, |d, w, cx| {
-                d.select_page(Page::Appearance, cx);
-                d.show(Panel::Quick, w, cx);
-            })
-            .unwrap();
-        settle(650).await;
-        let settings: AnyWindowHandle = cx.update(|cx| settings_window::handle(cx)).unwrap().into();
-        let rail = crate::controls::GLASS_RAIL.get().expect("glass slider");
-        assert!(rail.size.width > px(80.) && rail.size.height >= px(20.));
-        for (x, expected) in [
-            (rail.left() + px(1.), 0),
-            (rail.center().x, 50),
-            (rail.right() - px(1.), 100),
-        ] {
-            click(settings, point(x, rail.center().y), cx);
-            settle(240).await;
-            handle
-                .update(cx, |d, _, _| {
-                    assert_eq!(d.layout.glass_tint, Some(expected));
-                    assert_eq!(d.panel, Panel::Quick);
-                })
-                .unwrap();
-        }
-        eprintln!("appearance slider: 0 / 50 / 100");
-    }
+    crate::controls::exercise_glass_settings(handle, cx).await;
 }

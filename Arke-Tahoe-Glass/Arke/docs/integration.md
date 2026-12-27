@@ -18,10 +18,10 @@ JSON format, reachable two ways.
 
 ## Finding Arke's windows
 
-- Every Arke window has the window class `ArkeWindow`. Menus, tooltips and other popups have a
-  different class (`ArkeWindow.Popup`), so a search for `ArkeWindow` never finds one.
-- Windows are in Windows' Z-order. The Arke window used last is the frontmost `ArkeWindow`
-  (`WinExist("ahk_class ArkeWindow")` in AutoHotkey, `FindWindow(L"ArkeWindow", NULL)` in C).
+- Every Arke window has the window class `MACDesktopFilesWindow`. Menus, tooltips and other popups have a
+  different class (`MACDesktopFilesWindow.Popup`), so a search for `MACDesktopFilesWindow` never finds one.
+- Windows are in Windows' Z-order. The Arke window used last is the frontmost `MACDesktopFilesWindow`
+  (`WinExist("ahk_class MACDesktopFilesWindow")` in AutoHotkey, `FindWindow(L"MACDesktopFilesWindow", NULL)` in C).
 
 ## Two channels, the same JSON
 
@@ -287,7 +287,7 @@ AutoHotkey v2):
 
 ```ahk
 ArkeFolder() {
-    hwnd := WinExist("ahk_class ArkeWindow")
+    hwnd := WinExist("ahk_class MACDesktopFilesWindow")
     if !hwnd
         return ""
     state := JSON.Load(ArkeAsk(hwnd, '{"v":1,"cmd":"state"}'))
@@ -332,14 +332,14 @@ ArkeReply(wParam, lParam, msg, hwnd) {
 Open a folder in Arke with two files selected:
 
 ```ahk
-ArkeAsk(WinExist("ahk_class ArkeWindow")
+ArkeAsk(WinExist("ahk_class MACDesktopFilesWindow")
     , '{"v":1,"cmd":"open","path":"D:\\Work","select":["report.docx","notes.txt"]}')
 ```
 
 Add today's date to the name being typed, with Ctrl+D while renaming in Arke:
 
 ```ahk
-#HotIf WinActive("ahk_class ArkeWindow") && ArkeRename()
+#HotIf WinActive("ahk_class MACDesktopFilesWindow") && ArkeRename()
 ^d:: {
     rename := ArkeRename()
     SplitPath(rename["text"], , , &ext, &name)

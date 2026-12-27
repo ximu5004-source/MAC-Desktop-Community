@@ -114,7 +114,7 @@ test("a frontend file runs its step files; one no rule names runs localization",
   assert.deepEqual(stepFilesFor("src-gpui/src/frontend/welcome/onboarding.rs"), ["error-help", "portable-notice", "onboarding-steps"]);
   // The onboarding's steps and texts run the walk through every step.
   assert.deepEqual(stepFilesFor("resources/desktop.json"), ["onboarding-steps"]);
-  assert.deepEqual(stepFilesFor("src-gpui/src/frontend/dialogs/frame.rs"), ["localization"]);
+  assert.deepEqual(stepFilesFor("src-gpui/src/frontend/dialogs/frame.rs"), ["localization", "caption-compact"]);
   assert.deepEqual(stepFilesFor("src-gpui/src/frontend/charts/sprites.rs"), ["performance-menus", "cpu-cores", "gpu-low-power", "desk-live"]);
   assert.deepEqual(stepFilesFor("src-gpui/src/frontend/pages/performance/cpu.rs"), ["performance-menus", "cpu-cores", "device-order", "device-drag-scroll", "gpu-low-power"]);
   assert.deepEqual(stepFilesFor("src-gpui/src/frontend/state.rs"), ["localization", "status-rate", "nav-icons", "window-picker"]);
@@ -134,7 +134,7 @@ test("a frontend file runs its step files; one no rule names runs localization",
   assert(stepFilesFor("src-gpui/src/shell/taskbar/input.rs").includes("taskbar-detail"));
   assert(stepFilesFor("src-gpui/src/shell/taskbar/flags.rs").includes("monitors"));
   assert(stepFilesFor("src-gpui/src/shell/taskbar_draw/masks.rs").includes("taskbar-format"));
-  assert.deepEqual(stepFilesFor("src-gpui/src/frontend/pages/components/color_picker.rs"), ["monitors", "desk-looks", "taskbar-font"]);
+  assert.deepEqual(stepFilesFor("src-gpui/src/frontend/pages/components/color_picker.rs"), ["monitors", "desk-looks", "taskbar-font", "flyout-caption"]);
   assert.deepEqual(stepFilesFor("src-gpui/src/frontend/sensor_hint.rs"), ["cpu-cores", "sensor-metrics", "taskbar-detail", "taskbar-format"]);
   assert.deepEqual(stepFilesFor("crates/argus-view-logic/src/sensor_gap.rs"), ["cpu-cores", "sensor-metrics", "taskbar-detail", "taskbar-format"]);
   assert.deepEqual(stepFilesFor("src-gpui/src/errors.rs"), ["service-damaged", "criticality-unknown", "file-lock-layout", "error-help"]);
@@ -142,6 +142,10 @@ test("a frontend file runs its step files; one no rule names runs localization",
   assert.deepEqual(stepFilesFor("crates/argus-app/src/read_marker.rs"), ["disk-details-held"]);
   // The byte unit setting is a card of the data section.
   assert.deepEqual(stepFilesFor("src-gpui/src/frontend/pages/settings/data.rs"), ["section-rail", "setting-folds", "service-damaged", "hardware-acceleration", "history-settings", "byte-units"]);
+  assert(stepFilesFor("src-gpui/src/frontend/caption.rs").includes("caption-compact"));
+  assert(stepFilesFor("src-gpui/src/frontend/pages/history/chooser.rs").includes("flyout-caption"));
+  assert(stepFilesFor("src-gpui/src/frontend/tables/widths.rs").includes("window-pages"));
+  assert(stepFilesFor("src-gpui/src/frontend/pages.rs").includes("table-footer-hint"));
   assert.deepEqual(stepFilesFor("tools/window-probe/steps/header-menu.json"), ["header-menu"]);
   assert.deepEqual(stepFilesFor("tools/window-probe/steps/known-failures.json"), []);
   assert.deepEqual(stepFilesFor("crates/argus-core/src/util.rs"), []);

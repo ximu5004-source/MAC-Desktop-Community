@@ -947,7 +947,7 @@ pub fn run(host: Host, options: Options) -> anyhow::Result<()> {
                 window_min_size: Some(minimum),
                 inactive_frame_interval: None,
                 window_background: if crate::platform::supports_backdrop() {
-                    WindowBackgroundAppearance::MicaBackdrop
+                    WindowBackgroundAppearance::Transparent
                 } else {
                     WindowBackgroundAppearance::Opaque
                 },

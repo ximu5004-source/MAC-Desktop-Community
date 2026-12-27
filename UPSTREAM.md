@@ -1,4 +1,4 @@
-# MAC Desktop 1.1.1 组件来源
+# MAC Desktop 1.1.3 组件来源
 
 ## 桌面和独立程序
 
@@ -10,13 +10,13 @@
 
 三项构建各自使用对应的 Cargo.lock。桌面工作区仅含 Desktop 和 DesktopKit。Arke 与 Argus 作为独立的 Windows 程序运行。在桌面设置中切换默认工具只影响桌面发起的操作。源码根目录中的历史 Arke 工作区不参与本版构建。
 
-JONA 于 2026-12-27 适配了 Arke 的窗口、标签、工具栏、视图菜单、设置和搜索启动流程，调整了 Argus 的导航、设备列表、主题及已有窗口的页面切换。Arke 的原始声明和标志使用说明见 [NOTICE](Arke-Tahoe-Glass/Arke/NOTICE) 和 [TRADEMARK.md](Arke-Tahoe-Glass/Arke/TRADEMARK.md)。本仓库发布源码，开发者在本机生成的测试构建带有上游标识。公开分发改版二进制前需按上游说明处理独立名称、标志、更新、支持链接与应用标识。
+JONA 于 2026-12-27 适配了 Arke 的窗口、标签、工具栏、视图菜单、设置和搜索启动流程，调整了 Argus 的导航、设备列表、主题及已有窗口的页面切换。Arke 的原始声明和标志使用说明见 [NOTICE](Arke-Tahoe-Glass/Arke/NOTICE) 和 [TRADEMARK.md](Arke-Tahoe-Glass/Arke/TRADEMARK.md)。随附改版使用 MAC Desktop Files 名称、蓝色文件夹图标和独立的应用标识、窗口类及通信管道。保留 arke.exe 文件名以兼容已有安装。文件管理器使用本项目的源码和问题反馈链接，不连接上游更新通道，随桌面整包升级。
 
 ## 桌面资源和运行库
 
 - [启动台图标](MAC-UI/src/static/icons/launchpad.svg)由 JONA 为 MAC UI 原创绘制。桌面和预览共用 1.0.0 正式版原件，安装包内另附 `licenses/MAC-UI/launchpad.svg`。
 - Finder 与设置使用 1.0.0 随附的 [MacTahoe 图标原件](Desktop/assets/MacTahoe/NOTICE.md)。三枚图标随程序编译，打包前按 1.0.0 的校验值逐一核对。普通文件夹的样式独立更新。
-- 回收站和部分应用图标来自 MAC-UI/src/static/icons。文件管理组件的图形来自 Arke 的品牌资源。
+- 回收站和部分应用图标来自 MAC-UI/src/static/icons。文件管理器的图标由下述蓝色文件夹图形生成。
 - 桌面、Dock、快速查看和 Arke 的文件夹共用原创矢量图 Arke-Tahoe-Glass/Arke/crates/app/assets/folder.svg。图形直接在本地栅格化，颜色偏好不修改 Windows 文件夹属性。Arke 将文件夹分为背板和前袋，中间可嵌入实际缩略图。相关改动位于 crates/app 的 file_icons、media 和 explorer/view/cells，以及 crates/core 的 folder_pictures。文件夹预览缓存使用单独的版本标识。
 - Arke 的 crates/ui/src/chrome.rs 和 crates/app/src/platform/windows/frame.rs 负责绘制窗口内轮廓，third_party/gpui-pre 和 third_party/gpui-pre-windows 负责透明窗口合成、圆角和缩放命中检测。
 - [Runtime/UPSTREAM-PATCHES.md](Runtime/UPSTREAM-PATCHES.md) 记录 GPUI 和 AccessKit 的上游来源、Windows 窗口合成、输入、重绘与可访问性适配。运行库补丁沿用各自项目的许可。

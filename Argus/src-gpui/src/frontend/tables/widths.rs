@@ -9,7 +9,8 @@
 //! not change what the columns take. It is as wide as most rows need
 //! (`Natural::typical`), the few much longer values cut short with an
 //! ellipsis, and widens toward what every row needs while the table has room
-//! to spare (`allocate`). No column stretches to fill the table: what is left
+//! to spare (`allocate`). The pinned name also leaves space for the first
+//! readings (`reserve_readings`). No column stretches to fill the table: what is left
 //! stays empty on the right.
 //!
 //! The service and startup lists measure their columns the same way over the
@@ -391,6 +392,115 @@ pub(super) fn allocate(columns: &[Natural], room: f32) -> Vec<f32> {
                 .max(column.typical)
         })
         .collect()
+}
+
+/// A details pane or side navigation can leave very little of the table
+/// beside its frozen name column. Fit the first three readings (normally
+/// PID, CPU and memory) without letting wide text columns take over.
+/// Use automatic widths here, before applying any explicit user widths,
+/// so dragging another column never moves the frozen divider.
+pub(super) fn reserve_readings(widths: &mut [f32], room: f32) {
+    let Some((name, others)) = widths.split_first_mut() else {
+        return;
+    };
+    if others.is_empty() {
+        return;
+    }
+    let minimum = limits("name").0;
+    let mut readings = 0.;
+    for width in others.iter().take(3) {
+        if readings + width > (room - minimum).min(room * 0.5) {
+            break;
+        }
+        readings += width;
+    }
+    // A high zoom and an open inspector can leave less than the normal
+    // name and one PID. Keep one scrollable column usable even then.
+    let first = others[0].min((room * 0.5).max(0.));
+    let limit = (room - readings.max(first)).floor().max(120.);
+    *name = name.min(limit);
+
+    // At high zoom the next rate can straddle the right edge, leaving a
+    // number with its unit cut in half. Once the core columns fit, lend up
+    // to one small column from a wide name to complete a partly visible
+    // reading. Keep wide paths and other text horizontally scrollable.
+    let mut remaining = room.floor() - *name;
+    for (index, &width) in others.iter().enumerate() {
+        if width > remaining {
+            let missing = width - remaining;
+            // Match the width steps used for automatic measurements and
+            // keep a row inset free beside the scrollbar and resize grip.
+            let fitted = ((*name - missing - ROW_INSET) / STEP).floor() * STEP;
+            if index >= 3
+                && width <= 128.
+                && remaining >= width / 3.
+                && *name - fitted <= 64.
+                && fitted >= minimum.max(*name * 0.8)
+            {
+                *name = fitted;
+            }
+            break;
+        }
+        remaining -= width;
+    }
+}
+
+/// When a list overflows, fit the next field by borrowing a small amount
+/// from the name, or spend the spare space on readable text before it.
+/// Never split a switch, a port number or a status on initial display.
+/// The remaining columns keep their full widths for horizontal scrolling.
+pub(super) fn fit_list_start(widths: &mut [f32], room: f32, two_text_fields: bool) {
+    let room = room.floor();
+    let mut used = 0.;
+    for i in 0..widths.len() {
+        let next = used + widths[i];
+        if next > room {
+            if i == 0 {
+                return;
+            }
+            let missing = next - room;
+            if widths[0] - missing >= 120. {
+                widths[0] -= missing;
+            } else if i >= 2 {
+                // Share extra room between the name and the second text
+                // field, not between fixed status or numeric fields.
+                let spare = room - used;
+                let second = if two_text_fields {
+                    (spare / 2.).floor()
+                } else {
+                    0.
+                };
+                widths[0] += spare - second;
+                widths[1] += second;
+            }
+            return;
+        }
+        used = next;
+    }
+}
+
+/// At the rightmost scroll position the frozen name can hide the start
+/// of a status or location. Let the flexible description or command
+/// yield up to a quarter of its width to reveal the whole field. Keep
+/// all columns visible at the leftmost position at their current width.
+pub(super) fn fit_list_end(widths: &mut [f32], room: f32) {
+    let Some((name, body)) = widths.split_first_mut() else {
+        return;
+    };
+    let Some((tail, fields)) = body.split_last_mut() else {
+        return;
+    };
+    let mut space = room.floor() - *name - *tail;
+    for &width in fields.iter().rev() {
+        if width > space {
+            let missing = width - space;
+            if space >= width * 0.5 && missing <= *tail * 0.25 {
+                *tail -= missing;
+            }
+            return;
+        }
+        space -= width;
+    }
 }
 
 /// How a column of a service or startup list takes part in sharing the
@@ -1138,6 +1248,102 @@ impl AutoWidths {
 #[cfg(test)]
 mod tests {
     use super::{Natural, Share, allocate, figures, fill, settled, stepped, typical};
+
+    #[test]
+    fn frozen_name_fits_the_first_readings_when_details_are_open() {
+        let original = [440., 64., 64., 80., 96., 96.];
+        let mut columns = original;
+        super::reserve_readings(&mut columns, 618.);
+        assert_eq!(columns, [410., 64., 64., 80., 96., 96.]);
+        let mut wide = original;
+        super::reserve_readings(&mut wide, 1350.);
+        assert_eq!(wide, original);
+        for room in 180..1250 {
+            let mut columns = original;
+            super::reserve_readings(&mut columns, room as f32);
+            assert!((120. ..=440.).contains(&columns[0]));
+            assert_eq!(&columns[1..], &original[1..]);
+            if room >= 184 {
+                assert!(columns[..2].iter().sum::<f32>() <= room as f32);
+            }
+            if room >= 244 {
+                assert!(columns[0] >= 180.);
+            }
+            if room >= 416 {
+                assert!(columns[..4].iter().sum::<f32>() <= room as f32);
+            }
+        }
+    }
+
+    #[test]
+    fn complete_partial_rate_without_squeezing_the_name_or_moving_readings() {
+        let original = [448., 64., 64., 80., 96., 96., 96., 64.];
+        let mut columns = original;
+        super::reserve_readings(&mut columns, 890.5);
+        assert_eq!(columns[0], 384.);
+        let gutter = 890.5 - columns[..7].iter().sum::<f32>();
+        assert!((super::ROW_INSET..super::ROW_INSET + super::STEP + 1.).contains(&gutter));
+        assert_eq!(&columns[1..], &original[1..]);
+        for room in [848., 856., 944., 1200.] {
+            let mut columns = original;
+            super::reserve_readings(&mut columns, room);
+            assert_eq!(columns, original);
+        }
+        let mut wide_field = [448., 64., 64., 80., 340.];
+        super::reserve_readings(&mut wide_field, 972.);
+        assert_eq!(wide_field[0], 448.);
+    }
+
+    #[test]
+    fn wide_text_fields_cannot_squeeze_out_the_pinned_name() {
+        let mut columns = [440., 600., 600., 300.];
+        super::reserve_readings(&mut columns, 620.);
+        assert_eq!(columns[0], 310.);
+        super::reserve_readings(&mut columns, 280.);
+        assert_eq!(columns[0], 140.);
+        let mut only = [440.];
+        super::reserve_readings(&mut only, 300.);
+        assert_eq!(only[0], 440.);
+    }
+
+    #[test]
+    fn horizontal_scroll_keeps_the_startup_location_clear_of_the_frozen_name() {
+        let auto = [136., 100., 108., 184., 80., 240.];
+        let mut widths = auto;
+        super::fit_list_end(&mut widths, 598.);
+        assert_eq!(widths, [136., 100., 108., 184., 80., 198.]);
+        assert_eq!(widths[0] + widths[3..].iter().sum::<f32>(), 598.);
+        for room in 200..1100 {
+            let mut widths = auto;
+            super::fit_list_end(&mut widths, room as f32);
+            assert_eq!(&widths[..5], &auto[..5]);
+            assert!((180. ..=240.).contains(&widths[5]));
+            if room >= 848 {
+                assert_eq!(widths, auto);
+            }
+        }
+    }
+
+    #[test]
+    fn compact_lists_keep_the_leading_columns_whole() {
+        let mut network = [180., 72., 104., 130., 88., 130., 88., 96.];
+        super::fit_list_start(&mut network, 542., false);
+        assert_eq!(&network[..5], &[148., 72., 104., 130., 88.]);
+        for room in 220..1000 {
+            let mut columns = [160., 100., 104., 184., 100., 240.];
+            let original = columns;
+            super::fit_list_start(&mut columns, room as f32, true);
+            assert!(columns[0] >= 120. && columns[1] >= 100.);
+            assert_eq!(&columns[2..], &original[2..]);
+            if room as f32 >= original.iter().sum::<f32>() {
+                assert_eq!(columns, original);
+            } else {
+                assert!(
+                    (2..=columns.len()).any(|n| columns[..n].iter().sum::<f32>() == room as f32)
+                );
+            }
+        }
+    }
 
     #[test]
     fn figures_measure_alike_and_widths_grow_in_steps() {

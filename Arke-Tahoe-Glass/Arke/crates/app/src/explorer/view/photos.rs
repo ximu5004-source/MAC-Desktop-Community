@@ -51,9 +51,25 @@ fn band_h() -> Pixels {
     theme::s_32()
 }
 
-/// The icon of a tile that isn't a picture, from the column's width.
+/// Windows icon request and thumbnail detection threshold. This stays separate
+/// from the displayed artwork so a small photo is still recognised as a thumbnail.
 fn tile_icon(col_w: f32) -> Pixels {
     px((col_w * 0.36).clamp(f32::from(theme::s_32()), f32::from(theme::icon_hero())))
+}
+
+/// Fit file artwork to the actual cell, leaving the label outside it even when
+/// the wall is dense or an item's previous thumbnail had a wide aspect ratio.
+fn tile_art((w, h): (f32, f32)) -> (Pixels, Pixels, usize) {
+    let two = theme::height_for_text(44., 2., 12.);
+    let lines = if px(h) >= two + theme::s_32() { 2 } else { 1 };
+    let label = if lines == 2 {
+        two
+    } else {
+        theme::height_for_text(24., 1., 12.)
+    };
+    let room = (px(h) - label).max(px(1.));
+    let side = (px(w) * 0.78).min(room * 0.90).max(px(1.));
+    (side, label, lines)
 }
 
 /// The room a tile with a program's or a shortcut's own icon keeps for its name: one line, off the
@@ -62,18 +78,23 @@ fn name_room() -> Pixels {
     theme::s_24() + theme::s_4()
 }
 
-/// How big a program's or a shortcut's own icon is on a tile `w` by `h` where other icons are
-/// `icon` wide: all its name leaves of the tile (#2315, #2441).
+/// Fill what the label leaves of the tile (#2315, #2441). A short tile
+/// can retain its old thumbnail aspect ratio while the media cache fills.
 fn own_icon((w, h): (f32, f32), icon: Pixels) -> Pixels {
-    let room = px(h) - name_room() - theme::s_8();
-    room.min(px(w) - theme::s_16()).max(icon)
+    let room = px(h) - name_room();
+    (room - theme::s_8())
+        .min(px(w) - theme::s_16())
+        .max(icon)
+        .min(room)
+        .min(px(w))
+        .max(px(1.))
 }
 
 /// [`own_icon`] for one that Windows has only small, which would be stretched: up to the picture of
 /// the largest tile in the icons view.
 fn small_own_icon(size: (f32, f32), icon: Pixels) -> Pixels {
     let largest = crate::explorer::IconSize::LARGEST.tile().image;
-    own_icon(size, icon).min(largest).max(icon)
+    own_icon(size, icon).min(largest.max(icon))
 }
 
 /// The physical size an own icon is asked for on such a tile.
@@ -257,7 +278,9 @@ impl Explorer {
                 }
             }
         }
-        let marks = self.marks(&entries, &names, shown.iter().copied(), images, icon, cx);
+        // Request matching app badges at their displayed resolution.
+        let (art, _, _) = tile_art((laid.wall.col_w, laid.wall.col_w));
+        let marks = self.marks(&entries, &names, shown.iter().copied(), images, art, cx);
         let renaming = self
             .list_renaming()
             .map(|r| (Arc::clone(&r.name), (r.input.clone(), r.problem)));
@@ -384,8 +407,10 @@ impl Explorer {
             .picture()
             .filter(|image| is_picture(image, icon, scale));
         let video = file_kind(entry) == FileKind::Video || maybe_transport_stream(entry);
-        let pictured =
-            picture.is_some() || awaits_picture(file_kind(entry) == FileKind::Image, state.unread);
+        let pictured = picture.is_some()
+            || (self.display.show_thumbnails
+                && awaits_picture(file_kind(entry) == FileKind::Image, state.unread));
+        let (art, label, lines) = tile_art(state.size);
         let body: AnyElement = match picture {
             Some(picture) => tile_picture(Arc::clone(picture), state.size)
                 .debug_selector(move || format!("photo-{ix}-picture"))
@@ -404,9 +429,9 @@ impl Explorer {
                 } else {
                     own_icon(state.size, icon)
                 };
-                icon_body(decor.visual(entry, own, icon, scale), name_room())
+                icon_body(decor.visual(entry, own, icon, scale), name_room(), ix, own)
             }
-            None => icon_body(decor.visual(entry, icon, icon, scale), theme::s_20()),
+            None => icon_body(decor.visual(entry, art, art, scale), label, ix, art),
         };
         let arrow = picture.and_then(|_| decor.arrow_on_picture(icon));
         // A picture's name shows when hovered (or always while it is renamed); anything else's
@@ -432,7 +457,7 @@ impl Explorer {
             ),
             None if pictured => Some(hover_name(decor.name_on_picture(), &group)),
             None => {
-                let lines = if decor.shows_own_icon() { 1 } else { 2 };
+                let lines = if decor.shows_own_icon() { 1 } else { lines };
                 Some(tile_name(decor.name_text(), lines))
             }
         };
@@ -825,14 +850,20 @@ fn is_picture(image: &RenderImage, icon: Pixels, scale: f32) -> bool {
 }
 
 /// An icon in the middle of what `name` leaves of its tile.
-fn icon_body(icon: AnyElement, name: Pixels) -> AnyElement {
+fn icon_body(icon: AnyElement, name: Pixels, ix: usize, side: Pixels) -> AnyElement {
     div()
         .size_full()
         .flex()
         .items_center()
         .justify_center()
         .pb(name)
-        .child(icon)
+        .child(
+            div()
+                .debug_selector(move || format!("photo-{ix}-art"))
+                .size(side)
+                .flex_none()
+                .child(icon),
+        )
         .into_any_element()
 }
 
@@ -874,6 +905,7 @@ fn tile_name(name: NameText, lines: usize) -> AnyElement {
         .line_clamp(lines)
         .text_ellipsis()
         .text_size(theme::fs_12())
+        .line_height(gpui::relative(theme::LH_TIGHT))
         .child(name)
         .into_any_element()
 }
@@ -991,7 +1023,29 @@ fn month_cell(
 
 #[cfg(test)]
 mod tests {
-    use super::awaits_picture;
+    use super::{awaits_picture, name_room, own_icon, small_own_icon, tile_art, tile_icon};
+
+    #[test]
+    fn artwork_fits_rectangles_and_grows_with_large_tiles() {
+        let mut last = 0.;
+        for w in [48., 64., 88., 128., 176., 256., 320., 440., 512., 660.] {
+            let (side, _, _) = tile_art((w, w));
+            assert!(f32::from(side) > last);
+            if w >= 256. {
+                assert!(f32::from(side) > w * 0.65);
+            }
+            last = f32::from(side);
+            for h in [48., 72., 110., 240., 344., 440., 720.] {
+                let (side, label, lines) = tile_art((w, h));
+                assert!(f32::from(side) < w && f32::from(side + label) <= h);
+                assert!((1..=2).contains(&lines));
+                let own = own_icon((w, h), tile_icon(w));
+                let small = small_own_icon((w, h), tile_icon(w));
+                assert!(f32::from(own) <= w && f32::from(own + name_room()) <= h);
+                assert!(small <= own && f32::from(small) > 0.);
+            }
+        }
+    }
 
     #[test]
     fn only_a_picture_that_will_be_read_waits_blank() {

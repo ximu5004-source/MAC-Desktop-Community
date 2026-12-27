@@ -43,6 +43,7 @@
       "expectNot": { "state.menuScroll.maxY": 0 },
       "capture": "overflow-menu"
     },
+    { "inspect": "layout", "label": "caption-menu", "expect": { "caption.keepOnTopIsClient": true, "caption.underCaptionsDrags": true } },
     {
       "control": { "menuClick": { "surface": "menu", "index": 5 } },
       "inspect": "menu",
@@ -50,6 +51,7 @@
       "expect": { "state.submenu": 5, "state.focus.in": "tab", "state.focus.index": 0 },
       "capture": "overflow-priority"
     },
+    { "inspect": "layout", "label": "caption-priority", "expect": { "caption.keepOnTopIsClient": true, "caption.underCaptionsDrags": true } },
     {
       "control": { "clickAnchor": "menu-tab-3" },
       "inspect": "menu",
@@ -57,6 +59,7 @@
       "expect": { "state.focus.item.label": "CPU 核心", "state.submenuItems.2.label": "仅能效核" },
       "capture": "overflow-cores"
     },
+    { "inspect": "layout", "label": "caption-cores", "expect": { "caption.keepOnTopIsClient": true, "caption.underCaptionsDrags": true } },
     { "control": { "keys": ["escape"], "pointerOutside": true } },
     {
       "control": { "menuWheel": { "surface": "menu", "lines": -100 } },
@@ -71,6 +74,10 @@
       "label": "bottom-menu-item-reachable-by-mouse",
       "expect": { "state.open": true, "state.submenu": 12, "state.focus.in": "submenu" },
       "capture": "bottom-menu-item"
-    }
+    },
+    { "inspect": "layout", "label": "caption-bottom", "expect": { "caption.keepOnTopIsClient": true, "caption.underCaptionsDrags": true } },
+    { "control": { "clickAnchor": "caption-on-top" }, "inspect": "menu", "label": "pin-closes-menu", "expect": { "state.open": false } },
+    { "inspect": "layout", "label": "pin-received-click", "expect": { "caption.keepOnTop": true } },
+    { "control": { "clickAnchor": "caption-on-top" }, "inspect": "layout", "label": "unpin", "expect": { "caption.keepOnTop": false } }
   ]
 }

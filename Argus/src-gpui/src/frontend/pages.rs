@@ -274,27 +274,95 @@ impl Desktop {
                     .bg(self.nav.palette.layer)
                     .child(div().flex_1().min_h_0().child(table))
                     .when_some(footer, |d, (summary, note)| {
-                        d.child(
-                            div()
-                                .flex_shrink_0()
-                                .px_3()
-                                .py_1p5()
-                                .border_t_1()
-                                .border_color(self.nav.palette.stroke)
-                                .flex()
-                                .justify_between()
-                                .items_center()
-                                .gap_3()
-                                .text_size(theme::font(12.))
-                                .text_color(self.nav.palette.muted)
-                                .child(summary)
-                                .child(div().truncate().child(note)),
-                        )
+                        d.child(self.table_footer(summary, note, window, cx))
                     })
                     .into_any_element()
             }
         }
     }
+
+    /// Keep the counts legible. A short table should not show the first few
+    /// characters of a permission hint or consume a row to explain an action.
+    fn table_footer(
+        &self,
+        summary: String,
+        note: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let p = self.nav.palette;
+        let size = theme::font(12.);
+        // Two card margins, two borders, two insets and a gap. Measure the
+        // translated strings in the chosen font, not at a fixed breakpoint.
+        let available = self.page_bar_width(window) - px(24. + 2. + 24. + 8.);
+        let width = |text: &str| theme::text_width(text, size, window, cx).ceil();
+        let inline = width(&summary) + width(&note) <= available;
+        let footer = div()
+            .flex_shrink_0()
+            .px(px(12.))
+            .py(px(4.))
+            .border_t_1()
+            .border_color(p.stroke)
+            .flex()
+            .flex_col()
+            .text_size(size)
+            .text_color(p.muted);
+        let row = div()
+            .flex()
+            .min_h(px(22.))
+            .items_center()
+            .gap(px(8.))
+            .child(div().flex_1().min_w_0().child(summary));
+        if inline {
+            return footer.child(row.child(div().flex_shrink_0().child(note)));
+        }
+        // Expand in the card, above the counts. A toast here would cover
+        // this very button and prevent a second click from dismissing it.
+        let open = window.use_keyed_state(
+            ("table-footer-expanded", self.nav.page as usize),
+            cx,
+            |_, _| false,
+        );
+        let expanded = *open.read(cx);
+        let hint = if expanded {
+            label("common.close")
+        } else {
+            note.clone()
+        };
+        let row = row.child(
+            Button::new("table-footer-note")
+                .relative()
+                .flex_shrink_0()
+                .size(px(22.))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .hover(move |s| s.bg(p.hover))
+                .active(move |s| s.bg(p.press))
+                .accessibility_label(hint.clone())
+                .child(
+                    icon(if expanded { "DismissIcon" } else { "InfoIcon" }, p.muted).size(px(14.)),
+                )
+                .child(layout::anchor_probe(
+                    "table-footer-note",
+                    self.nav.anchors.clone(),
+                ))
+                .when(!expanded, |b| {
+                    b.tooltip(move |window, cx| widgets::tooltip(hint.clone(), window, cx))
+                })
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    open.update(cx, |state, _| *state = !*state);
+                    cx.notify();
+                })),
+        );
+        footer
+            .when(expanded, |f| {
+                f.child(div().py(px(4.)).text_color(p.ink).child(note))
+            })
+            .child(row)
+    }
+
     /// A column filter of the page's list as its header menu offers it: each
     /// choice, checked when it is the one in force.
     pub(in crate::frontend) fn filter_menu(&self, filter: &tables::ColumnFilter) -> Vec<MenuItem> {

@@ -34,6 +34,9 @@ use crate::graphics::GraphicsRenderer;
 use crate::*;
 use gpui::*;
 
+#[cfg(feature = "d3d11")]
+#[path = "desktop_frame.rs"]
+mod desktop_frame;
 #[path = "popup_size.rs"]
 mod popup_size;
 #[path = "task_dialog.rs"]
@@ -1102,6 +1105,8 @@ impl PlatformWindow for WindowsWindow {
             }
             WindowBackgroundAppearance::Transparent => {
                 set_window_composition_attribute(hwnd, build_number, None, 2);
+                #[cfg(feature = "d3d11")]
+                self.inner.prepare_desktop_frame();
             }
             WindowBackgroundAppearance::Blurred => {
                 set_window_composition_attribute(hwnd, build_number, Some((0, 0, 0, 0)), 4);
@@ -1274,6 +1279,8 @@ impl PlatformWindow for WindowsWindow {
         if self.state.chart_display_dirty.replace(false) {
             renderer.chart_display_changed();
         }
+        #[cfg(feature = "d3d11")]
+        self.inner.sync_desktop_frame(&mut renderer);
         match renderer.draw(scene, self.state.background_appearance.get()) {
             Ok(PresentOutcome::Presented) => {}
             Ok(PresentOutcome::Busy) => {

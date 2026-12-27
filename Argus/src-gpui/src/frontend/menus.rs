@@ -90,17 +90,7 @@ impl Submenu {
         } else {
             beside_owner
         };
-        let margin = px(MARGIN);
-        let origin = point(
-            origin
-                .x
-                .min(viewport.width - submenu_size.width - margin)
-                .max(margin),
-            origin
-                .y
-                .min(viewport.height - submenu_size.height - margin)
-                .max(margin),
-        );
+        let origin = fit_menu_origin(origin, submenu_size, viewport);
         self.viewport_origin.set(Some(origin));
         origin
     }
@@ -255,10 +245,81 @@ impl MenuLayout {
         };
         size(width, self.size.height * scale)
     }
+
+    fn position(&self, at: Point<Pixels>, scale: f32, viewport: Size<Pixels>) -> Point<Pixels> {
+        // Pick the opening direction at entry scale. The whole surface must
+        // still fit when it reaches its final size.
+        let candidate = menu_origin(at, self.opening_size(scale), viewport);
+        fit_menu_origin(candidate, self.size, viewport)
+    }
+}
+
+// Keyboard menus can open with a pointer outside the client area. Reserve
+// the same title strip as the dialogs, including when a submenu is retained.
+fn menu_height_limit(viewport: Size<Pixels>) -> Pixels {
+    (viewport.height - theme::dimension("toolbarHeight") - px(MARGIN)).max(px(0.))
+}
+
+// A flyout blocks the page behind it, but never the native title buttons
+// or drag strip. The anchor is in window coordinates. Panel offsets are
+// relative to the shorter layer below the title.
+pub(super) struct FlyoutPlacement {
+    pub(super) inset: Pixels,
+    pub(super) height: Pixels,
+    pub(super) max_height: Pixels,
+    pub(super) top: Option<Pixels>,
+    pub(super) bottom: Option<Pixels>,
+}
+
+pub(super) fn place_flyout(
+    window_height: Pixels,
+    anchor_top: Pixels,
+    anchor_bottom: Pixels,
+    desired: Pixels,
+    gap: Pixels,
+) -> FlyoutPlacement {
+    let inset = theme::dimension("toolbarHeight").min(window_height);
+    let height = window_height - inset;
+    let margin = px(MARGIN).min(height / 2.);
+    let max_height = (height - margin * 2.).max(px(0.));
+    let below = (anchor_bottom - inset + gap).max(margin);
+    let above = (window_height - anchor_top + gap).max(margin);
+    let (top, bottom) = if below + desired <= height - margin {
+        (Some(below), None)
+    } else if above + desired <= height - margin {
+        (None, Some(above))
+    } else {
+        (Some(margin), None)
+    };
+    FlyoutPlacement {
+        inset,
+        height,
+        max_height,
+        top,
+        bottom,
+    }
+}
+
+fn fit_menu_origin(
+    origin: Point<Pixels>,
+    surface: Size<Pixels>,
+    viewport: Size<Pixels>,
+) -> Point<Pixels> {
+    let margin = px(MARGIN);
+    point(
+        origin
+            .x
+            .min(viewport.width - surface.width - margin)
+            .max(margin),
+        origin
+            .y
+            .min(viewport.height - surface.height - margin)
+            .max(theme::dimension("toolbarHeight")),
+    )
 }
 
 fn constrain_menu_layout(layout: &mut MenuLayout, viewport: Size<Pixels>, scrollable: bool) {
-    let max_height = (viewport.height - px(2. * MARGIN)).max(px(0.));
+    let max_height = menu_height_limit(viewport);
     if scrollable && layout.size.height > max_height {
         layout.size.height = max_height;
         layout.size.width += px(scrollbar::SIZE);
@@ -332,8 +393,33 @@ fn replacement_submenu(
     ))
 }
 
-fn menu_needs_scroll(layout: &MenuLayout, viewport: Size<Pixels>) -> bool {
-    layout.size.height + px(2. * MARGIN) > viewport.height
+fn entry_height(item: &MenuItem) -> f32 {
+    if item.separator { SEPARATOR } else { ROW }
+}
+
+fn content_height(items: &[MenuItem]) -> Pixels {
+    px(2. * (INSET + 1.) + items.iter().map(entry_height).sum::<f32>())
+}
+
+/// Establish scroll behavior before keyboard focus is assigned. A tabbed
+/// submenu reserves space for its tallest page and the tab strip.
+fn prepare_menus(items: Vec<MenuItem>, viewport: Size<Pixels>) -> Vec<MenuItem> {
+    let mut items = tidy(items);
+    let limit = menu_height_limit(viewport);
+    for owner in &mut items {
+        if owner.scrollable || owner.children.is_empty() {
+            continue;
+        }
+        owner.scrollable = if owner.tabbed {
+            owner
+                .children
+                .iter()
+                .any(|page| content_height(&page.children) + px(tabs::TAB_HEIGHT) > limit)
+        } else {
+            content_height(&owner.children) > limit
+        };
+    }
+    items
 }
 
 /// The menu's size: as wide as its widest row
@@ -347,8 +433,8 @@ fn measure(items: &[MenuItem], window: &Window, cx: &App) -> MenuLayout {
     let mut tops = Vec::with_capacity(items.len());
     for item in items {
         tops.push(y);
+        y += entry_height(item);
         if item.separator {
-            y += SEPARATOR;
             continue;
         }
         let mut row = GAP + ICON + GAP + width(&item.label, text) + GAP;
@@ -362,7 +448,6 @@ fn measure(items: &[MenuItem], window: &Window, cx: &App) -> MenuLayout {
             row += GAP + CHEVRON;
         }
         widest = widest.max(row + 2. * (INSET + 1.));
-        y += ROW;
     }
     MenuLayout {
         size: size(px(widest), px(y + INSET + 1.)),
@@ -502,7 +587,8 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         let interval = self.interval;
-        let items = tidy(
+        let viewport = window.viewport_size();
+        let items = prepare_menus(
             items
                 .into_iter()
                 .map(|item| {
@@ -511,9 +597,10 @@ impl Desktop {
                     item.checked(checked)
                 })
                 .collect(),
+            viewport,
         );
         let scrollable = anchor == Some(super::layout::PERFORMANCE_DEVICE_PICKER)
-            || menu_needs_scroll(&measure(&items, window, cx), window.viewport_size());
+            || content_height(&items) > menu_height_limit(viewport);
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         // A right press on a table row also opens the table's own (empty)
@@ -541,7 +628,7 @@ impl Desktop {
             menu_scroll: menu_scroll_handle,
             submenu_scroll: ScrollHandle::new(),
             position: at,
-            viewport: window.viewport_size(),
+            viewport,
             opened: Instant::now(),
             focus_handle,
             focus_visible: false,
@@ -575,13 +662,14 @@ impl Desktop {
     /// after a staying item changed what the rest say or allow. The keyboard
     /// and an open submenu stay where they are.
     pub(in crate::frontend) fn update_popup(&mut self, items: Vec<MenuItem>) {
-        let items = tidy(items);
         let Some(popup) = &mut self.overlay.popup else {
             return;
         };
+        let items = prepare_menus(items, popup.viewport);
         let top_level_shape_changed = popup.items.len() != items.len();
         if !popup.scrollable {
             if !top_level_shape_changed {
+                popup.scrollable = content_height(&items) > menu_height_limit(popup.viewport);
                 popup.items = items;
             }
             return;
@@ -1158,7 +1246,7 @@ impl Desktop {
         let mut layout = measure(&popup.items, window, cx);
         let content_height = layout.size.height;
         constrain_menu_layout(&mut layout, viewport, popup.scrollable);
-        let origin = menu_origin(popup.position, layout.opening_size(enter_scale), viewport);
+        let origin = layout.position(popup.position, enter_scale, viewport);
         let opacity = entered(popup.opened, reduce);
         *animating |= opacity < 1.;
         let mut surfaces = vec![
@@ -2491,12 +2579,30 @@ mod tests {
     // Named imports keep the glob-imported GPUI `test` macro out of scope.
     use super::{
         FrontendAction, MenuItem, MenuLayout, ROW, Submenu, constrain_menu_layout,
-        desktop_shell_member, menu_needs_scroll, menu_origin, menu_origin_in, replacement_submenu,
+        desktop_shell_member, menu_height_limit, menu_origin, menu_origin_in, replacement_submenu,
         same_item_sequence, submenu_key, submenu_origin, submenu_origin_in, tidy, window_submenu,
         window_target,
     };
     use argus_core::app_windows::{ProcessWindow, WindowState};
     use gpui_kit::{point, px, size};
+
+    #[test]
+    fn flyouts_fit_the_page_without_covering_the_window_controls() {
+        let below = super::place_flyout(px(700.), px(112.), px(144.), px(442.), px(4.));
+        assert_eq!(below.inset, px(52.));
+        assert_eq!(below.height, px(648.));
+        assert_eq!(below.top, Some(px(96.)));
+        assert_eq!(below.bottom, None);
+        let above = super::place_flyout(px(700.), px(600.), px(632.), px(442.), px(4.));
+        assert_eq!(above.top, None);
+        assert_eq!(above.bottom, Some(px(104.)));
+        let short = super::place_flyout(px(320.), px(150.), px(182.), px(442.), px(4.));
+        assert_eq!(short.top, Some(px(8.)));
+        assert_eq!(short.max_height, px(252.));
+        assert_eq!(short.bottom, None);
+        let scrolled = super::place_flyout(px(700.), px(0.), px(0.), px(226.), px(6.));
+        assert_eq!(scrolled.top, Some(px(8.)));
+    }
 
     fn item(label: &str) -> MenuItem {
         MenuItem::new(label, FrontendAction::CloseOverlay)
@@ -2825,7 +2931,7 @@ mod tests {
             limited_width: false,
         };
         constrain_menu_layout(&mut layout, size(px(206.), px(208.)), true);
-        assert_eq!(layout.size, size(px(190.), px(192.)));
+        assert_eq!(layout.size, size(px(190.), px(148.)));
         assert!(layout.needs_scrollbar);
         assert!(layout.limited_width);
         assert_eq!(layout.tops.len(), 8);
@@ -2895,14 +3001,58 @@ mod tests {
 
     #[test]
     fn ordinary_menu_scrolls_only_when_it_exceeds_the_available_height() {
-        let layout = MenuLayout {
-            size: size(px(240.), px(320.)),
-            tops: Vec::new(),
-            needs_scrollbar: false,
-            limited_width: false,
-        };
-        assert!(menu_needs_scroll(&layout, size(px(309.), px(312.))));
-        assert!(!menu_needs_scroll(&layout, size(px(309.), px(336.))));
+        let items = (0..10).map(|_| item("Action")).collect::<Vec<_>>();
+        let height = super::content_height(&items);
+        assert_eq!(height, px(310.));
+        assert!(height > menu_height_limit(size(px(309.), px(369.))));
+        assert_eq!(height, menu_height_limit(size(px(309.), px(370.))));
+    }
+
+    #[test]
+    fn menus_stay_below_the_caption_and_inside_rounded_corners() {
+        for (width, height) in [(427., 320.), (640., 480.), (1000., 680.)] {
+            let viewport = size(px(width), px(height));
+            for (w, h) in [(220., 208.), (309., 304.), (500., 720.)] {
+                let mut layout = MenuLayout {
+                    size: size(px(w), px(h)),
+                    tops: vec![],
+                    needs_scrollbar: false,
+                    limited_width: false,
+                };
+                constrain_menu_layout(&mut layout, viewport, true);
+                for scale in [super::ENTER_SCALE, 1.] {
+                    for x in [-12., 0., 26., width / 2., width - 2., width + 60.] {
+                        for y in [-30., 0., 26., height / 2., height, height + 60.] {
+                            let pos = layout.position(point(px(x), px(y)), scale, viewport);
+                            assert!(pos.x >= px(8.) && pos.y >= px(52.));
+                            assert!(pos.x + layout.size.width <= px(width - 8.));
+                            assert!(pos.y + layout.size.height <= px(height - 8.));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn compact_submenus_can_scroll_to_the_last_entry_below_the_caption() {
+        let viewport = size(px(427.), px(320.));
+        let page = |n| (0..n).map(|_| item("Action")).collect();
+        let tabs = item("Tabs").tabbed(vec![
+            item("Short").submenu(page(2)),
+            item("Tall").submenu(page(8)),
+        ]);
+        let items = super::prepare_menus(
+            vec![
+                item("Fits").submenu(page(8)),
+                item("Overflows").submenu(page(9)),
+                tabs,
+            ],
+            viewport,
+        );
+        assert!(!items[0].scrollable);
+        assert!(items[1].scrollable);
+        assert!(items[2].scrollable);
     }
 
     #[test]
@@ -2956,7 +3106,7 @@ mod tests {
         );
         assert_eq!(
             submenu.place(shifted, px(-200.), child_size, viewport).y,
-            px(8.)
+            px(52.)
         );
     }
 

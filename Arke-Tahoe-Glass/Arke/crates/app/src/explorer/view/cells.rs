@@ -557,7 +557,11 @@ pub(crate) fn app_badge_side(icon: Pixels) -> Option<Pixels> {
         if icon <= theme::scaled_px(f32::from(theme::TILE_LARGE.icon)) {
             side.min(theme::scaled_px(APP_BADGE_LARGE_MAX))
         } else {
-            side
+            // On photo-wall tiles cap the badge at the largest regular icon's
+            // badge size so the associated app does not cover the file art.
+            side.min(theme::scaled_px(
+                f32::from(theme::TILE_LARGEST.icon) * APP_BADGE_SHARE,
+            ))
         }
     })
 }

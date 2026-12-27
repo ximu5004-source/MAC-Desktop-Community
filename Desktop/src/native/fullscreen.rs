@@ -184,11 +184,29 @@ impl Frame {
 struct Observed {
     screens: Screens,
     top: HashSet<isize>,
+    // A restored window may straddle two displays. This affects the sampled
+    // background, never the other display's maximize or auto-hide policy.
+    overlaps: Vec<isize>,
     windowed: HashSet<isize>,
     maximized: BTreeSet<isize>,
 }
 
 impl Observed {
+    fn overlaps_display(&mut self, frame: RECT, screen: display::Screen) {
+        let width = frame.right.min(screen.left + screen.width) - frame.left.max(screen.left);
+        let height = frame.bottom.min(screen.top + screen.height) - frame.top.max(screen.top);
+        let margin = (8. * screen.scale()).ceil() as i32;
+        if width > margin && height > margin {
+            self.overlaps.push(screen.handle);
+        }
+    }
+
+    fn covered_displays(&mut self) -> HashSet<isize> {
+        let mut occupied = std::mem::take(&mut self.top);
+        occupied.extend(self.overlaps.drain(..));
+        occupied
+    }
+
     // A normal restored window resolves this monitor too. Otherwise a
     // maximized editor far down the Z order would keep both bars hidden.
     fn resolved(&self, id: isize) -> bool {
@@ -226,6 +244,41 @@ impl Observed {
             },
         }
     }
+}
+
+#[cfg(test)]
+#[::core::prelude::v1::test]
+fn straddling_suppresses_wallpaper_sampling_without_hiding_the_other_dock() {
+    let s = display::Screen {
+        handle: 2,
+        device: [0; 32],
+        primary: false,
+        dpi: 144,
+        left: -3840,
+        top: 0,
+        width: 3840,
+        height: 2160,
+    };
+    let mut seen = Observed::default();
+    seen.restored(1, true);
+    let frame = RECT {
+        left: -8,
+        top: -8,
+        right: 3848,
+        bottom: 2168,
+    };
+    seen.overlaps_display(frame, s);
+    assert!(seen.overlaps.is_empty());
+    seen.overlaps_display(
+        RECT {
+            left: -120,
+            ..frame
+        },
+        s,
+    );
+    assert!(!seen.resolved(s.handle));
+    assert_eq!(seen.covered_displays(), HashSet::from([1, 2]));
+    assert!(seen.screens.is_empty());
 }
 
 // Explorer may publish the larger work area before the maximized window
@@ -456,6 +509,9 @@ fn inspect(
         if capture_overlay(path, style, extended, zoomed) {
             return;
         }
+        for other in monitors.iter().filter(|m| m.screen.handle != id) {
+            observed.overlaps_display(outer, other.screen);
+        }
         if !fills_work {
             let ordinary = crate::settings_window::is_settings_window(h.0 as isize)
                 || regular_window(style, extended, &class, GetWindow(h, GW_OWNER).is_ok());
@@ -597,6 +653,20 @@ pub fn sync_fullscreen(desktop: &mut Desktop, cx: &mut Context<Desktop>) {
                 false,
             );
         }
+    }
+    // Reuse this scan. A restored app can cover the glass even if it does
+    // not change the work area, the menu mode or the Dock visibility.
+    if !desktop.preview {
+        let occupied = observed.covered_displays();
+        let overlay = desktop
+            .status_open()
+            .then(super::overlay_screen)
+            .flatten()
+            .map(|s| s.handle);
+        desktop
+            .wallpaper_load
+            .glass
+            .coverage(occupied, desktop.wallpaper_load.custom, overlay, cx);
     }
     let screens = observed.visibility(settings);
     if SCREENS.with_borrow(|previous| *previous == screens) {

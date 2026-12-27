@@ -528,7 +528,7 @@ mod tests {
     fn tool_preferences_survive_restart_and_restore_search_choices() {
         use super::{Layout, win_routes};
         let mut l: Layout = serde_json::from_str(r#"{"close_explorer_on_start":true}"#).unwrap();
-        assert_eq!(l.manager_name(), "Arke");
+        assert_eq!(l.manager_name(), "文件管理器");
         assert_eq!(l.monitor_target(), crate::shell::ACTIVITY);
         for native_files in [true, false] {
             for native_tasks in [true, false] {
@@ -539,7 +539,7 @@ mod tests {
                 assert_eq!(win_routes(&saved), (true, !native_files, true));
                 assert_eq!(saved.close_explorer_at_login(), !native_files);
                 assert_eq!(saved.monitor_target() == "taskmgr.exe", native_tasks);
-                assert_eq!(saved.manager_name() == "Arke", !native_files);
+                assert_eq!(saved.manager_name() == "文件管理器", !native_files);
             }
         }
         l.keep_search = true;

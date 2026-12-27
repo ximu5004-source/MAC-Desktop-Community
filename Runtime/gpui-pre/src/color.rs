@@ -747,6 +747,7 @@ pub(crate) enum BackgroundTag {
     LinearGradient = 1,
     PatternSlash = 2,
     Checkerboard = 3,
+    LiquidGlass = 4,
 }
 
 /// A color space for color interpolation.
@@ -790,6 +791,7 @@ impl std::fmt::Debug for Background {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self.tag {
             BackgroundTag::Solid => write!(f, "Solid({:?})", self.solid),
+            BackgroundTag::LiquidGlass => write!(f, "LiquidGlass({:?})", self.solid),
             BackgroundTag::LinearGradient => write!(
                 f,
                 "LinearGradient({}, {:?}, {:?})",
@@ -908,6 +910,28 @@ impl LinearColorStop {
 }
 
 impl Background {
+    /// Optical coating for a rounded surface. The Windows renderer shades the
+    /// whole lens in local device coordinates, including its curved corners.
+    /// Keep the existing GPU layout. Only the two stop offsets (local light
+    /// position) and the first stop's alpha (reflection strength) are needed.
+    pub fn liquid_glass(
+        tint: impl Into<Hsla>,
+        scale: f32,
+        light: [f32; 2],
+        reflection: f32,
+    ) -> Self {
+        let mut glass = Self {
+            tag: BackgroundTag::LiquidGlass,
+            solid: tint.into(),
+            gradient_angle_or_pattern_height: scale,
+            ..Default::default()
+        };
+        glass.colors[0].percentage = light[0];
+        glass.colors[1].percentage = light[1];
+        glass.colors[0].color.a = reflection.clamp(0., 1.);
+        glass
+    }
+
     /// Returns the solid color if this is a solid background, None otherwise.
     pub fn as_solid(&self) -> Option<Hsla> {
         if self.tag == BackgroundTag::Solid {
@@ -939,6 +963,9 @@ impl Background {
     /// Returns whether the background color is transparent.
     pub fn is_transparent(&self) -> bool {
         match self.tag {
+            BackgroundTag::LiquidGlass => {
+                self.solid.is_transparent() && self.colors[0].color.is_transparent()
+            }
             BackgroundTag::Solid => self.solid.is_transparent(),
             BackgroundTag::LinearGradient => self.colors.iter().all(|c| c.color.is_transparent()),
             BackgroundTag::PatternSlash => self.solid.is_transparent(),

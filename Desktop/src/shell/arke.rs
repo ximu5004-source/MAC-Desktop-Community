@@ -25,7 +25,7 @@ fn request(payload: &Value, stop: &SearchControl, timeout: Duration) -> Result<V
     if stop.stopped() {
         return Err("操作已取消".into());
     }
-    let exe = manager_exe().ok_or("找不到随附的 Arke，请检查安装目录。")?;
+    let exe = manager_exe().ok_or("找不到随附的文件管理器，请检查安装目录。")?;
     request_at(&exe, payload, stop, timeout)
 }
 
@@ -52,7 +52,7 @@ pub(crate) fn request_at(
         .spawn()
         .map_err(|e| e.to_string())?;
     let input = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
-    let reader = child.stdout.take().ok_or("无法读取 Arke 返回内容")?;
+    let reader = child.stdout.take().ok_or("无法读取文件管理器返回内容")?;
     let io = std::thread::Builder::new()
         .name("arke-reply".into())
         .spawn(move || {
@@ -64,7 +64,7 @@ pub(crate) fn request_at(
                 .map(|_| out)
         });
     let result = (|| {
-        let mut input_pipe = child.stdin.take().ok_or("无法交给 Arke")?;
+        let mut input_pipe = child.stdin.take().ok_or("无法交给文件管理器")?;
         input_pipe.write_all(&input).map_err(|e| e.to_string())?;
         drop(input_pipe);
         loop {
@@ -72,7 +72,7 @@ pub(crate) fn request_at(
                 return Ok(status.success());
             }
             if stop.stopped() || start.elapsed() > timeout {
-                return Err("Arke 尚未就绪".to_owned());
+                return Err("文件管理器尚未就绪".to_owned());
             }
             std::thread::sleep(Duration::from_millis(16));
         }
@@ -87,26 +87,28 @@ pub(crate) fn request_at(
     let io = io.map_err(|e| e.to_string())?;
     while !io.is_finished() {
         if stop.stopped() || start.elapsed() > timeout {
-            return Err("Arke 响应超时".into());
+            return Err("文件管理器响应超时".into());
         }
         std::thread::sleep(Duration::from_millis(4));
     }
     let data = io
         .join()
-        .map_err(|_| "读取 Arke 响应失败")?
+        .map_err(|_| "读取文件管理器响应失败")?
         .map_err(|e| e.to_string())?;
     if !success || data.len() > 1024 * 1024 {
-        return Err("Arke 暂时不可用".into());
+        return Err("文件管理器暂时不可用".into());
     }
-    let value: Value = serde_json::from_slice(&data).map_err(|_| "Arke 响应无效")?;
+    let value: Value = serde_json::from_slice(&data).map_err(|_| "文件管理器响应无效")?;
     if value["v"] != 1 || value.get("error").is_some() {
-        return Err("Arke 暂时不可用".into());
+        return Err("文件管理器暂时不可用".into());
     }
     Ok(value)
 }
 
 fn hits(response: &Value) -> Result<(Vec<Entry>, bool), String> {
-    let items = response["hits"].as_array().ok_or("Arke 名称索引尚未就绪")?;
+    let items = response["hits"]
+        .as_array()
+        .ok_or("文件管理器名称索引尚未就绪")?;
     let result = items
         .iter()
         .filter_map(|item| {
@@ -143,7 +145,7 @@ pub(crate) fn find(query: &str, stop: &SearchControl) -> Result<(Vec<Entry>, boo
 
 pub(crate) fn file_preferences() -> Result<(), String> {
     if windows_files() {
-        return Err("请先启用 Arke".into());
+        return Err("请先启用文件管理器".into());
     }
     request(
         &json!({"v":1,"cmd":"run","id":"open_settings"}),

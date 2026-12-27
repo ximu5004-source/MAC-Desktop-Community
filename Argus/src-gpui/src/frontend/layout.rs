@@ -8,17 +8,26 @@ use gpui_kit::component::ActiveTheme;
 
 /// The side navigation's default expanded width is 184 px.
 /// Dragging its edge adjusts it within these
-/// limits; collapsed, it is a 48 px rail.
+/// limits; collapsed, it is a 48 px rail inset by 6 px.
 pub(in crate::frontend) const NAV_WIDTH: f32 = 184.;
 const NAV_MIN_WIDTH: f32 = 150.;
 const NAV_MAX_WIDTH: f32 = 320.;
-const NAV_RAIL: f32 = 48.;
+const NAV_RAIL: f32 = 54.;
+/// Inset the side material without taking width away from the collapsed controls.
+const NAV_EDGE: f32 = 6.;
 /// The narrowest page beside the side navigation: a narrower window moves
 /// the navigation to the top for as long as it stays that narrow.
 const MIN_PAGE_CONTENT_WIDTH: f32 = 160.;
 /// The page width the side navigation gives way to: below it the
 /// navigation narrows (down to the rail), its saved width unchanged.
 const MIN_INTERACTIVE_PAGE_WIDTH: f32 = 256.;
+/// Reserve the name, PID, table insets and the two 12 px card margins.
+/// Otherwise the frozen process name can fill the entire scrolling area.
+const MIN_LIST_WITH_INSETS: f32 = 180. + 64. + 18. + 24.;
+
+fn side_room(viewport: f32, details: f32) -> f32 {
+    viewport - MIN_INTERACTIVE_PAGE_WIDTH.max(details + MIN_LIST_WITH_INSETS)
+}
 const NAV_INSET: f32 = 4.;
 /// Navigation width change per arrow key on its edge.
 const NAV_KEY_STEP: f32 = 16.;
@@ -153,17 +162,34 @@ impl Desktop {
             NAV_RAIL
         }
     }
-    /// The side navigation's width as drawn: its width now, narrowed while
-    /// the window leaves the page less than `MIN_INTERACTIVE_PAGE_WIDTH`.
+    /// Budget from the target pane size, never an animation frame, so the
+    /// navigation does not keep moving while the splitter eases into place.
+    fn side_room(&self, window: &Window) -> f32 {
+        let details = if self.nav.page == Page::Processes && self.details_shown() {
+            self.details_display_width(window)
+        } else {
+            0.
+        };
+        side_room(f32::from(window.viewport_size().width), details)
+    }
+
+    /// Narrow the pane temporarily without overwriting the user's preference.
     pub(in crate::frontend) fn visible_side_nav_width(&self, window: &Window) -> f32 {
-        let available =
-            (f32::from(window.viewport_size().width) - MIN_INTERACTIVE_PAGE_WIDTH).max(NAV_RAIL);
-        self.side_nav_width().min(available)
+        self.side_nav_width()
+            .min(self.side_room(window).max(NAV_RAIL))
     }
     /// Whether the navigation is at the top: chosen there, or moved there
     /// while the window is too narrow for it beside the page.
     pub(in crate::frontend) fn navigation_at_top(&self, window: &Window) -> bool {
+        // A collapsed rail still costs 54 px. At high zoom this can leave
+        // less than a PID beside the frozen name in the process inspector.
+        let minimum = if self.nav.nav_expanded {
+            NAV_MIN_WIDTH
+        } else {
+            NAV_RAIL
+        };
         self.nav.nav_top
+            || self.side_room(window) < minimum
             || f32::from(window.viewport_size().width)
                 < self.side_nav_width() + MIN_PAGE_CONTENT_WIDTH
     }
@@ -264,6 +290,7 @@ impl Desktop {
                 .unwrap_or_default();
             let space = self.visible_side_nav_width(window)
                 - 2. * NAV_INSET
+                - NAV_EDGE
                 - f32::from(window.rem_size() + widest.ceil());
             (space / 3.).floor().clamp(0., 12.)
         } else {
@@ -723,12 +750,22 @@ impl Desktop {
             .flex_col()
             .flex_shrink_0()
             .gap(px(4.))
-            .px(px(NAV_INSET))
-            .pb(px(8.))
+            .pl(px(NAV_INSET + NAV_EDGE))
+            .pr(px(NAV_INSET))
+            .pt(px(NAV_INSET))
+            .pb(px(NAV_EDGE + NAV_INSET))
             .relative()
             .w(px(self.visible_side_nav_width(window)))
-            .rounded(px(16.))
-            .bg(p.hover)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(NAV_EDGE))
+                    .right_0()
+                    .bottom(px(NAV_EDGE))
+                    .rounded(px(20.))
+                    .bg(p.hover),
+            )
             .child(
                 // An entry like the pages': its icon lines up with theirs,
                 // at the start of the open pane (Button centres by default).
@@ -865,7 +902,12 @@ impl Desktop {
             .flex_shrink_0()
             // Spanning the side pane lines the search box up with the page.
             .when(!navigation_at_top, |d| {
-                d.min_w(px(self.visible_side_nav_width(window)) - px(8.))
+                d.min_w(
+                    (px(self.visible_side_nav_width(window))
+                        - caption::lights_width(height)
+                        - px(8.))
+                    .max(px(0.)),
+                )
             })
             .text_size(theme::font(14.))
             .font_weight(FontWeight::SEMIBOLD)
@@ -1874,8 +1916,8 @@ impl Desktop {
         let narrow = self.statusbar_narrow(privilege, order_held, window, cx);
         div()
             .pt(px(if compact { 0. } else { 6. }))
-            .pb(px(if compact { 1. } else { 8. }))
-            .px(px(if narrow { 8. } else { 16. }))
+            .pb(px(if compact { 6. } else { 10. }))
+            .px(px(if narrow { 12. } else { 16. }))
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -2371,7 +2413,13 @@ impl Render for Desktop {
             .size_full()
             .flex()
             .flex_col()
-            .bg(p.background)
+            // The compositor clips this surface together with the charts and
+            // dialogs. A system backdrop would still fill the outside corners.
+            .bg(if crate::platform::supports_backdrop() {
+                cx.theme().colors.background.opacity(0.975)
+            } else {
+                p.background
+            })
             .text_color(p.ink)
             .font_family(cx.theme().font_family.clone())
             .text_size(cx.theme().font_size)
@@ -2631,6 +2679,21 @@ fn update_texts(updates: &UpdateStatus) -> (String, String) {
 mod navigation_marker_tests {
     use super::unscrolled;
     use gpui_kit::gpui::{Bounds, point, px, size};
+
+    #[test]
+    fn a_narrow_process_list_keeps_its_count_and_controls_beside_details() {
+        use super::{MIN_LIST_WITH_INSETS, NAV_MIN_WIDTH, NAV_RAIL, NAV_WIDTH, side_room};
+        let width = 800.;
+        let room = side_room(width, width * 0.45);
+        assert!((NAV_MIN_WIDTH..NAV_WIDTH).contains(&room));
+        assert!(width - room - width * 0.45 >= MIN_LIST_WITH_INSETS);
+        assert!(side_room(640., 288.) < NAV_MIN_WIDTH);
+        assert!(side_room(640. / 1.25, 230.4) < NAV_MIN_WIDTH);
+        assert!(side_room(640., 288.) >= NAV_RAIL);
+        assert!(side_room(640. / 1.5, 192.) < NAV_RAIL);
+        assert!(side_room(640., 0.) >= NAV_WIDTH);
+        assert!(side_room(1000., 450.) >= NAV_WIDTH);
+    }
 
     #[test]
     fn search_width_expires_when_only_the_font_family_changes() {

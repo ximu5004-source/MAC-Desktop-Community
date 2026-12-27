@@ -606,13 +606,13 @@ impl Workspace {
             })
             .map(|(title, _)| title);
         if let Some(page) = page {
-            return format!("{page} - Arke");
+            return format!("{page} - MAC Desktop Files");
         }
         let explorer = view.read(cx);
         if explorer.display_path().is_some() || explorer.shows_shelf() {
-            format!("{} - Arke", explorer.tab_title())
+            format!("{} - MAC Desktop Files", explorer.tab_title())
         } else {
-            "Arke".into()
+            "MAC Desktop Files".into()
         }
     }
 

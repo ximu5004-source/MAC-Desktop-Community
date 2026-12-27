@@ -1242,6 +1242,7 @@ pub struct Window {
     sprite_atlas: Arc<dyn PlatformAtlas>,
     text_system: Rc<WindowTextSystem>,
     text_rendering_mode: Rc<Cell<TextRenderingMode>>,
+    pub(crate) glass_ink: Option<(Hsla, f32)>,
     rem_size: Pixels,
     /// The stack of override values for the window's rem size.
     ///
@@ -2484,6 +2485,7 @@ impl Window {
             sprite_atlas,
             text_system,
             text_rendering_mode: cx.text_rendering_mode.clone(),
+            glass_ink: None,
             rem_size: px(16.),
             rem_size_override_stack: SmallVec::new(),
             viewport_size: content_size,
@@ -5122,9 +5124,58 @@ impl Window {
                 shape_bounds,
                 shape_corner_radii: corner_radii.scale(scale_factor),
                 inset: false.into(),
-                pad: 0,
+                exterior: false.into(),
             });
         }
+    }
+
+    /// Set the neutral foreground for the current text_on_glass subtree.
+    /// A faint opposing shadow under the glyphs keeps text legible on mixed
+    /// backgrounds without adding a fill to the rest of the surface.
+    pub fn set_glass_ink(&mut self, color: Hsla, shadow: f32) {
+        self.invalidator.debug_assert_paint();
+        self.glass_ink = Some((color, shadow.clamp(0., 1.)));
+    }
+
+    fn glass_foreground(&self, color: Hsla) -> (Hsla, f32) {
+        let Some((ink, shadow)) = self.glass_ink else {
+            return (color, 0.);
+        };
+        // Preserve semantic accent, destructive and status colours.
+        if color.s > 0.25 {
+            return (color, 0.);
+        }
+        let muted = ((color.l.min(1. - color.l) - 0.12) * 0.7).clamp(0., 0.23);
+        (ink.opacity(color.a * (1. - muted)), shadow)
+    }
+
+    /// A contact shadow whose cutout matches the glass quad at fractional
+    /// DPI. Do not use the expanded cover bounds of a normal box shadow.
+    pub(crate) fn paint_contact_shadow(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corners: Corners<Pixels>,
+        color: Hsla,
+    ) {
+        self.invalidator.debug_assert_paint();
+        let shape_bounds = self.snap_bounds(bounds);
+        if shape_bounds.is_empty() {
+            return;
+        }
+        let scale = self.scale_factor();
+        let blur_radius = px(4.5).scale(scale);
+        self.next_frame.scene.insert_primitive(Shadow {
+            order: 0,
+            blur_radius,
+            bounds: shape_bounds.dilate(blur_radius * 3.),
+            content_mask: self.snapped_content_mask(),
+            corner_radii: Corners::default(),
+            color: color.opacity(self.element_opacity()),
+            shape_bounds,
+            shape_corner_radii: corners.scale(scale),
+            inset: false.into(),
+            exterior: true.into(),
+        });
     }
 
     /// Paint the inset shadows from `shadows` into the scene at the current z-index. Should
@@ -5167,7 +5218,7 @@ impl Window {
                 shape_bounds: self.cover_bounds(hole),
                 shape_corner_radii: hole_corner_radii.scale(scale_factor),
                 inset: true.into(),
-                pad: 0,
+                exterior: false.into(),
             });
         }
     }
@@ -5252,7 +5303,11 @@ impl Window {
 
         let is_rectangle =
             quad.border_widths == Edges::default() && quad.corner_radii == Corners::default();
-        if has_background && is_rectangle {
+        // A lens's normal depends on the original corner radii even inside
+        // the largest inscribed rectangle. Keep it in one draw.
+        if has_background
+            && (is_rectangle || quad.background.tag == crate::color::BackgroundTag::LiquidGlass)
+        {
             self.next_frame.scene.insert_primitive(quad);
             return;
         }
@@ -5427,7 +5482,8 @@ impl Window {
             (quantized_origin.y.fract() * SUBPIXEL_VARIANTS_Y as f32) as u8,
         );
         let integer_origin = quantized_origin.map(|c| ScaledPixels(c.trunc()));
-        let subpixel_rendering = self.should_use_subpixel_rendering(font_id, font_size);
+        let (color, ink_shadow) = self.glass_foreground(color);
+        let subpixel_rendering = ink_shadow == 0. && self.should_use_subpixel_rendering(font_id, font_size);
         let dilation = self.text_system().glyph_dilation_for_color(color);
         let params = RenderGlyphParams {
             font_id,
@@ -5466,7 +5522,7 @@ impl Window {
                     transformation: TransformationMatrix::unit(),
                 });
             } else {
-                self.next_frame.scene.insert_primitive(MonochromeSprite {
+                let sprite = MonochromeSprite {
                     order: 0,
                     animation: SpriteAnimationId::NONE,
                     bounds,
@@ -5474,7 +5530,15 @@ impl Window {
                     color: color.opacity(element_opacity),
                     tile,
                     transformation: TransformationMatrix::unit(),
-                });
+                };
+                if ink_shadow > 0. {
+                    let mut shade = sprite;
+                    shade.bounds.origin.y += ScaledPixels(scale_factor * 0.85);
+                    shade.color = if color.l > 0.5 { crate::black() } else { crate::white() }
+                        .opacity(color.a * ink_shadow * element_opacity);
+                    self.next_frame.scene.insert_primitive(shade);
+                }
+                self.next_frame.scene.insert_primitive(sprite);
             }
         }
         Ok(())
@@ -5551,7 +5615,8 @@ impl Window {
 
             self.next_frame.scene.insert_primitive(PolychromeSprite {
                 order: 0,
-                pad: 0,
+                lens_scale: 0.,
+                lens_crop: [0.; 4],
                 grayscale: false.into(),
                 bounds,
                 corner_radii: Default::default(),
@@ -5630,6 +5695,7 @@ impl Window {
             .map_origin(|value| ScaledPixels(round_half_toward_zero(value.0)))
             .map_size(|size| size.ceil());
 
+        let (color, _) = self.glass_foreground(color);
         let sprite = MonochromeSprite {
             order: 0,
             animation: SpriteAnimationId::NONE,
@@ -5667,6 +5733,51 @@ impl Window {
         frame_index: usize,
         grayscale: bool,
     ) -> Result<()> {
+        self.paint_image_impl(
+            bounds,
+            image_bounds,
+            corner_radii,
+            data,
+            frame_index,
+            grayscale,
+            0.,
+        )
+    }
+
+    /// Refract an app-owned, prefiltered image inside a rounded lens. The
+    /// detail pass is transparent at the center and uses the same ray field
+    /// as the body, so the two textures stay registered while moving.
+    pub fn paint_glass_image(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        image_bounds: Bounds<Pixels>,
+        radius: Pixels,
+        data: Arc<RenderImage>,
+        detail: bool,
+    ) -> Result<()> {
+        let scale = self.scale_factor();
+        self.paint_image_impl(
+            bounds,
+            image_bounds,
+            radius.into(),
+            data,
+            0,
+            false,
+            if detail { -scale } else { scale },
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_image_impl(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        image_bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        data: Arc<RenderImage>,
+        frame_index: usize,
+        grayscale: bool,
+        lens_scale: f32,
+    ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
         let visible_bounds = bounds.intersect(&image_bounds);
@@ -5697,7 +5808,20 @@ impl Window {
 
         let visible_bounds_snapped = self.snap_bounds(visible_bounds);
 
-        let sub_tile = if visible_bounds == image_bounds {
+        // A texel in a filtered wallpaper may span many display pixels.
+        // Cropping it to whole texels would make the image jump when a
+        // window moves. Use the final snapped position for the optical ray.
+        let mut lens_crop = [0.; 4];
+        let sub_tile = if lens_scale != 0. {
+            let source = image_bounds.scale(self.scale_factor());
+            lens_crop = [
+                (visible_bounds_snapped.origin.x - source.origin.x) / source.size.width,
+                (visible_bounds_snapped.origin.y - source.origin.y) / source.size.height,
+                visible_bounds_snapped.size.width / source.size.width,
+                visible_bounds_snapped.size.height / source.size.height,
+            ];
+            tile
+        } else if visible_bounds == image_bounds {
             tile
         } else {
             let x_offset_ratio =
@@ -5745,7 +5869,8 @@ impl Window {
 
         self.next_frame.scene.insert_primitive(PolychromeSprite {
             order: 0,
-            pad: 0,
+            lens_scale,
+            lens_crop,
             grayscale: grayscale.into(),
             bounds: visible_bounds_snapped,
             content_mask,

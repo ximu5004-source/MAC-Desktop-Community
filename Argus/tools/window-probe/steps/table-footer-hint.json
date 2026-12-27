@@ -1,0 +1,22 @@
+{
+  "about": "在最小窗口放大到 150%，服务、启动和连接列表保留数量。点按信息按钮就地展开说明，再点一次收起。检查两次点击均不产生遮挡页面的浮层，最后还原窗口核对行内说明。",
+  "window": [640, 480],
+  "steps": [
+    {"control": {"page": "services", "pointerOutside": true, "motion": "off", "preference": {"uiScale": 150, "navPosition": "side", "navExpanded": true}}, "inspect": "layout", "label": "services", "expect": {"page": "services", "caption.keepOnTopIsClient": true}, "capture": "services"},
+    {"control": {"clickAnchor": "table-footer-note"}},
+    {"control": {"pointerOutside": true}, "inspect": "layout", "label": "services-hint", "expect": {"toasts": []}, "capture": "services-hint"},
+    {"control": {"clickAnchor": "table-footer-note"}},
+    {"control": {"pointerOutside": true}, "inspect": "layout", "label": "services-clear", "expect": {"toasts": []}, "capture": "services-clear"},
+    {"control": {"page": "startup", "pointerOutside": true}, "inspect": "layout", "label": "startup", "expect": {"page": "startup", "caption.keepOnTopIsClient": true}, "capture": "startup"},
+    {"control": {"clickAnchor": "table-footer-note"}},
+    {"control": {"pointerOutside": true}, "inspect": "layout", "label": "startup-hint", "expect": {"toasts": []}, "capture": "startup-hint"},
+    {"control": {"clickAnchor": "table-footer-note"}},
+    {"control": {"pointerOutside": true}, "inspect": "layout", "label": "startup-clear", "expect": {"toasts": []}, "capture": "startup-clear"},
+    {"control": {"page": "network", "pointerOutside": true}, "inspect": "layout", "label": "network", "expect": {"page": "network", "caption.keepOnTopIsClient": true}, "capture": "network"},
+    {"control": {"clickAnchor": "table-footer-note"}},
+    {"control": {"pointerOutside": true}, "inspect": "layout", "label": "network-hint", "expect": {"toasts": []}, "capture": "network-hint"},
+    {"control": {"clickAnchor": "table-footer-note"}},
+    {"control": {"pointerOutside": true}, "inspect": "layout", "label": "network-clear", "expect": {"toasts": []}, "capture": "network-clear"},
+    {"control": {"page": "network", "preference": {"uiScale": 100}, "nativeResize": [1200, 760]}, "wait": 300, "capture": "network-inline"}
+  ]
+}

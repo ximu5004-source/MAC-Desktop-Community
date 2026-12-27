@@ -43,8 +43,8 @@ const LOG_BYTES: usize = 128 * 1024;
 /// 65,536; the rest is for the form's other fields and what the reporter writes.
 const MAX_PASTE: usize = 55_000;
 
-/// Where a report can also be sent, for people without a GitHub account.
-const SUPPORT_EMAIL: &str = "service@koimsurai.com";
+/// Issue tracker for the bundled version.
+const SUPPORT_URL: &str = "https://github.com/ximu5004-source/MAC-Desktop-Community/issues";
 
 /// Result of the last action, shown in the card: a message or the error text.
 #[derive(Clone, Default)]
@@ -191,7 +191,7 @@ fn environment() -> String {
         "Windows"
     };
     format!(
-        "- Arke: {}\n- {label}: {}\n- Installed from: {}\n- Locale: {}\n",
+        "- MAC Desktop Files: {}\n- {label}: {}\n- Installed from: {}\n- Locale: {}\n",
         build_info::describe(),
         system_version(),
         installed_from(crate::update::package_manager()),
@@ -202,7 +202,7 @@ fn environment() -> String {
 /// Where this copy came from, so a report about a package made elsewhere can be told apart: the
 /// package manager that owns it, or Arke's own download, which updates itself.
 fn installed_from(manager: Option<crate::update::PackageManager>) -> &'static str {
-    manager.map_or("Arke's download (updates itself)", |manager| manager.name())
+    manager.map_or("MAC Desktop distribution", |manager| manager.name())
 }
 
 /// The system's version for the report and the issue form's version field: Windows' build, or on
@@ -271,7 +271,7 @@ fn settings_summary(s: &Settings) -> String {
 /// Win+E now (read only). `with_registry` is false on the UI thread (the issue URL).
 fn shell_integration(s: &Settings, with_registry: bool) -> String {
     let mut out = format!(
-        "- open folders in Arke {}, Win+E too {}, single window {}\n",
+        "- open folders in MAC Desktop Files {}, Win+E too {}, single window {}\n",
         s.open_folders_in_arke, s.win_e_opens_arke, s.single_window
     );
     if with_registry {
@@ -697,13 +697,13 @@ impl Workspace {
         .detach();
     }
 
-    /// Copies [`SUPPORT_EMAIL`] to the clipboard.
+    /// Copies [`SUPPORT_URL`] to the clipboard.
     fn copy_support_email(&mut self, cx: &mut Context<Self>) {
         let shell = Arc::clone(&self.active_view().read(cx).services.shell);
         let (tx, rx) = flume::bounded::<Result<String, ReportError>>(1);
         crate::explorer::spawn_thread("report-email", move || {
             let result = shell
-                .set_clipboard_text(SUPPORT_EMAIL)
+                .set_clipboard_text(SUPPORT_URL)
                 .map(|()| t!("report.email_copied").into_owned())
                 .map_err(ReportError::from);
             let _ = tx.send(result);
@@ -791,7 +791,7 @@ pub(super) fn report_card(
     scrollbar: &crate::scrollbar::ScrollbarDrag,
     cx: &mut Context<SettingsPanel>,
 ) -> gpui::AnyElement {
-    let repo = build_info::RELEASES_REPO;
+    let repo = build_info::SUPPORT_REPO;
     let note = cx.try_global::<ReportNote>().cloned().unwrap_or_default().0;
     let mut actions = div().flex().flex_wrap().gap(theme::s_8());
     if !repo.is_empty() {
@@ -852,7 +852,7 @@ pub(super) fn report_card(
                 .text_size(theme::fs_12())
                 .text_color(theme::text_subtle())
                 .child(readable(
-                    t!("report.email", address = SUPPORT_EMAIL).into_owned(),
+                    t!("report.email", address = SUPPORT_URL).into_owned(),
                 )),
         )
         .child(button(
@@ -1025,7 +1025,7 @@ mod tests {
     fn a_report_names_where_arke_was_installed_from() {
         assert_eq!(installed_from(Some(PackageManager::Aur)), "AUR");
         assert_eq!(installed_from(Some(PackageManager::Apt)), "APT");
-        assert_eq!(installed_from(None), "Arke's download (updates itself)");
+        assert_eq!(installed_from(None), "MAC Desktop distribution");
     }
 
     #[test]

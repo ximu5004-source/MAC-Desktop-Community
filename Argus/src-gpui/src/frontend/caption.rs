@@ -8,9 +8,26 @@
 use super::*;
 use gpui_kit::component::{ActiveTheme, GlobalState, Icon, IconName};
 
-/// The target is wider than each 14 px light.
-const BUTTON_WIDTH: f32 = 22.;
+/// The 12 px lights are centred in adjoining 20 × 32 px native targets.
+/// In the 52 px title row their centres are (26, 26), (46, 26) and (66, 26).
+const BUTTON_WIDTH: f32 = 20.;
 const BUTTON_HEIGHT: f32 = 32.;
+const LIGHT_SIZE: f32 = 12.;
+/// Base dialogs defer their draggable backdrops above the page. The window
+/// controls must win against those hit boxes, but not a menu or tooltip.
+const CAPTION_PRIORITY: usize = gpui_kit::base::POPUP_PRIORITY - 2;
+/// The part of the row reserved before the title, including the leading inset.
+pub(super) fn lights_width(height: Pixels) -> Pixels {
+    (height - px(BUTTON_WIDTH)) / 2. + px(3. * BUTTON_WIDTH)
+}
+
+/// Separate strips keep blank space draggable without a native drag region
+/// underneath the caption buttons. Overlapping regions would steal clicks.
+fn drag_strip() -> Div {
+    div()
+        .flex_grow(1.)
+        .window_control_area(WindowControlArea::Drag)
+}
 /// The preference that keeps the main window above other windows.
 pub(super) const KEEP_ON_TOP: &str = "alwaysOnTop";
 /// The keep-on-top button, and its test anchor.
@@ -54,7 +71,7 @@ impl Desktop {
             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                 GlobalState::suppress_text_selection(cx)
             })
-            .child(deferred(self.traffic_lights(window, height)))
+            .child(deferred(self.traffic_lights(window, height)).with_priority(CAPTION_PRIORITY))
             .child(
                 div()
                     .h_full()
@@ -72,14 +89,16 @@ impl Desktop {
                     .flex_col()
                     // Keep the glyphs above the same dim that covers the page
                     // and the transparent space between the caption buttons.
-                    .pt((height - px(BUTTON_HEIGHT)) / 2.)
-                    .child(div().pr(px(10.)).child(deferred(self.pin_button(cx))))
+                    .child(drag_strip().w_full())
                     .child(
                         div()
-                            .w_full()
-                            .flex_grow(1.)
-                            .window_control_area(WindowControlArea::Drag),
-                    ),
+                            .flex()
+                            .flex_shrink_0()
+                            .h(px(BUTTON_HEIGHT))
+                            .child(deferred(self.pin_button(cx)).with_priority(CAPTION_PRIORITY))
+                            .child(drag_strip().w((height - px(BUTTON_HEIGHT)) / 2.).h_full()),
+                    )
+                    .child(drag_strip().w_full()),
             )
     }
 
@@ -87,6 +106,8 @@ impl Desktop {
         let light = |id: &'static str, area, glyph: IconName, color: u32| {
             div()
                 .id(id)
+                // Modal drags otherwise remain eligible behind this native target.
+                .occlude()
                 .window_control_area(area)
                 .w(px(BUTTON_WIDTH))
                 .h(px(BUTTON_HEIGHT))
@@ -97,7 +118,7 @@ impl Desktop {
                 .active(|s| s.opacity(0.65))
                 .child(
                     div()
-                        .size(px(14.))
+                        .size(px(LIGHT_SIZE))
                         .rounded_full()
                         .bg(rgb(color))
                         .border_1()
@@ -110,18 +131,16 @@ impl Desktop {
                                 .flex()
                                 .opacity(0.)
                                 .group_hover("window-lights", |s| s.opacity(1.))
-                                .child(Icon::new(glyph).size(px(10.)).text_color(rgb(0x312620))),
+                                .child(Icon::new(glyph).size(px(9.)).text_color(rgb(0x312620))),
                         ),
                 )
         };
         let maximized = window.is_maximized();
-        div()
+        let lights = div()
             .group("window-lights")
-            .pl(px(12.))
-            .h(height)
+            .h(px(BUTTON_HEIGHT))
             .flex_shrink_0()
             .flex()
-            .items_center()
             .child(light(
                 "close",
                 WindowControlArea::Close,
@@ -132,7 +151,7 @@ impl Desktop {
                 "minimize",
                 WindowControlArea::Min,
                 IconName::WindowMinimize,
-                0xffbd2e,
+                0xfebc2e,
             ))
             .child(light(
                 if maximized { "restore" } else { "maximize" },
@@ -143,7 +162,24 @@ impl Desktop {
                     IconName::WindowMaximize
                 },
                 0x28c840,
-            ))
+            ));
+        div()
+            .w(lights_width(height))
+            .h(height)
+            .flex_shrink_0()
+            .flex()
+            .child(drag_strip().h_full())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .h_full()
+                    .w(px(3. * BUTTON_WIDTH))
+                    .flex_shrink_0()
+                    .child(drag_strip().w_full())
+                    .child(lights)
+                    .child(drag_strip().w_full()),
+            )
     }
 
     fn pin_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -178,6 +214,9 @@ impl Desktop {
         });
         let p = self.nav.palette;
         button(KEEP_ON_TOP_BUTTON, plain)
+            // The modal backdrop makes its top strip draggable. Keep this
+            // deferred client button above that drag target as well as its dim.
+            .occlude()
             .role(Role::Button)
             .aria_label(label("shell.window.onTop"))
             .aria_toggled(if on_top {

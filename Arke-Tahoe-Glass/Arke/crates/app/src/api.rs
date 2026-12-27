@@ -7,7 +7,7 @@
 //! documented in `docs/integration.md`; Arke has no code for any single tool.
 //!
 //! Two channels carry the same JSON:
-//! - A message sent to one of Arke's windows (Windows: `WM_COPYDATA` to an `ArkeWindow`, see
+//! - A message sent to one of Arke's windows (Windows: `WM_COPYDATA` to an `MACDesktopFilesWindow`, see
 //!   `platform::sys::serve_window_requests`). It is answered inside the window procedure, where
 //!   GPUI may be in the middle of anything.
 //! - `arke.exe --api <json>`, through the single instance pipe (`instance.rs`), answered on the
@@ -958,7 +958,10 @@ impl Env for NotRunning {
 
     fn search(&self, _: &Search) -> Result<Found, ApiError> {
         // The computer index lives in a running Arke (and `arke.exe --api` never reads it).
-        Err(ApiError::new(ErrorCode::Unavailable, "Arke is not running"))
+        Err(ApiError::new(
+            ErrorCode::Unavailable,
+            "MAC Desktop Files is not running",
+        ))
     }
 }
 
@@ -968,7 +971,10 @@ pub(crate) fn serve(request: &[u8], target: Target, queue: &flume::Sender<Action
     if let Some(action) = answer.action
         && queue.send(action).is_err()
     {
-        return error_reply(&ApiError::new(ErrorCode::Unavailable, "Arke is quitting"));
+        return error_reply(&ApiError::new(
+            ErrorCode::Unavailable,
+            "MAC Desktop Files is quitting",
+        ));
     }
     answer.reply
 }

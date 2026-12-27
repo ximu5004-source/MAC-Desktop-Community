@@ -1199,7 +1199,8 @@ impl DirectXRenderer {
             }
             let sprite = PolychromeSprite {
                 order: surface.order,
-                pad: 0,
+                lens_scale: 0.,
+                lens_crop: [0.; 4],
                 tile: AtlasTile {
                     texture_id: AtlasTextureId {
                         index: 0,

@@ -2,6 +2,7 @@ use super::*;
 
 #[derive(Default)]
 pub(crate) struct WallpaperLoad {
+    pub(crate) glass: glass::Environment,
     pub(crate) busy: bool,
     pub(crate) custom: bool,
     committed: bool,
@@ -1499,6 +1500,11 @@ impl Render for Desktop {
             w.on_next_frame(|w, _| w.refresh());
         }
         glass::begin(w, paper.then_some(&self.wallpaper), cx);
+        if !self.preview
+            && let Some(screen) = native::overlay_screen()
+        {
+            self.project_glass(w, screen);
+        }
         let size = w.viewport_size();
         self.screen = if self.panel == Panel::PowerMenu {
             [f32::from(size.width), f32::from(size.height)]

@@ -5,6 +5,8 @@ MAC Desktop file manager, modified 2026-12-27 by JONA.
 Based on Arke v0.15.1 (cbfdc017cd677908ac17f17ef2affb103f664a15).
 The desktop edition integrates a Tahoe layout, horizontal tabs, navigation,
 title bar controls, file visibility switches and on-demand desktop search.
+MAC Desktop 1.1.3 also adjusts the sidebar controls and scales folder and file
+artwork to the available space in the photo view.
 Source and support for these changes:
 https://github.com/ximu5004-source/MAC-Desktop-Community
 

@@ -127,7 +127,12 @@ fn pack_interface_texts(manifest: &Path) {
         let mut texts = keys
             .iter()
             .map(|key| texts.get(*key).map_or("\u{1}", String::as_str));
-        pack(&name, &joined(&mut texts));
+        // Brand only the compiled interface. Keep upstream docs, translation
+        // sources, keys, credits and license text verbatim.
+        let managed = joined(&mut texts)
+            .replace("Arke", "MAC Desktop Files")
+            .replace("Koimsurai/MAC Desktop Files", "Koimsurai/Arke");
+        pack(&name, &managed);
         let _ = writeln!(
             code,
             "    ({language:?}, include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}\")) as &[u8]),"
@@ -364,7 +369,7 @@ fn main() {
     delay_load();
 
     println!("cargo:rerun-if-changed=arke.rc");
-    println!("cargo:rerun-if-changed=assets/brand/arke.ico");
+    println!("cargo:rerun-if-changed=assets/brand/desktop-files.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -383,7 +388,7 @@ fn main() {
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join(",");
-    let icon = manifest.join("assets/brand/arke.ico");
+    let icon = manifest.join("assets/brand/desktop-files.ico");
     let template = std::fs::read_to_string(manifest.join("arke.rc"))
         .unwrap_or_else(|err| panic!("cannot read arke.rc: {err}"));
     let rc = template

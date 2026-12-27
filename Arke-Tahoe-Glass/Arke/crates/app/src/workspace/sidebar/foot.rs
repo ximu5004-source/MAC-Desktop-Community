@@ -277,8 +277,10 @@ impl Sidebar {
             .flex_col()
             .flex_none()
             .gap(theme::s_4())
-            // Its bottom lines up with the paper's.
-            .pb(theme::paper_gap())
+            // The navigation glass is inset, unlike the document. Keep the entire
+            // hover/selection shape inside it and mirror the title controls above.
+            .pb((theme::r_sheet() - Shape::Row.side() / 2.).max(theme::s_6() + theme::s_4()))
+            .pr(theme::s_4())
             // A downloaded update waits: its restart, over the row while it does.
             .children(crate::workspace::update_page::restart_badge(cx).map(|badge| {
                 div().flex().flex_none().child(badge)
@@ -293,13 +295,19 @@ impl Sidebar {
                     .gap(theme::s_2())
                     .child(self.foot_settings(Shape::Row, cx))
                     .child(self.foot_workspaces_row(cx))
-                    .children(items.into_iter().map(|(item, hidden)| {
+                    .children(items.into_iter().enumerate().map(|(index, (item, hidden))| {
                         let button = match item {
                             Item::Shelf => self.foot_shelf(Shape::Row, cx),
                             _ => self.foot_recycle(Shape::Row, cx),
                         };
                         // While the layout editor is open a hidden one is drawn where it was.
                         div()
+                            // One gap before each extra action. The two gaps
+                            // around "+" stay allocated when workspaces fill them.
+                            .flex()
+                            .justify_end()
+                            .flex_shrink_0()
+                            .when(index > 0, |d| d.flex_grow(1.))
                             .when(hidden, |d| d.opacity(0.4))
                             .child(button)
                             .into_any_element()
@@ -511,7 +519,7 @@ impl Sidebar {
     }
 
     /// The room between Settings and the Shelf: the workspaces' icons, which scroll with the
-    /// wheel when they don't fit, then "+". Without any, "+" alone in the middle.
+    /// wheel when they don't fit, then "+". With none, space all foot buttons evenly.
     fn foot_workspaces_row(&self, cx: &App) -> AnyElement {
         let icons = self.foot_workspaces(Shape::Row, cx);
         let none = icons.is_empty();
@@ -526,7 +534,8 @@ impl Sidebar {
             }
         });
         div()
-            .flex_1()
+            .flex_basis(Shape::Row.workspace_w())
+            .flex_grow(2.)
             .min_w_0()
             .flex()
             .items_center()

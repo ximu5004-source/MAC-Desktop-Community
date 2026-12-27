@@ -410,6 +410,7 @@ impl Render for Viewer {
                     )
                     .child(footer),
             )
+            .child(glass::window_rim(radius, w.is_window_active()))
             .child(glass::finish())
     }
 }

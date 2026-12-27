@@ -372,10 +372,14 @@ impl Desktop {
             .left()
             .min(viewport.width - width - margin)
             .max(margin);
-        // Under the control when it fits there, else over it.
-        let tall = px(LIST_MAX + 90.);
-        let below = anchor.bottom() + px(4.) + tall <= viewport.height - margin
-            || anchor.top() - px(4.) - tall < margin;
+        let placement = crate::frontend::menus::place_flyout(
+            viewport.height,
+            anchor.top(),
+            anchor.bottom(),
+            px(LIST_MAX + 90.),
+            px(4.),
+        );
+        let list_max = (placement.max_height - px(90.)).clamp(px(0.), px(LIST_MAX));
 
         // The rail: every group, how many readings each has (that match).
         let count = |group: Option<Group>| {
@@ -430,6 +434,8 @@ impl Desktop {
                 }))
         };
         let mut rail = div()
+            .id("history-chooser-groups")
+            .overflow_y_scroll()
             .flex_shrink_0()
             .w(px(rail_width))
             .p(px(4.))
@@ -651,10 +657,8 @@ impl Desktop {
             .id("history-chooser")
             .absolute()
             .left_at(left)
-            .when(below, |d| d.top(anchor.bottom() + px(4.)))
-            .when(!below, |d| {
-                d.bottom(viewport.height - anchor.top() + px(4.))
-            })
+            .when_some(placement.top, |d, top| d.top(top))
+            .when_some(placement.bottom, |d, bottom| d.bottom(bottom))
             .w(width)
             .flex()
             .flex_col()
@@ -673,20 +677,20 @@ impl Desktop {
             .child(
                 div()
                     .flex()
-                    .max_h(px(LIST_MAX))
-                    .min_h(px(200.))
+                    .max_h(list_max)
+                    .min_h(px(200.).min(list_max))
                     .child(rail)
                     .child(list.child(div().h(px(4.)).flex_shrink_0())),
             );
         Some(
             deferred(
-                anchored().position(point(px(0.), px(0.))).child(
+                anchored().position(point(px(0.), placement.inset)).child(
                     div()
                         .id("history-chooser-layer")
                         .w(viewport.width)
-                        .h(viewport.height)
+                        .h(placement.height)
                         .occlude()
-                        // A press anywhere else closes it.
+                        // A press elsewhere on the page closes it.
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| this.history_close_chooser(cx)),

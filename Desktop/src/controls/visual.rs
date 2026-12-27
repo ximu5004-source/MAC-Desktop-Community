@@ -596,12 +596,13 @@ impl Desktop {
                             .p(px(10.))
                             .relative()
                             .child(row_separator())
-                            .child(glass::example(self.wallpaper.clone())),
+                            .child(glass::example(self.wallpaper.clone(), self.layout.dock_tint, self.grid.clone(), self.manager_icon.clone())),
                     )
-                    .child(self.glass_tint_slider(cx)),
+                    .child(self.glass_tint_slider(sliders::GlassTarget::Panels, cx))
+                    .child(self.glass_tint_slider(sliders::GlassTarget::Dock, cx)),
             )
             .child(sub(
-                "调整控制中心、网络、蓝牙和通知等面板的模糊与不透明度。Dock 保持默认效果。",
+                "上方预览控制中心和通知面板，下方预览 Dock 底板。两项分别调整，图标和角标不受影响。",
             ))
             .child(section("颜色"))
             .child(
@@ -677,31 +678,27 @@ impl Desktop {
             .child(self.toggle_row(BuiltInFiles, cx))
             .when(!self.layout.windows_files, |g| {
                 g.child(row(
-                    "Arke 文件管理器",
+                    "文件管理器（基于 Arke）",
                     actions()
-                        .child(launch("arke-home", "打开 Arke", || {
+                        .child(launch("arke-home", "打开", || {
                             shell::file_manager(None, None)
                         }))
-                        .child(
-                            Button::new("arke-settings", "Arke 设置…").on_click(cx.listener(
-                                |_, _, _, cx| {
-                                    cx.spawn(async move |weak, cx| {
-                                        if let Err(e) = cx
-                                            .background_spawn(
-                                                async move { shell::file_preferences() },
-                                            )
-                                            .await
-                                        {
-                                            let _ = weak.update(cx, |s, cx| {
-                                                s.report(e);
-                                                cx.notify()
-                                            });
-                                        }
-                                    })
-                                    .detach();
-                                },
-                            )),
-                        ),
+                        .child(Button::new("arke-settings", "文件管理器设置…").on_click(
+                            cx.listener(|_, _, _, cx| {
+                                cx.spawn(async move |weak, cx| {
+                                    if let Err(e) = cx
+                                        .background_spawn(async move { shell::file_preferences() })
+                                        .await
+                                    {
+                                        let _ = weak.update(cx, |s, cx| {
+                                            s.report(e);
+                                            cx.notify()
+                                        });
+                                    }
+                                })
+                                .detach();
+                            }),
+                        )),
                 ))
             })
             .child(self.toggle_row(BuiltInTasks, cx))

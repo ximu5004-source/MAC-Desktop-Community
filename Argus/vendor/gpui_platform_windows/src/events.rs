@@ -1088,6 +1088,10 @@ impl WindowsWindowInner {
         if !unsafe { ScreenToClient(handle, &mut cursor_point) }.as_bool() {
             return None;
         }
+        #[cfg(feature = "d3d11")]
+        if let Some(hit) = self.desktop_corner_hit(cursor_point) {
+            return Some(hit);
+        }
         let callback = self.state.callbacks.hit_test_window_control.take();
         let drag_area = if let Some(mut callback) = callback {
             let area = callback(logical_point(

@@ -234,7 +234,13 @@ impl Desktop {
             .gap_x(px(12.))
             .gap_y(px(8.))
             .px(px(14.))
-            .py(px(10.))
+            // Keep the entire explanation and both actions above the footer
+            // on a short CPU card. The other sensor hints keep their insets.
+            .py(px(if closable && self.charts.captions_inside.get() {
+                5.
+            } else {
+                10.
+            }))
             .rounded(px(6.))
             .border_1()
             .border_color(if failing {

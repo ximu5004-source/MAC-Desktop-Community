@@ -105,11 +105,23 @@ export function parityDifferences(ours, theirs, tolerance = 0) {
   return { compared: captures(ours[0]).length, differ, missing };
 }
 
-export function compareChartPixels(left, right, charts, scale) {
+// WGC includes the native resize strips. After disabling native frame painting
+// they are wider than the one-pixel system outline. The client extends into the
+// title bar, leaving equal side and bottom strips at the current monitor DPI.
+export function clientOrigin(shot, client) {
+  assert(client?.width > 0 && client?.height > 0, "missing client dimensions");
+  const x = Math.max(0, Math.floor((shot.width - client.width) / 2));
+  return { x, y: Math.max(0, shot.height - client.height - x) };
+}
+
+export function compareChartPixels(left, right, charts, scale, client) {
   const a = pixels(left), b = pixels(right);
   assert(a.width === b.width && a.height === b.height, "capture dimensions differ");
-  // WGC includes the one-device-pixel nonclient edge around the owned client.
-  const regions = charts.map(({ clip: [x, y, w, h] }) => [x * scale - 2, y * scale - 2, (x + w) * scale + 2, (y + h) * scale + 2]);
+  const origin = clientOrigin(a, client);
+  const regions = charts.map(({ clip: [x, y, w, h] }) => [
+    origin.x + x * scale - 2, origin.y + y * scale - 2,
+    origin.x + (x + w) * scale + 2, origin.y + (y + h) * scale + 2,
+  ]);
   let changedPixels = 0, maxChannelDelta = 0, maxOutsideCharts = 0;
   for (let y = 0; y < a.height; y++) for (let x = 0; x < a.width; x++) {
     let delta = 0;

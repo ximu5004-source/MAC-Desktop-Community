@@ -1,7 +1,7 @@
 //! Submenu pages share a tab strip so a choice never opens a third flyout.
 use super::*;
 
-const TAB_HEIGHT: f32 = ROW + 7.;
+pub(super) const TAB_HEIGHT: f32 = ROW + 7.;
 const TAB_PADDING: f32 = 8.;
 
 /// Reserve the largest page for placement. The surface hugs the current
@@ -69,6 +69,9 @@ impl Popup {
                 };
                 if let Some(index) = target {
                     self.focus = MenuFocus::Sub(index);
+                    if self.items[sub.owner].scrollable {
+                        self.submenu_scroll.scroll_to_item(index);
+                    }
                 }
             }
             _ => return false,

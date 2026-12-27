@@ -87,6 +87,8 @@ mod retained_tests;
 
 #[path = "chart_composition.rs"]
 mod chart_composition;
+#[path = "desktop_frame.rs"]
+mod desktop_frame;
 
 #[path = "composition_overlay.rs"]
 mod composition_overlay;
@@ -176,6 +178,7 @@ pub struct D3D11Renderer {
     /// Whether the composed swap chain still awaits DirectComposition binding
     /// on its first successful present (`finish_device_change`).
     swapchain_bind_pending: bool,
+    desktop_frame: Option<desktop_frame::Bounds>,
     /// Whether the compositor root must be restored to the swap visual after a
     /// deferred `PresentOutcome::Busy` frame.
     restore_root_pending: bool,
@@ -307,7 +310,7 @@ impl Drop for Annotation<'_> {
 
 struct DirectComposition {
     comp_device: IDCompositionDevice,
-    comp_target: IDCompositionTarget,
+    comp_target: desktop_frame::FrameTarget,
     swap_visual: Option<IDCompositionVisual>,
     /// With `ARGUS_GPUI_COMPOSED_PRESENT`: the bitmap `swap_visual` shows in
     /// place of the flip chain.
@@ -467,6 +470,7 @@ impl D3D11Renderer {
             request: directx_devices.request,
             retired: None,
             swapchain_bind_pending: false,
+            desktop_frame: None,
             restore_root_pending: false,
             recovery_required: false,
             scroll_seen: Default::default(),
@@ -986,7 +990,7 @@ impl DirectComposition {
         hwnd: HWND,
         swap_chain: Option<&IDXGISwapChain1>,
     ) -> Result<Option<Self>> {
-        Self::for_window_after(devices, hwnd, swap_chain, None, || {})
+        Self::for_window_after(devices, hwnd, swap_chain, None, None, || {})
     }
 
     /// As `for_window`, taking a window over from another device.
@@ -999,6 +1003,7 @@ impl DirectComposition {
         hwnd: HWND,
         swap_chain: Option<&IDXGISwapChain1>,
         previous: Option<&IDXGISwapChain1>,
+        frame: Option<desktop_frame::Bounds>,
         before_target: impl FnOnce(),
     ) -> Result<Option<Self>> {
         let Some(dxgi) = &devices.dxgi_device else {
@@ -1022,7 +1027,11 @@ impl DirectComposition {
             };
             before_target();
             unsafe {
-                let comp_target = comp_device.CreateTargetForHwnd(hwnd, false)?;
+                let mut comp_target =
+                    desktop_frame::FrameTarget::new(comp_device.CreateTargetForHwnd(hwnd, false)?);
+                if let Some(bounds) = frame {
+                    comp_target.resize(&comp_device, bounds, None)?;
+                }
                 let swap_visual = if let Some(chain) = swap_chain {
                     let visual = comp_device.CreateVisual()?;
                     visual.SetContent(chain)?;
@@ -1047,7 +1056,7 @@ impl DirectComposition {
                         first.SetClip(&pixel)?;
                         cover.AddVisual(&old, false, None)?;
                         cover.AddVisual(&first, true, &old)?;
-                        comp_target.SetRoot(&cover)?;
+                        comp_target.set_root(Some(&cover))?;
                         crate::ui_activity::commit(|| comp_device.Commit())?;
                         for _ in 0..TAKEOVER_PASSES {
                             if windows::Win32::Graphics::Dwm::DwmFlush().is_err() {
@@ -1055,7 +1064,7 @@ impl DirectComposition {
                             }
                         }
                     }
-                    comp_target.SetRoot(&visual)?;
+                    comp_target.set_root(Some(&visual))?;
                     crate::ui_activity::commit(|| comp_device.Commit())?;
                     Some(visual)
                 } else {

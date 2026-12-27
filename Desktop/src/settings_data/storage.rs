@@ -104,7 +104,7 @@ impl Field {
     }
 }
 fn explorer(s: &mut Sheet) {
-    s.note="这些选项只影响 Windows 文件资源管理器。Arke 的隐藏项目和系统文件在它自己的“显示”菜单中单独设置。".into();
+    s.note="这些选项只影响 Windows 文件资源管理器。内置文件管理器的隐藏项目和系统文件在“视图选项”中单独设置。".into();
     for (idx, f) in FIELDS.iter().enumerate() {
         let entry = match f.current() {
             Some(on) => line(f.title, "").button(action(on), Op::Explorer(idx, !on)),

@@ -33,7 +33,7 @@ use std::sync::OnceLock;
 
 /// The folder name under each root.
 #[cfg(windows)]
-pub const APP_DIR: &str = "Arke";
+pub const APP_DIR: &str = "MAC Desktop Files";
 /// The folder name under each root.
 #[cfg(not(windows))]
 pub const APP_DIR: &str = "arke";

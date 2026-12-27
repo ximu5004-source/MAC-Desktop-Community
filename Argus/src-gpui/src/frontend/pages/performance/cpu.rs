@@ -424,7 +424,11 @@ impl Desktop {
         if !logical {
             out.extend(self.cpu_sensor_bar(cx).map(|bar| {
                 div()
-                    .mt(px(18.))
+                    .mt(px(if self.compact_cpu_overview() {
+                        10.
+                    } else {
+                        18.
+                    }))
                     .max_w(px(720.))
                     .child(bar)
                     .into_any_element()

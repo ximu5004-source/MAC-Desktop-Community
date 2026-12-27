@@ -124,9 +124,20 @@ pub(crate) fn place(icon: Icon, side: Pixels) -> Option<AnyElement> {
     Some(picture(Picture::Place { icon, dark }, side))
 }
 
+/// Keep small symbols pixel-exact. For large artwork, reuse the same SVG
+/// raster across nearby tile widths during a live resize. Layout stays exact.
+fn raster_side(pixels: f32) -> i32 {
+    let side = pixels.round().clamp(1., 1024.) as i32;
+    match side {
+        ..=128 => side,
+        ..=512 => ((side + 31) / 32) * 32,
+        _ => ((side + 63) / 64) * 64,
+    }
+}
+
 fn picture(picture: Picture, side: Pixels) -> AnyElement {
     let shown = img(move |window: &mut Window, cx: &mut App| {
-        let px = (f32::from(side) * window.scale_factor()).round().max(1.) as i32;
+        let px = raster_side(f32::from(side) * window.scale_factor());
         drawn((picture, px), window, cx).map(Ok)
     });
     let shown = shown.size(side).flex_none();
@@ -173,6 +184,20 @@ mod glass_folders {
     use super::*;
     use arke_core::folder_pictures::compose;
     use image::{Rgba, RgbaImage, imageops::overlay};
+
+    #[test]
+    fn resize_reuses_large_art_instead_of_caching_every_pixel() {
+        for n in 1..=128 {
+            assert_eq!(raster_side(n as f32), n);
+        }
+        let mut sizes = (129..=4096)
+            .map(|n| raster_side(n as f32))
+            .collect::<Vec<_>>();
+        sizes.dedup();
+        assert_eq!(sizes.len(), 20);
+        assert_eq!(raster_side(341.), raster_side(350.));
+        assert_eq!(raster_side(4096.), 1024);
+    }
 
     #[test]
     fn glass_layers_keep_the_preview_inside_the_same_silhouette() {

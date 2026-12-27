@@ -3,6 +3,42 @@ use Setting::*;
 mod channel;
 #[cfg(test)]
 pub(crate) mod dispatch_test;
+#[cfg(test)]
+pub(crate) mod glass_test;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum GlassTarget {
+    Panels,
+    Dock,
+}
+
+impl GlassTarget {
+    fn value(self, layout: &Layout) -> u8 {
+        match self {
+            Self::Panels => glass::tint(layout.glass_tint),
+            Self::Dock => glass::dock_tint(layout.dock_tint),
+        }
+    }
+    fn apply(self, d: &mut Desktop, value: Option<u8>, cx: &mut Context<Desktop>) {
+        match self {
+            Self::Panels => {
+                d.layout.glass_tint = value;
+                glass::set_tint(value);
+                if d.panel != Panel::Home {
+                    cx.emit(crate::Redraw::Overlay);
+                }
+            }
+            Self::Dock => {
+                d.layout.dock_tint = value;
+                // Refresh both monitors without invalidating other surfaces.
+                cx.emit(crate::Redraw::Dock(None));
+            }
+        }
+        if d.preview {
+            cx.notify();
+        }
+    }
+}
 
 enum Track {
     Standard,
@@ -71,6 +107,7 @@ pub struct SliderStates {
     slots: [Slot; Brightness as usize + 1],
     magnification: Rc<Cell<Option<f32>>>,
     glass_tint: Rc<Cell<Option<f32>>>,
+    dock_tint: Rc<Cell<Option<f32>>>,
     wheel: Option<i32>,
     quick: [Rc<Cell<channel::Motion>>; 2],
     brightness: HashMap<display::Device, Slot>,
@@ -131,6 +168,7 @@ impl SliderStates {
     pub fn active(&self) -> bool {
         self.magnification.get().is_some()
             || self.glass_tint.get().is_some()
+            || self.dock_tint.get().is_some()
             || self
                 .brightness
                 .values()
@@ -140,6 +178,7 @@ impl SliderStates {
     pub fn reset(&self) {
         self.magnification.set(None);
         self.glass_tint.set(None);
+        self.dock_tint.set(None);
         for state in &self.quick {
             state.set(Default::default());
         }
@@ -188,29 +227,36 @@ impl Desktop {
                 .child(track(fraction, position, adjust, Track::Quick(motion)).size_full()),
         )
     }
-    pub(super) fn glass_tint_slider(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn glass_tint_slider(&self, target: GlassTarget, cx: &Context<Self>) -> Div {
+        let (title, reset, position) = match target {
+            GlassTarget::Panels => (
+                "面板不透明度",
+                "reset-glass",
+                self.dragging_slider.glass_tint.clone(),
+            ),
+            GlassTarget::Dock => (
+                "Dock 不透明度",
+                "reset-dock-tint",
+                self.dragging_slider.dock_tint.clone(),
+            ),
+        };
         if glass::forced_solid() {
-            return row("玻璃不透明度", sub("已跟随 Windows 使用不透明背景"));
+            return row(title, sub("已跟随 Windows 使用不透明背景"));
         }
-        let position = self.dragging_slider.glass_tint.clone();
-        let value = glass::tint(self.layout.glass_tint);
+        let value = target.value(&self.layout);
         let fraction = position.get().unwrap_or(value as f32 / 100.);
         let weak = cx.weak_entity();
         let adjust = move |x: f32, end: bool, cx: &mut App| {
             let _ = weak.update(cx, |d, cx| {
-                let value = (x * 100.).round() as u8;
-                if glass::tint(d.layout.glass_tint) != value {
-                    d.layout.glass_tint = Some(value);
-                    glass::set_tint(Some(value));
-                    // Keep the visible popover in sync without repainting the desktop
-                    // and every monitor's Dock on every pointer sample.
-                    if d.panel != Panel::Home {
-                        cx.emit(crate::Redraw::Overlay);
-                    }
+                let value = (x.clamp(0., 1.) * 100.).round() as u8;
+                if target.value(&d.layout) != value {
+                    target.apply(d, Some(value), cx);
                 }
                 if end {
                     d.save();
-                    cx.refresh_windows();
+                    if target == GlassTarget::Panels {
+                        cx.refresh_windows();
+                    }
                 }
             });
         };
@@ -220,11 +266,21 @@ impl Desktop {
                 .h(px(28.)),
         );
         #[cfg(test)]
-        let rail = rail.on_children_prepainted(|children, _, _| {
-            GLASS_RAIL.set(children.first().copied());
+        let rail = rail.on_children_prepainted(move |children, _, _| {
+            let bounds = children.first().copied();
+            match target {
+                GlassTarget::Panels => {
+                    GLASS_RAIL.set(bounds);
+                    GLASS_TINT_RESET.set(children.last().map(|b| b.center()));
+                }
+                GlassTarget::Dock => {
+                    DOCK_RAIL.set(bounds);
+                    DOCK_TINT_RESET.set(children.last().map(|b| b.center()));
+                }
+            }
         });
         row(
-            "玻璃不透明度",
+            title,
             rail.child(
                 div()
                     .w(px(52.))
@@ -235,7 +291,7 @@ impl Desktop {
             )
             .child(
                 div()
-                    .id("reset-glass")
+                    .id(reset)
                     .rounded_full()
                     .px(px(8.))
                     .py(px(3.))
@@ -244,11 +300,12 @@ impl Desktop {
                     .cursor_pointer()
                     .hover(|s| s.bg(theme::wash()))
                     .child("还原")
-                    .on_click(cx.listener(|d, _, _, cx| {
-                        d.layout.glass_tint = None;
-                        glass::set_tint(None);
+                    .on_click(cx.listener(move |d, _, _, cx| {
+                        target.apply(d, None, cx);
                         d.save();
-                        cx.refresh_windows();
+                        if target == GlassTarget::Panels {
+                            cx.refresh_windows();
+                        }
                         cx.notify();
                     })),
             ),

@@ -609,7 +609,7 @@ impl Desktop {
                 .map(|t| A::Task(t.clone(), false))
                 .unwrap_or(open);
             let title = if is_files {
-                "Arke".into()
+                "文件管理器".into()
             } else {
                 shell::label(p)
             };
@@ -984,7 +984,11 @@ impl Desktop {
                     d.position_dock_menu(w);
                 }),
             )
-            .child(glass::dock_plate(size * 0.36).absolute().inset_0());
+            .child(
+                glass::dock_plate(size * 0.36, self.layout.dock_tint)
+                    .absolute()
+                    .inset_0(),
+            );
         let mut tooltip = None;
         for (n, slot) in row.slots.iter().enumerate() {
             if n == divider {
@@ -1099,7 +1103,7 @@ impl Desktop {
             let pin = it.path.clone();
             let builtin_menu = match it.icon {
                 Icon::Trash => "回收站",
-                Icon::Folder => "Arke",
+                Icon::Folder => "文件管理器",
                 Icon::ViewGrid => "启动台",
                 Icon::Settings => "系统设置",
                 _ => "窗口",
@@ -1455,7 +1459,7 @@ impl Desktop {
                     if self.layout.windows_files {
                         "按回车在文件资源管理器中搜索".to_string()
                     } else if self.search_status.is_empty() {
-                        "在 Arke 中搜索".to_string()
+                        "在文件管理器中搜索".to_string()
                     } else {
                         self.search_status.clone()
                     }

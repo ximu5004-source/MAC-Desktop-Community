@@ -273,13 +273,13 @@ impl Desktop {
             .max(px(MARGIN));
         // Under "⋯" where there is room, over it where there is room there,
         // else as high as the window lets it.
-        let (top, bottom) = if at.bottom() + px(4. + HEIGHT + MARGIN) <= viewport.height {
-            (Some(at.bottom() + px(4.)), None)
-        } else if at.top() >= px(4. + HEIGHT + MARGIN) {
-            (None, Some(viewport.height - at.top() + px(4.)))
-        } else {
-            (Some(px(MARGIN)), None)
-        };
+        let placement = crate::frontend::menus::place_flyout(
+            viewport.height,
+            at.top(),
+            at.bottom(),
+            px(HEIGHT),
+            px(4.),
+        );
         let field = self.text_field(
             &input,
             widgets::input(&input),
@@ -374,8 +374,8 @@ impl Desktop {
             .id("taskbar-name")
             .absolute()
             .left_at(left)
-            .when_some(top, |d, top| d.top(top))
-            .when_some(bottom, |d, bottom| d.bottom(bottom))
+            .when_some(placement.top, |d, top| d.top(top))
+            .when_some(placement.bottom, |d, bottom| d.bottom(bottom))
             .w(width)
             .flex()
             .flex_col()
@@ -401,11 +401,11 @@ impl Desktop {
             .child(foot);
         Some(
             deferred(
-                anchored().position(point(px(0.), px(0.))).child(
+                anchored().position(point(px(0.), placement.inset)).child(
                     div()
                         .id("taskbar-name-layer")
                         .w(viewport.width)
-                        .h(viewport.height)
+                        .h(placement.height)
                         .occlude()
                         // A press anywhere else keeps the name and closes it.
                         .on_mouse_down(

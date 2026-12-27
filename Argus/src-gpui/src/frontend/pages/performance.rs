@@ -466,6 +466,7 @@ impl Desktop {
         window: &Window,
     ) -> AnyElement {
         let width = self.detail_width(window);
+        let compact = cpu && self.compact_cpu_overview();
         let StatsLayout {
             stacked,
             columns,
@@ -482,7 +483,7 @@ impl Desktop {
             .grid()
             .grid_cols(columns)
             .gap_x(px(STAT_GAP_X))
-            .gap_y(px(STAT_GAP_Y))
+            .gap_y(px(if compact { 8. } else { STAT_GAP_Y }))
             .content_start()
             .children(stats);
         if specs.is_empty() {
@@ -514,13 +515,13 @@ impl Desktop {
         };
         let info = div().min_w_0().child(info);
         div()
-            .mt(px(20.))
+            .mt(px(if compact { 10. } else { 20. }))
             .flex_shrink_0()
             .flex()
             .map(|d| {
                 if stacked {
                     d.flex_col()
-                        .gap(px(STACK_GAP))
+                        .gap(px(if compact { 10. } else { STACK_GAP }))
                         .child(grid.w_full())
                         .child(info.w_full())
                 } else {
@@ -685,6 +686,14 @@ impl Desktop {
         )
     }
 
+    // Use the existing short-card breakpoint, which is measured outside
+    // the scrolling content. Shrinking gaps must not retrigger this choice.
+    fn compact_cpu_overview(&self) -> bool {
+        self.charts.captions_inside.get()
+            && self.perf.cpu_page != DevicePage::Details
+            && self.perf.cpu_mode != CpuMode::Logical
+    }
+
     fn device_view(
         &self,
         device: &Device,
@@ -698,12 +707,13 @@ impl Desktop {
             "gpu" => self.hardware_page("gpuPage") == DevicePage::Details,
             _ => false,
         };
+        let compact = device.kind == "cpu" && self.compact_cpu_overview();
         let body = div()
             .flex()
             .flex_col()
-            .pt(px(16.))
+            .pt(px(if compact { 10. } else { 16. }))
             .px(px(20.))
-            .pb(px(20.))
+            .pb(px(if compact { 10. } else { 20. }))
             .when(!details, |d| d.flex_1().flex_shrink_0());
         let content = match device.kind {
             "cpu" => self.cpu_view(window, cx),

@@ -180,12 +180,12 @@ fn start_menu_programs(appdata: &std::path::Path) -> PathBuf {
 pub(crate) fn autostart_shortcut(appdata: &std::path::Path) -> PathBuf {
     start_menu_programs(appdata)
         .join("Startup")
-        .join("Arke.lnk")
+        .join("MAC Desktop Files.lnk")
 }
 
 /// Path of Arke's Start menu shortcut.
 pub(crate) fn start_menu_shortcut(appdata: &std::path::Path) -> PathBuf {
-    start_menu_programs(appdata).join("Arke.lnk")
+    start_menu_programs(appdata).join("MAC Desktop Files.lnk")
 }
 
 fn appdata() -> Result<PathBuf, ShellError> {
@@ -3779,7 +3779,10 @@ mod tests {
     #[test]
     fn arke_temp_copies_are_not_recorded_as_recent() {
         let temp = Path::new(r"C:\Users\u\AppData\Local\Temp");
-        assert!(in_arke_temp(&temp.join(r"Arke\remote\h\a.txt"), temp));
+        assert!(in_arke_temp(
+            &temp.join(r"MAC Desktop Files\remote\h\a.txt"),
+            temp
+        ));
         assert!(in_arke_temp(&temp.join(r"ARKE\Remote\a.txt"), temp));
         assert!(in_arke_temp(&temp.join(r"Arke drops\1\a.txt"), temp));
         assert!(!in_arke_temp(&temp.join("a.txt"), temp));

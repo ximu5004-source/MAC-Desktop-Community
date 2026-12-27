@@ -563,6 +563,7 @@ impl D3D11Renderer {
             self.hwnd,
             Some(&resources.swap_chain),
             old_resources.as_ref().map(|old| &old.swap_chain),
+            self.desktop_frame,
             move || drop(old_composition),
         )
         .or_else(|error| {
@@ -810,7 +811,7 @@ impl D3D11Renderer {
             if let Some(comp) = self.direct_composition.as_mut() {
                 let bound = unsafe {
                     comp.comp_target
-                        .SetRoot(comp.swap_visual.as_ref())
+                        .set_root(comp.swap_visual.as_ref())
                         .and_then(|()| crate::ui_activity::commit(|| comp.comp_device.Commit()))
                 };
                 if let Err(error) = bound {

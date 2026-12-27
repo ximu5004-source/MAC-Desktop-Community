@@ -49,6 +49,9 @@ thread_local! {
     pub(crate) static FOLDER_COLOR: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
     pub(crate) static LOGIN_BUTTON: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
     pub(crate) static GLASS_RAIL: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
+    pub(crate) static GLASS_TINT_RESET: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
+    pub(crate) static DOCK_RAIL: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
+    pub(crate) static DOCK_TINT_RESET: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
     pub(crate) static MAXIMIZED_MENU_BUTTON: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
     pub(crate) static FULLSCREEN_BUTTON: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
     pub(crate) static ISLAND_VISIBLE_BUTTON: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
@@ -100,7 +103,7 @@ pub const PAGES: [(Page, Icon, u32, &str, &str); 18] = [
         Icon::Sun,
         0x007aff,
         "外观",
-        "主题 透明度 不透明度 玻璃 液态玻璃 Liquid Glass 深色 浅色 自动 强调色 高亮 色调 颜色 文件夹颜色 桌面文件夹颜色 目录颜色 文件夹外观",
+        "主题 透明度 不透明度 玻璃 液态玻璃 面板不透明度 Dock 透明度 Dock 不透明度 Dock透明度 Dock不透明度 程序坞 底栏透明度 Liquid Glass 深色 浅色 自动 强调色 高亮 色调 颜色 文件夹颜色 桌面文件夹颜色 目录颜色 文件夹外观",
     ),
     (
         DeskPage,
@@ -240,6 +243,16 @@ impl Page {
             .iter()
             .find(|p| p.3.eq_ignore_ascii_case(term))
             .map(|p| p.0)
+            .or_else(
+                || match term.to_ascii_lowercase().replace(' ', "").as_str() {
+                    "dock" | "程序坞" => Some(Page::Desktop),
+                    "dock不透明度" | "dock透明度" | "底栏透明度" | "程序坞透明度"
+                    | "面板不透明度" | "玻璃不透明度" | "液态玻璃" => {
+                        Some(Page::Appearance)
+                    }
+                    _ => None,
+                },
+            )
             .or(match term {
                 "文件管理器设置"
                 | "活动监视器设置"
@@ -390,7 +403,7 @@ impl Toggle {
     pub fn name(self) -> &'static str {
         match self {
             Taskbar => "隐藏 Windows 任务栏",
-            BuiltInFiles => "使用 Arke 文件管理器",
+            BuiltInFiles => "使用内置文件管理器",
             BuiltInTasks => "使用 Argus 任务管理器",
             GlobalShortcuts => "全局快捷键",
             RegisteredHotkeysOnly => "仅使用 Ctrl + Alt 快捷键",
@@ -453,6 +466,8 @@ mod sliders;
 pub use sliders::SliderStates;
 #[cfg(test)]
 pub(crate) use sliders::dispatch_test::exercise_sliders;
+#[cfg(test)]
+pub(crate) use sliders::glass_test::exercise_glass_settings;
 
 #[derive(Default)]
 pub struct Hardware {
@@ -604,6 +619,12 @@ impl Desktop {
         .detach();
     }
     pub fn read_notices(&mut self, request: bool, cx: &mut Context<Self>) {
+        // The isolated render fixture supplies its own notifications. Never
+        // let a Windows notification or access request into the reference.
+        #[cfg(all(test, feature = "visual-tests"))]
+        if self.preview && crate::shell::DESKTOP_FIXTURE.get().is_some() {
+            return;
+        }
         if self.dismissing {
             return;
         }
@@ -898,7 +919,7 @@ impl Desktop {
                 let _ = weak.update(cx, |d, cx| d.toggle_at(t, binding, cx));
             });
         let caption = match t {
-            BuiltInFiles if value => "用 Arke 打开文件夹、回收站、文件位置和属性。",
+            BuiltInFiles if value => "用内置文件管理器打开文件夹、回收站、文件位置和属性。",
             BuiltInFiles => "使用 Windows 资源管理器，Win + S 交给 Windows。",
             BuiltInTasks if value => "从顶栏、灵动岛和设置打开 Argus，保留系统快捷键。",
             BuiltInTasks => "从顶栏、灵动岛和设置打开 Windows 任务管理器。",
@@ -1224,24 +1245,7 @@ impl Desktop {
             .relative()
             .child(side)
             .child(content)
-            // Paint inside the composited radius, above both panes. No
-            // additional HWND or pointer target to interfere with dragging.
-            .when(radius > 0., |frame| {
-                let tint = match (theme::is_dark(), active) {
-                    (true, true) => 0xffffff28,
-                    (true, false) => 0xffffff1b,
-                    (false, true) => 0x15224035,
-                    (false, false) => 0x15224022,
-                };
-                frame.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(px(radius))
-                        .border(px(1. / w.scale_factor()))
-                        .border_color(rgba(tint)),
-                )
-            })
+            .child(glass::window_rim(radius, active))
             .into_any_element()
     }
     fn page_content(
@@ -1306,6 +1310,7 @@ impl Desktop {
                     .child(
                         settings_group()
                             .child(row("Dock 图标大小", sizes))
+                            .child(self.glass_tint_slider(sliders::GlassTarget::Dock, cx))
                             .child(self.toggle_row(ShowWindowCount, cx))
                             .child(self.dock_preferences(cx))
                             .child(row(

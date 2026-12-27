@@ -120,9 +120,18 @@ $programs = @(
 foreach ($program in $programs) {
     $binary,$exe,$expected = $program
     Confirm-X64Image $exe
-    $actual = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
+    $info = (Get-Item -LiteralPath $exe).VersionInfo
+    $actual = $info.ProductVersion
     if (!$actual -or $actual.Split('+')[0] -ne $expected) {
         throw "$binary 版本应为 $expected。实际版本为 $actual"
+    }
+    # The integrated builds share their upstream version numbers. Reject stale
+    # standalone components passed through -ArkeExe or -ArgusExe.
+    if ($binary -eq 'arke.exe' -and $info.ProductName -ne 'MAC Desktop Files') {
+        throw '请使用本项目构建的 MAC Desktop Files 文件管理器。'
+    }
+    if ($binary -eq 'argus.exe' -and $actual -ne "$expected+macdesktop.$version") {
+        throw "请为 MAC Desktop $version 重新构建 Argus 组件。"
     }
     Copy-Item -LiteralPath $exe -Destination (Join-Path $payload $binary)
 }

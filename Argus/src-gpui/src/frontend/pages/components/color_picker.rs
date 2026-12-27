@@ -403,13 +403,13 @@ impl Desktop {
         let left = (at.right() - width)
             .min(viewport.width - width - px(MARGIN))
             .max(px(MARGIN));
-        let (top, bottom) = if at.bottom() + px(6. + POPOVER_HEIGHT + MARGIN) <= viewport.height {
-            (Some(at.bottom() + px(6.)), None)
-        } else if at.top() >= px(6. + POPOVER_HEIGHT + MARGIN) {
-            (None, Some(viewport.height - at.top() + px(6.)))
-        } else {
-            (Some(px(MARGIN)), None)
-        };
+        let placement = crate::frontend::menus::place_flyout(
+            viewport.height,
+            at.top(),
+            at.bottom(),
+            px(POPOVER_HEIGHT),
+            px(6.),
+        );
 
         let pure_hue = rgba_from_rgb(hsv_to_rgb(picker.hue, 1., 1.));
         let current_bg = parse_hex_color(&current)
@@ -533,8 +533,8 @@ impl Desktop {
             .id("color-picker-popover")
             .absolute()
             .left_at(left)
-            .when_some(top, |d, top| d.top(top))
-            .when_some(bottom, |d, bottom| d.bottom(bottom))
+            .when_some(placement.top, |d, top| d.top(top))
+            .when_some(placement.bottom, |d, bottom| d.bottom(bottom))
             .w(width)
             .p(px(12.))
             .flex()
@@ -560,11 +560,11 @@ impl Desktop {
 
         Some(
             deferred(
-                anchored().position(point(px(0.), px(0.))).child(
+                anchored().position(point(px(0.), placement.inset)).child(
                     div()
                         .id("color-picker-layer")
                         .w(viewport.width)
-                        .h(viewport.height)
+                        .h(placement.height)
                         .occlude()
                         .on_mouse_down(
                             MouseButton::Left,

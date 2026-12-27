@@ -445,7 +445,7 @@ impl Desktop {
             ],
             bin: Default::default(),
             manager_icon: art::vector(include_bytes!(
-                "../../Arke-Tahoe-Glass/Arke/crates/app/assets/brand/arke.svg"
+                "../../Arke-Tahoe-Glass/Arke/crates/app/assets/folder.svg"
             )),
             focus,
             input: search,
@@ -623,6 +623,9 @@ impl Desktop {
                         if ticks.is_multiple_of(2){d.check_transfers(cx)}
                         let sliding = d.dragging_slider.active();
                         let display_event = !sliding && native::display_changed();
+                        if !d.preview && !sliding && (glass::take_wallpaper_change() || display_event) {
+                            d.reload_glass_environment(cx);
+                        }
                         let fallback = d.events.is_none() || !geometry.reliable();
                         let task_event = !sliding && (native::take_task_change() || ticks == 1
                             || (fallback && ticks.is_multiple_of(16)));
@@ -1324,15 +1327,15 @@ impl Desktop {
                 match result {
                     Ok((items, incomplete)) => {
                         d.search_status = if items.is_empty() && incomplete {
-                            "按回车在 Arke 中继续搜索".into()
+                            "按回车在文件管理器中继续搜索".into()
                         } else if items.is_empty() {
                             "没有找到匹配的文件".into()
                         } else {
-                            "按回车在 Arke 中查看全部结果".into()
+                            "按回车在文件管理器中查看全部结果".into()
                         };
                         d.hits = items;
                     }
-                    Err(_) => d.search_status = "按回车打开 Arke 并搜索".into(),
+                    Err(_) => d.search_status = "按回车打开文件管理器并搜索".into(),
                 }
                 if d.panel == Panel::Search {
                     cx.emit(Redraw::Overlay);

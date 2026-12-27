@@ -699,7 +699,7 @@ pub(crate) fn message_box(text: &str, ask: bool, warning: bool) -> bool {
     };
     use windows::core::PCWSTR;
     let text = arke_core::wide(text);
-    let title = arke_core::wide("Arke");
+    let title = arke_core::wide("MAC Desktop Files");
     let mut style = MB_SETFOREGROUND;
     style |= if ask { MB_YESNO | MB_DEFBUTTON2 } else { MB_OK };
     style |= if ask || warning {
@@ -715,6 +715,12 @@ pub(crate) fn message_box(text: &str, ask: bool, warning: bool) -> bool {
 /// `arke --uninstall ...`: runs everything and returns the exit code (1 if a step failed).
 pub(crate) fn run_cli(args: &[String]) -> std::process::ExitCode {
     use crate::bench_index::console;
+    // The standalone routine searches for all copies of the upstream
+    // executable. Never run it in a distribution with its own installer.
+    if crate::build_info::DESKTOP_PACKAGE {
+        console::stderr("Remove MAC Desktop Files with MAC Desktop.\n");
+        return std::process::ExitCode::FAILURE;
+    }
     let options = Options::parse(args);
     let attached = console::attach();
     let lead = if attached { "\n" } else { "" };

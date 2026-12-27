@@ -1594,8 +1594,8 @@ pub(super) static ROWS: &[Row] = &[
         "uninstall.title",
         about::uninstall,
     )
-    // A portable copy has nothing to uninstall: deleting its folder removes it (#345).
-    .when(|_| cfg!(windows) && !crate::paths::is_portable()),
+    // The bundled file manager is removed by the desktop uninstaller.
+    .when(|_| cfg!(windows) && !crate::build_info::DESKTOP_PACKAGE && !crate::paths::is_portable()),
 ];
 
 thread_local! {

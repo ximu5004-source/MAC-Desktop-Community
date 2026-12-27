@@ -1953,7 +1953,7 @@ impl D3D11Renderer {
         let need_force_render = comp.charts.used_since_hide || comp.charts.active() || had_overlay;
         if comp.charts.active() || had_overlay {
             unsafe {
-                comp.comp_target.SetRoot(comp.swap_visual.as_ref())?;
+                comp.comp_target.set_root(comp.swap_visual.as_ref())?;
                 crate::ui_activity::commit(|| comp.comp_device.Commit())?;
             }
             if let Some(r) = self.resources.as_mut() {
@@ -3185,10 +3185,10 @@ impl D3D11Renderer {
                 frame.root.SetContent(None::<&windows::core::IUnknown>)?;
                 frame.root.AddVisual(skeleton.root(), false, None)?;
                 if previous.is_none() {
-                    comp.comp_target.SetRoot(&frame.root)?;
+                    comp.comp_target.set_root(Some(&frame.root))?;
                 }
             } else {
-                comp.comp_target.SetRoot(skeleton.root())?;
+                comp.comp_target.set_root(Some(skeleton.root()))?;
             }
             crate::ui_activity::commit(|| dev.Commit())?;
         }

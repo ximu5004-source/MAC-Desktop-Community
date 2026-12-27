@@ -45,7 +45,7 @@
     {"control":{"page":"components"},"capture":"components-light"},
     {"control":{"taskbarMonitor":{"valueColorMode":"custom"}},"wait":900},
     {"control":{"reveal":"color-swatch-taskbar-value","pointerOutside":true}},
-    {"control":{"clickAnchor":"color-swatch-taskbar-value"},"capture":"picker-open","inspect":"layout","label":"picker-open","expect":{"monitors.taskbarValueColorMode":"custom","monitors.colorPickerOpen":true,"keyboardFocus":"other"}},
+    {"control":{"clickAnchor":"color-swatch-taskbar-value"},"capture":"picker-open","inspect":"layout","label":"picker-open","expect":{"monitors.taskbarValueColorMode":"custom","caption.underCaptionsDrags":true,"monitors.colorPickerOpen":true,"keyboardFocus":"other"}},
     {"control":{"keys":["ctrl-tab"]},"inspect":"layout","label":"picker-away","expect":{"page":"settings","monitors.colorPickerOpen":false,"keyboardFocus":"page"}},
     {"control":{"keys":["ctrl-shift-tab"]},"inspect":"layout","label":"picker-return","expect":{"page":"components","monitors.colorPickerOpen":false,"keyboardFocus":"page"},"capture":"picker-return"},
     {"control":{"desktopMonitorMenu":"hide"},"wait":900},

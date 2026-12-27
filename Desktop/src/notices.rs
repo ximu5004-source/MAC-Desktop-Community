@@ -20,11 +20,7 @@ fn glass_button(id: impl Into<ElementId>) -> Stateful<Div> {
         } else {
             rgba(0x1012181c)
         })
-        .bg(if theme::is_dark() {
-            rgba(0x1516193c)
-        } else {
-            rgba(0xffffff52)
-        })
+        .bg(glass::inner())
         .hover(|d| d.bg(theme::wash_strong()))
         .text_size(px(12.))
         .cursor_pointer()
@@ -166,13 +162,9 @@ impl Desktop {
             .border_color(if theme::is_dark() {
                 rgba(0xffffff25)
             } else {
-                rgba(0xffffff95)
+                rgba(0xffffff36)
             })
-            .bg(if theme::is_dark() {
-                rgba(0x0a0b104d)
-            } else {
-                rgba(0xffffff75)
-            })
+            .bg(glass::inner())
             .child(
                 div()
                     .flex()

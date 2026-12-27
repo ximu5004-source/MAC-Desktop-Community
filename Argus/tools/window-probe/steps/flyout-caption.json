@@ -1,0 +1,24 @@
+{
+  "about": "打开历史读数、任务栏读数名称和取色盘，核对窗口按钮、拖动区以及小窗下的内容高度。使用测试实例的替身任务栏。",
+  "window": [1000, 680],
+  "steps": [
+    {"control":{"page":"history","pointerOutside":true},"wait":350},
+    {"control":{"clickAnchor":"history-tab-more"},"wait":350,"inspect":"layout","label":"normal-history","capture":"normal-history","expect":{"history.chooser.open":true,"caption.underCaptionsDrags":true}},
+    {"control":{"clickAnchor":"caption-on-top"},"inspect":"layout","label":"pinned","expect":{"caption.keepOnTop":true,"caption.underCaptionsDrags":true}},
+    {"control":{"clickAnchor":"caption-on-top"},"inspect":"layout","label":"unpinned","expect":{"caption.keepOnTop":false,"caption.underCaptionsDrags":true}},
+    {"control":{"keys":["escape"]},"wait":250},
+    {"control":{"page":"history","preference":{"uiScale":150},"nativeResize":[640,480]},"wait":500},
+    {"control":{"clickAnchor":"history-tab-more"},"wait":350,"inspect":"layout","label":"small-history","capture":"small-history","expect":{"history.chooser.open":true,"caption.underCaptionsDrags":true}},
+    {"control":{"keys":["escape"]},"wait":250},
+    {"control":{"page":"components","preference":{"uiScale":125},"nativeResize":[850,620]},"wait":450},
+    {"control":{"taskbarMonitor":{"enabled":true,"metrics":["cpu","cpuTemperature","network","memory"],"names":{},"valueColorMode":"custom"}},"wait":1350},
+    {"control":{"reveal":"taskbarMetrics-cpu-cpuTemperature","pointerOutside":true},"wait":500},
+    {"control":{"hoverAnchor":"taskbarMetrics-cpu-cpuTemperature"},"wait":400},
+    {"control":{"clickAnchor":"taskbarMetrics-cpu-cpuTemperature-name"},"wait":400,"inspect":"layout","label":"naming","capture":"naming","expect":{"monitors.naming.reading":"cpuTemperature","caption.underCaptionsDrags":true}},
+    {"control":{"keys":["escape"]},"wait":300},
+    {"control":{"reveal":"color-swatch-taskbar-value","pointerOutside":true},"wait":350},
+    {"control":{"clickAnchor":"color-swatch-taskbar-value"},"wait":350,"capture":"picker","inspect":"layout","label":"picker","expect":{"monitors.colorPickerOpen":true,"caption.underCaptionsDrags":true}},
+    {"control":{"keys":["escape"]},"wait":350,"inspect":"layout","label":"closed","expect":{"monitors.colorPickerOpen":false,"caption.underCaptionsDrags":true}},
+    {"control":{"taskbarMonitor":{"enabled":false}}}
+  ]
+}

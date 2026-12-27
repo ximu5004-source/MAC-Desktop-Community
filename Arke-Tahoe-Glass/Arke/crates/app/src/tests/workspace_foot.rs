@@ -162,11 +162,19 @@ fn without_workspaces_the_row_has_a_plus_in_the_middle(cx: &mut TestAppContext) 
         let before = plus.left() - settings.right();
         let after = shelf.left() - plus.right();
         assert!((before - after).abs() < px(2.), "{before:?} and {after:?}");
-        assert!(bin.left() >= shelf.right());
+        let last = bin.left() - shelf.right();
+        assert!((last - after).abs() < px(2.), "{after:?} and {last:?}");
         assert_eq!(settings.center().y, bin.center().y, "one row");
         let row = bounds(cx, "sidebar-foot");
         let column = bounds(cx, "sidebar-column");
         assert!(column.bottom() - row.bottom() < crate::theme::s_32());
+        let surface = bounds(cx, "navigation-surface");
+        for button in [settings, plus, shelf, bin] {
+            assert!(button.bottom() <= surface.bottom() - crate::theme::s_4());
+            assert!(button.left() >= surface.left() && button.right() <= surface.right());
+            assert_eq!(button.center().y, settings.center().y);
+        }
+        assert!((column.bottom() - row.center().y - crate::theme::r_sheet()).abs() <= px(1.));
     }
 }
 

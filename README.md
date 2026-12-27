@@ -1,14 +1,18 @@
-# MAC Desktop 1.1.1
+# MAC Desktop 1.1.3
 
 Windows 11 x64 上的 Rust 桌面环境。用 Dock 管理窗口，在启动台整理应用，从顶栏打开控制中心、日历和待办事项。
+
+**[下载 1.1.3 安装版](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/download/v1.1.3/MAC-Desktop-1.1.3-Windows-x64-Setup.exe)**　·　[便携版 ZIP](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/download/v1.1.3/MAC-Desktop-1.1.3-Windows-x64-Portable.zip)　·　[发布说明与校验值](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/tag/v1.1.3)　·　[界面验证记录](docs/glass-1.1.3.md)
+
+本版统一了文件管理器和 Argus 的圆角、窗口按钮和拖动区，调整了小窗口下的导航与菜单。照片墙中的图标会随格子放大。在「设置 → 外观 → 液态玻璃」里可以分别调节 Dock 和面板的不透明度。
 
 - 桌面选中文件或文件夹后，按空格快速查看。多选可用方向键切换，Ctrl + Enter 查看缩略图索引。支持静态 SVG、PDF 和带 PDF 兼容内容的 Illustrator 画板。
 - 在「桌面与 Dock」分别控制顶栏、Dock 和灵动岛。开启最大化隐藏顶栏后，灵动岛可以独立保留在屏幕中央，窗口最大化和还原时工作区大小保持不变。录屏时右击桌面即可临时隐藏文件与整理盒。
 - Finder、启动台和设置共用 1.0.0 正式版的三枚原始图标。启动台图标由 JONA 为 MAC UI 绘制。桌面文件夹支持八种颜色，可在「外观」中修改默认值，或右击文件夹单独设置。
-- 普通文件夹在桌面、Dock、快速查看和内置 Arke 中使用同一套蓝色磨砂图形。Arke 的照片预览放在袋口后方，升级时会按新轮廓重新生成。
+- 普通文件夹在桌面、Dock、快速查看和内置文件管理器中使用同一套蓝色磨砂图形。文件夹的照片预览放在袋口后方，升级时会按新轮廓重新生成。
 - 在「显示器」里排列扩展屏幕、更换主屏，或在双屏之间预览镜像与扩展。更改后 15 秒内未确认会自动请求恢复原配置。
 - 在「设置」中可以调节各个应用的音量、切换电源计划、管理打印队列、查询文件关联和查看近期权限记录。涉及系统确认的操作以 ↗ 标出。
-- 「通用」分别设置 Arke 文件管理器和 Argus 活动监视器。进入 Arke 的「视图选项」可以显示普通隐藏项和受保护的系统文件夹。
+- 「通用」分别设置内置文件管理器和 Argus 活动监视器。进入文件管理器的「视图选项」可以显示普通隐藏项和受保护的系统文件夹。
 
 详见[使用说明](docs/guide.md)、[构建步骤](#从源码构建)和[双屏及组件验证记录](docs/verification.md)。
 
@@ -32,7 +36,7 @@ Windows 11 x64 上的 Rust 桌面环境。用 Dock 管理窗口，在启动台�
 
 ## 项目与许可
 
-桌面和 DesktopKit 使用 Rust。文件管理组件基于 [Arke v0.15.1](https://github.com/Koimsurai/Arke/releases/tag/v0.15.1)，任务管理组件基于 [Argus v0.9.2](https://github.com/Ray-lea/Argus/releases/tag/v0.9.2)，均按需在独立进程中运行。项目提供源码和本机测试构建方法。第三方名称和标志的使用要求见 [Arke 标志说明](Arke-Tahoe-Glass/Arke/TRADEMARK.md)。
+桌面和 DesktopKit 使用 Rust。随附文件管理器 MAC Desktop Files 基于 [Arke v0.15.1](https://github.com/Koimsurai/Arke/releases/tag/v0.15.1)，任务管理组件基于 [Argus v0.9.2](https://github.com/Ray-lea/Argus/releases/tag/v0.9.2)，均按需在独立进程中运行。项目提供源码、安装版、便携版和本机构建方法。第三方名称和标志的使用要求见 [Arke 标志说明](Arke-Tahoe-Glass/Arke/TRADEMARK.md)。
 
 项目保留根目录 [AGPL](LICENSE)。JONA 在 Desktop 和 DesktopKit 中可独立授权的原创代码适用 [Desktop/LICENSE](Desktop/LICENSE)。上游组件、素材及运行库沿用各自声明。请参阅[授权范围](LICENSING.md)和[源码出处](UPSTREAM.md)。
 
@@ -42,9 +46,11 @@ Windows 安装包未经代码签名。建议首次使用从便携版的 **预览
 
 启动前先退出原版 MAC UI 和其他版本的 MAC Desktop。运行 `*-Setup.exe` 后，从开始菜单打开 MAC Desktop。使用便携版时，完整解压 `*-Portable.zip`，保留同一目录中的 `mac-desktop.exe`、`arke.exe` 和 `argus.exe`，双击 `mac-desktop.exe` 启动。
 
-- **设置 → 通用 → 默认工具** 提供 Arke 文件管理器和 Argus 任务管理器两个独立开关。关闭后，相应入口改用 Windows 原生工具。参阅[本版组件验证记录](docs/verification.md)。
+- **设置 → 通用 → 默认工具** 提供内置文件管理器和 Argus 任务管理器两个独立开关。关闭后，相应入口改用 Windows 原生工具。参阅[本版组件验证记录](docs/verification.md)。
 - 顶栏右侧的小箭头可展开系统托盘。右击箭头查看图标总数、管理固定项或 **重新读取隐藏图标**。详见 [preview.27 托盘验证](Desktop/验证记录-preview.27.md)。
-- 右击 Dock 空白处或按 **Ctrl + Alt + S** 打开设置。在 **外观** 中预览液态玻璃并调整主题、强调色和不透明度。Dock 保持默认玻璃效果。详见 [preview.26 控制中心与双屏验证](Desktop/验证记录-preview.26.md)。
+- 右击 Dock 空白处或按 **Ctrl + Alt + S** 打开设置。在 **外观 → 液态玻璃** 中分别调节 **面板不透明度** 和 **Dock 不透明度**。后者也在 **桌面与 Dock** 中，紧挨图标大小。开启减少动态效果会固定光源，关闭系统透明效果或使用高对比度会切换为实色。
+- 文件管理器的照片墙按格子大小调整文件夹和文件图标。Argus 的普通窗口沿用文件管理器的圆角和标题栏按钮布局，最大化时取消圆角。
+- 玻璃边缘可以折射预览图及已知的静态填充壁纸。其他应用覆盖桌面、使用动态壁纸或无法确认背景时，面板使用实时背景模糊和局部高光。桌面不会为此截取其他应用画面。
 - 顶栏和 **设置 → 网络与蓝牙** 共用无线设备列表，可加入个人 Wi-Fi、搜索和配对蓝牙设备、连接和断开支持直接控制的耳机。详见 [preview.25 连接与玻璃验证](Desktop/验证记录-preview.25.md)。
 - 通过顶栏头像菜单或 **Ctrl + Alt + Q** 退出桌面并恢复 Windows 任务栏和桌面图标。关闭全局快捷键时使用菜单退出。
 - 双击 **预览启动台.cmd** 即可在窗口中试用，预览配置存入 `%LOCALAPPDATA%\MAC Desktop\Preview`。也可手动设置 `MAC_DESKTOP_PROFILE` 后运行 `.\mac-desktop.exe --preview --launchpad`。
@@ -54,7 +60,7 @@ Windows 安装包未经代码签名。建议首次使用从便携版的 **预览
 
 ## 快速验证
 
-建议先在便携预览中核对启动台和设置，退出后再启动完整桌面。文件和任务管理器需要与主程序放在同一目录。自动化验证范围见 [1.1.1 验证记录](docs/verification.md)。
+建议先在便携预览中核对启动台和设置，退出后再启动完整桌面。文件和任务管理器需要与主程序放在同一目录。测试范围见 [1.1.3 界面验证](docs/glass-1.1.3.md)、[1.1.2 玻璃材质验证](docs/glass-1.1.2.md) 和 [1.1.1 验证记录](docs/verification.md)。
 
 ## 排查问题
 
@@ -108,7 +114,7 @@ cargo test --locked --workspace --features visual-tests
 .\Desktop\installer\Build-Release.ps1 -MakeNsis "C:\Program Files (x86)\NSIS\makensis.exe"
 ```
 
-脚本会编译随附的 Arke 和 Argus、构建并测试桌面、核对三个程序的架构和版本，生成使用说明、Windows 设置清单和第三方声明。安装版、便携版及 SHA256SUMS.txt 位于 `发布\v1.1.1`。脚本拒绝覆盖已有版本。需要并行保留两份构建时，用 `-OutputRoot` 指定另一目录。
+脚本会编译随附的文件管理器和 Argus、构建并测试桌面、核对三个程序的架构和版本，生成使用说明、Windows 设置清单和第三方声明。安装版、便携版及 SHA256SUMS.txt 位于 `发布\v1.1.3`。脚本拒绝覆盖已有版本。需要并行保留两份构建时，用 `-OutputRoot` 指定另一目录。
 
 也可先运行 `.\Desktop\installer\Build-Components.ps1`，再将同一源码版本构建的两个程序路径通过 `-ArkeExe` 和 `-ArgusExe` 传给打包脚本。完整解压便携版后，用以下命令检查实际程序的启动、还原、页面切换和搜索。
 
@@ -122,7 +128,7 @@ cargo test --locked --workspace --features visual-tests
 | --- | --- |
 | Desktop、DesktopKit | 桌面、快速查看、控制中心、设置和界面组件 |
 | Runtime | Windows 运行库及补丁 |
-| Arke-Tahoe-Glass/Arke | 桌面使用的 Arke 文件管理器 |
+| Arke-Tahoe-Glass/Arke | 内置的 MAC Desktop Files 文件管理器（基于 Arke） |
 | Argus | 活动监视器、原生窗口和界面 |
 | MAC-UI | 原始图形和来源记录 |
 | Arke | 早期版本存档，不参与构建 |
