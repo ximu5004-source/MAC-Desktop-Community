@@ -780,7 +780,7 @@ fn the_settings_file_is_shown_in_arke(cx: &mut TestAppContext) {
     );
 }
 
-/// Settings › About › Report a problem: Copy next to the e-mail address puts the address on the
+/// Settings › About › Report a problem: Copy next to the issue tracker puts the address on the
 /// clipboard, off the UI thread.
 #[gpui::test]
 fn the_report_card_copies_the_support_address(cx: &mut TestAppContext) {
@@ -804,7 +804,7 @@ fn the_report_card_copies_the_support_address(cx: &mut TestAppContext) {
     wait_shell_in(cx, "the copy", || shell.clipboard_text.lock().is_some());
     assert_eq!(
         shell.clipboard_text.lock().as_deref(),
-        Some("service@koimsurai.com")
+        Some("https://github.com/ximu5004-source/MAC-Desktop-Community/issues")
     );
 }
 
@@ -883,14 +883,21 @@ fn the_wheel_over_the_report_scrolls_the_report_first(cx: &mut TestAppContext) {
 
     // Above the report (still below the window's edge), the wheel scrolls the page, which brings
     // the report into view.
-    let above = point(preview(cx).origin.x, px(300.));
-    wheel(cx, above, -400.);
+    // The bundled build omits standalone update and removal controls above this card.
+    let before = preview(cx);
+    let above = point(before.center().x, px(180.));
+    let distance = (f32::from(before.center().y) - 380.).max(30.);
+    wheel(cx, above, -distance);
     let (page, text) = offsets(cx);
     assert!(page < px(0.), "the page scrolls: {page:?}");
     assert_eq!(text, px(0.));
 
     // Over the report, the report scrolls and the page stays.
     let over = preview(cx).center();
+    assert!(
+        over.y > px(128.) && over.y < px(570.),
+        "report visible after scroll, before {before:?}, now {over:?}, page {page:?}"
+    );
     wheel(cx, over, -60.);
     let (still, text) = offsets(cx);
     assert!(text < px(0.), "the report text scrolls: {text:?}");
@@ -1100,12 +1107,21 @@ fn uninstall_asks_before_removing(cx: &mut TestAppContext) {
     settings_category(cx, &t!("settings.about"));
     cx.run_until_parked();
     assert!(
-        cx.debug_bounds("uninstall-open").is_some(),
-        "the About page shows the remove button"
-    );
-    assert!(
         cx.debug_bounds("about-source").is_some() && cx.debug_bounds("about-licenses").is_some(),
         "the license line links to the source code and the license texts"
+    );
+    if crate::build_info::DESKTOP_PACKAGE || crate::paths::is_portable() {
+        assert!(
+            cx.debug_bounds("uninstall-open").is_none(),
+            "no standalone uninstaller in a bundle"
+        );
+        assert!(cx.debug_bounds("uninstall-confirm").is_none());
+        assert_eq!(uninstall_asked(cx), None);
+        return;
+    }
+    assert!(
+        cx.debug_bounds("uninstall-open").is_some(),
+        "the About page shows the remove button"
     );
     press_as(cx, "Button", &t!("uninstall.button"));
     assert_eq!(uninstall_asked(cx), Some(false));
