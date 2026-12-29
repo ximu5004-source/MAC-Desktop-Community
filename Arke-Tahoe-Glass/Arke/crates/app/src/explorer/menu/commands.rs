@@ -80,7 +80,7 @@ impl Explorer {
         self.give_back_keys(&menu, window, cx);
         // The menu of a place outside the list: the window runs Arke's rows, as they aren't about
         // what is selected here, and Windows' run as below.
-        if menu.by_window && keep.is_none() {
+        if menu.by_window && keep.is_none() && !matches!(command, C::FolderTone(_)) {
             match command {
                 // The user's own run the same everywhere.
                 C::Custom(key) => self.run_custom(key, &menu.targets, cx),
@@ -312,6 +312,11 @@ impl Explorer {
                         crate::global_search::toggle_local_exclusion(path, cx);
                     }
                 }
+            }
+            C::FolderTone(tone) => {
+                SettingsStore::global(cx).update(cx, |store, cx| {
+                    store.update(|s| s.folder_tones.set(&targets, tone), cx);
+                });
             }
             C::AddToShelf => self.add_paths_to_shelf(targets.clone(), cx),
             C::TakeOffShelf => self.take_selected_off_shelf(cx),

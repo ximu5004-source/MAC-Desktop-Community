@@ -117,6 +117,75 @@ pub(super) fn file_icons(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyEle
     )
 }
 
+/// Preview the very artwork used in the listing, including its glass and paper.
+pub(super) fn folder_color(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    use crate::file_icons::{FolderLayer, colored_folder};
+    use crate::folder_colors::{TONES, name, valid};
+
+    let focus = &p.panel.radios[2];
+    let held = held(focus, p.window);
+    let current = valid(p.s.folder_tone);
+    let mut picks = Vec::with_capacity(TONES.len());
+    let tiles = TONES
+        .into_iter()
+        .map(|tone| {
+            let selected = current == tone;
+            let label = name(tone).into_owned();
+            let (apply, claim, ring) = pick(move |s| s.folder_tone = tone, held, selected);
+            picks.push(Rc::clone(&apply));
+            div()
+                .id(("folder-color", usize::from(tone)))
+                .debug_selector(move || format!("folder-color-{tone}"))
+                .a11y_lazy(gpui::Role::RadioButton, || label.clone())
+                .aria_toggled(crate::a11y::toggled(selected))
+                .when(
+                    claim,
+                    gpui::StatefulInteractiveElement::aria_active_descendant,
+                )
+                .tooltip(crate::workspace::tooltip(label))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(theme::scaled_px(44.))
+                .rounded(theme::scaled_px(10.))
+                .border_2()
+                .border_color(if ring {
+                    theme::text()
+                } else if selected {
+                    theme::signal()
+                } else {
+                    theme::clear()
+                })
+                .when(selected, |d| d.bg(theme::wash()))
+                .hover(|s| s.bg(theme::wash()))
+                .cursor_pointer()
+                .child(colored_folder(
+                    FolderLayer::Whole,
+                    theme::scaled_px(34.),
+                    tone,
+                ))
+                .on_click(move |_, _, cx| set(cx, |s| apply(s)))
+                .into_any_element()
+        })
+        .collect();
+    let body = radio_group(
+        "folder-colors",
+        t!("settings.folder_color"),
+        focus,
+        picks,
+        Some(usize::from(current)),
+        tiles,
+    );
+    row_over(
+        Icon::Folder,
+        t!("settings.folder_color"),
+        Some(t!("settings.folder_color_desc")),
+        Some(name(current).into_owned()),
+        body.into_any_element(),
+    )
+}
+
 /// The materials of the sidebar and the top bar (Windows 11 only).
 pub(super) fn material_options() -> [(Material, Cow<'static, str>); 4] {
     [

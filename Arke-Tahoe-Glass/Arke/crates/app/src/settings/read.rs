@@ -216,7 +216,7 @@ settings! {
         external_preview external_preview_switch global_search search_skip_build_dirs
         search_history remember_folders remember_commands home_recent_files
         search_network_auto
-        dav_redirects place_names favorite_names favorite_icons sidebar_collapsed
+        dav_redirects place_names favorite_names favorite_icons folder_tone folder_tones sidebar_collapsed
         sidebar_peek sidebar_follow
         layout_tip_seen font font_weight text_size background_image background_opacity ui_scale sidebar_width
         window_opacity window_blur glass_strength

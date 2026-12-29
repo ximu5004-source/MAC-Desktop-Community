@@ -121,6 +121,13 @@ pub(crate) fn place_visual(
     if let Some(ext) = archive_type(path) {
         return archive_visual(&ext, size);
     }
+    if let Some(tone) = crate::folder_colors::override_for(path) {
+        return crate::file_icons::colored_folder(
+            crate::file_icons::FolderLayer::Whole,
+            size,
+            tone,
+        );
+    }
     let color = color.into();
     if is_drive(path, icon) && system_look::is_on() {
         let root = path.to_path_buf();

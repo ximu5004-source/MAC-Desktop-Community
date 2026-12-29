@@ -1448,3 +1448,21 @@ fn delete_removes_the_row_the_keyboard_is_on(cx: &mut TestAppContext) {
         "the keyboard stays on the page"
     );
 }
+
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn folder_colors_respect_placement_and_hidden_menu_preferences(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\m", vec![dir("docs"), file("a.txt", 1)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\m");
+    wait_until(cx, &view, "load", loaded(r"C:\m"));
+    let label = format!("{} ›", t!("settings.folder_color"));
+    change(cx, |st| st.menu_layout = layout_first("folder_color"));
+    right_click(&view, cx, Some(0));
+    assert_eq!(menu_labels(&view, cx).unwrap().first(), Some(&label));
+    cx.simulate_keystrokes("escape");
+    change(cx, |st| st.menu_hidden = vec!["folder_color".into()]);
+    right_click(&view, cx, Some(0));
+    assert!(!menu_labels(&view, cx).unwrap().contains(&label));
+    cx.simulate_keystrokes("escape");
+}

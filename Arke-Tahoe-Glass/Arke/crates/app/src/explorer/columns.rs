@@ -789,6 +789,7 @@ impl Explorer {
     ) -> Marks {
         Marks {
             shares: super::view::cells::lists_shares(Some(dir)),
+            color_root: crate::folder_colors::listing_root(dir),
             images: self.level_images(entries, dir, range.clone(), cx),
             targets: self.link_targets(Some(dir), entries, range.clone(), cx),
             known: self.known_folders(Some(dir), entries, range.clone(), cx),

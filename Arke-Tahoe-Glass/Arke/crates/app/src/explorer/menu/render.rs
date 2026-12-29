@@ -839,11 +839,20 @@ impl Explorer {
         let key = level * LEVEL_STRIDE + ix;
         let geometry = Rc::clone(&menu.geometry);
         let popups = menu.group.clone();
-        let mark = marks.then(|| match tag {
-            Some(color) => mark_box().child(tag_mark(color, theme::scaled_px(9.))),
-            None => row_mark(icon, glyph, checked),
+        let tone = match command {
+            Some(MenuCommand::FolderTone(tone)) => tone,
+            _ => None,
+        };
+        let mark = marks.then(|| match (tone, tag) {
+            (Some(tone), _) => mark_box().child(crate::file_icons::colored_folder(
+                crate::file_icons::FolderLayer::Whole,
+                theme::scaled_px(18.),
+                tone,
+            )),
+            (_, Some(color)) => mark_box().child(tag_mark(color, theme::scaled_px(9.))),
+            _ => row_mark(icon, glyph, checked),
         });
-        let end = (tag.is_some() && checked).then(check);
+        let end = ((tag.is_some() || tone.is_some()) && checked).then(check);
         let has = super::tags::is_tags(entry).then(|| menu.tag_colors());
         // Chevrons point left when this level's submenu opens to the left, and in a level that
         // itself opened to the left.

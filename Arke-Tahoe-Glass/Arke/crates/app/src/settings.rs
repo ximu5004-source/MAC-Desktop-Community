@@ -1173,6 +1173,10 @@ pub(crate) struct Settings {
     pub(crate) dark_shade: DarkShade,
     /// Whose icons files, folders and drives have.
     pub(crate) file_icons: FileIcons,
+    /// Index in the glass folder palette. A folder may pin a color of its own.
+    pub(crate) folder_tone: u8,
+    #[serde(skip_serializing_if = "crate::folder_colors::Overrides::is_empty")]
+    pub(crate) folder_tones: crate::folder_colors::Overrides,
     /// The sidebar is collapsed to a column of icons (Ctrl+B).
     pub(crate) sidebar_collapsed: bool,
     /// The collapsed sidebar opens over the content while the pointer rests on it (#122).
@@ -1587,6 +1591,8 @@ impl Default for Settings {
             glass_strength: crate::theme::GLASS_DEFAULTS[2],
             dark_shade: DarkShade::default(),
             file_icons: FileIcons::default(),
+            folder_tone: 0,
+            folder_tones: crate::folder_colors::Overrides::default(),
             sidebar_collapsed: false,
             sidebar_peek: false,
             sidebar_follow: false,
@@ -2251,6 +2257,7 @@ impl Settings {
     /// followed too.
     pub(crate) fn follow_renames(&mut self, renames: &crate::workspace::Renames) {
         use crate::place_names::key;
+        self.folder_tones.follow_renames(renames);
         for picture in self.favorite_icons.values_mut() {
             if let Some(new) = renames.rebased(picture) {
                 *picture = new;

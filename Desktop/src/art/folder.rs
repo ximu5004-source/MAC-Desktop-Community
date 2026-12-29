@@ -2,55 +2,8 @@
 use super::{Picture, vector};
 use std::sync::OnceLock;
 
-const BLUE: [&str; 6] = [
-    "#0660ca", "#218dfa", "#42b4ff", "#53caff", "#65cfff", "#92e5ff",
-];
-
-const PALETTE: [(&str, [&str; 6]); 8] = [
-    ("蓝色", BLUE),
-    (
-        "紫色",
-        [
-            "#6328b8", "#9e5fe7", "#ba83f4", "#ca92fb", "#d3a8ff", "#e5c9ff",
-        ],
-    ),
-    (
-        "粉色",
-        [
-            "#b72160", "#f0518a", "#fc78a8", "#ff91bd", "#ffa2c5", "#ffcada",
-        ],
-    ),
-    (
-        "红色",
-        [
-            "#bd231e", "#f44034", "#ff6d5d", "#ff8770", "#ff9582", "#ffc4ae",
-        ],
-    ),
-    (
-        "橙色",
-        [
-            "#cc5907", "#ff8a17", "#ffa933", "#ffbd56", "#ffcb6f", "#ffdf94",
-        ],
-    ),
-    (
-        "黄色",
-        [
-            "#bb8606", "#f6b600", "#ffd534", "#ffdf51", "#ffe879", "#fff3ae",
-        ],
-    ),
-    (
-        "绿色",
-        [
-            "#00824e", "#21b858", "#52d67d", "#72e59a", "#89ecaf", "#b2f8cc",
-        ],
-    ),
-    (
-        "石墨色",
-        [
-            "#424752", "#747a86", "#979daa", "#adb4c0", "#c0c7d0", "#e0e5ec",
-        ],
-    ),
-];
+const PALETTE: [(&str, [&str; 6]); 8] =
+    include!("../../../Arke-Tahoe-Glass/Arke/crates/app/assets/folder-palette.in");
 
 pub(crate) fn index(tone: u8) -> usize {
     if usize::from(tone) < PALETTE.len() {
@@ -69,7 +22,7 @@ pub(crate) fn image(tone: u8) -> Picture {
                 include_str!("../../../Arke-Tahoe-Glass/Arke/crates/app/assets/folder.svg")
                     .to_owned();
             if i != 0 {
-                for (from, to) in BLUE.into_iter().zip(PALETTE[i].1) {
+                for (from, to) in PALETTE[0].1.into_iter().zip(PALETTE[i].1) {
                     svg = svg.replace(from, to);
                 }
             }

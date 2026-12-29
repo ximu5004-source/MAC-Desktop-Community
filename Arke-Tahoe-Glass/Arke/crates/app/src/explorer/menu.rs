@@ -330,6 +330,8 @@ pub(crate) enum MenuCommand {
     TakeOffShelf,
     /// "Tags": put this tag on the targets, or take it off when they all have it (#312).
     ToggleTag(arke_core::tags::TagId),
+    /// An explicit folder color, or follow the current default again.
+    FolderTone(Option<u8>),
     /// "Tags": make the tag typed, on the targets.
     MakeTag,
     /// The status row's menu: tags on or off.
@@ -417,6 +419,7 @@ pub(crate) const fn glyph_for(command: MenuCommand) -> Option<Icon> {
         C::ToggleSearchNetwork | C::SearchInFolder => Icon::Search,
         C::FreeUpSpace => Icon::Cloud,
         C::AddToShelf => Icon::Shelf,
+        C::FolderTone(Some(_)) => Icon::Folder,
         C::TakeOffShelf => Icon::Close,
         C::ToggleSync => Icon::Link,
         C::ToggleCompare => Icon::Compare,
@@ -607,7 +610,13 @@ impl MenuEntry {
 
     const fn has_mark(&self) -> bool {
         match self {
-            Self::Item(i) => i.icon.is_some() || i.glyph.is_some() || i.checked || i.tag.is_some(),
+            Self::Item(i) => {
+                i.icon.is_some()
+                    || i.glyph.is_some()
+                    || i.checked
+                    || i.tag.is_some()
+                    || matches!(i.command, MenuCommand::FolderTone(Some(_)))
+            }
             Self::Submenu { icon, glyph, .. } => icon.is_some() || glyph.is_some(),
             Self::Actions(_) | Self::Separator => false,
         }
@@ -796,6 +805,77 @@ fn item(
     command: MenuCommand,
 ) -> MenuEntry {
     plain(label.into(), shortcut, command, true)
+}
+
+/// Keep one choice per selected folder. A mixed selection has no check mark.
+fn add_folder_colors(entries: &mut Vec<MenuEntry>, targets: &[(PathBuf, bool)], cx: &App) {
+    use crate::folder_colors::{TONES, can_color, name};
+    let mut folders = targets
+        .iter()
+        .filter(|(path, folder)| can_color(path, *folder));
+    let Some((first, _)) = folders.next() else {
+        return;
+    };
+    let Some(store) = crate::settings::SettingsStore::try_global(cx) else {
+        return;
+    };
+    let colors = &store.read(cx).settings.folder_tones;
+    let common = colors.get(first);
+    let same = folders.all(|(path, _)| colors.get(path) == common);
+    let mut children = TONES
+        .into_iter()
+        .map(|tone| {
+            checked_item(
+                name(tone),
+                None,
+                MenuCommand::FolderTone(Some(tone)),
+                same && common == Some(tone),
+            )
+        })
+        .collect::<Vec<_>>();
+    children.push(MenuEntry::Separator);
+    children.push(checked_item(
+        t!("settings.folder_follow_default"),
+        None,
+        MenuCommand::FolderTone(None),
+        same && common.is_none(),
+    ));
+    // Assign its place before the user's layout, visibility and grouping are applied.
+    let at = entries
+        .iter()
+        .position(|entry| match entry {
+            MenuEntry::Item(item) => matches!(
+                item.command,
+                MenuCommand::KeepOnDevice
+                    | MenuCommand::CopyPath
+                    | MenuCommand::Properties
+                    | MenuCommand::Side(_, Some("copy_path" | "properties"))
+            ),
+            MenuEntry::Submenu { shell, .. } => *shell,
+            MenuEntry::Actions(_) => true,
+            MenuEntry::Separator => false,
+        })
+        .unwrap_or(entries.len());
+    let mut row = folder_color_submenu(children);
+    if let MenuEntry::Submenu { label, access, .. } = &mut row {
+        *access = access::available_key(entries, label);
+    }
+    entries.insert(at, row);
+}
+
+fn folder_color_submenu(children: Vec<MenuEntry>) -> MenuEntry {
+    MenuEntry::Submenu {
+        label: t!("settings.folder_color").into(),
+        access: None,
+        enabled: true,
+        icon: None,
+        glyph: Some(Icon::Accent),
+        children,
+        shell: false,
+        lazy: None,
+        key: Some("folder_color"),
+        pin: None,
+    }
 }
 
 /// Row with a check mark when `checked` (the current view, an option that is on).

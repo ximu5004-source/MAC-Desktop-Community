@@ -870,3 +870,77 @@ fn the_lists_menus_show_a_key_only_on_the_rows_that_always_had_one(cx: &mut Test
         ]
     );
 }
+
+/// Exercise the actual right-click hierarchy and the persisted settings, not just a command.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn folder_colors_use_the_selected_folders_only_and_can_follow_the_default(cx: &mut TestAppContext) {
+    use super::popup_menus::highlight_row;
+    use crate::folder_colors::{TONES, name};
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\colors", vec![dir("A"), dir("B"), file("notes.txt", 1)]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\colors");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\colors"));
+    let label = t!("settings.folder_color").into_owned();
+    let default = t!("settings.folder_follow_default").into_owned();
+    let a = PathBuf::from(r"C:\colors\A");
+    let b = PathBuf::from(r"C:\colors\B");
+    let open = |cx: &mut VisualTestContext| {
+        right_click(&view, cx, Some(0));
+        highlight_row(cx, &label);
+        cx.simulate_keystrokes("right");
+        view.update(cx, |v, _| {
+            let menu = v.context_menu.open.as_ref().unwrap();
+            let labels = menu.labels_at(1);
+            for tone in TONES {
+                assert!(labels.contains(&name(tone).into_owned()), "{labels:?}");
+            }
+            assert!(labels.contains(&default));
+            menu.checked_labels_at(1)
+        })
+    };
+    right_click(&view, cx, Some(2));
+    assert!(
+        !menu_labels(&view, cx)
+            .unwrap()
+            .contains(&format!("{label} ›"))
+    );
+    cx.simulate_keystrokes("escape home");
+    assert_eq!(open(cx), [default.as_str()]);
+    highlight_row(cx, &name(3));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(menu_labels(&view, cx).is_none());
+    assert_eq!(settings(cx).folder_tones.get(&a), Some(3));
+    assert_eq!(settings(cx).folder_tones.get(&b), None);
+    assert!(cx.debug_bounds("folder-tone-3").is_some());
+    cx.simulate_keystrokes("ctrl-shift-2");
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("folder-tone-3").is_some(),
+        "also in large icons"
+    );
+    cx.simulate_keystrokes("ctrl-a");
+    assert!(open(cx).is_empty(), "a mixed selection has no common color");
+    highlight_row(cx, &name(6));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let saved = settings(cx);
+    for path in [&a, &b] {
+        assert_eq!(saved.folder_tones.get(path), Some(6));
+    }
+    assert_eq!(
+        saved
+            .folder_tones
+            .get(&PathBuf::from(r"C:\colors\notes.txt")),
+        None
+    );
+    assert!(cx.debug_bounds("folder-tone-6").is_some());
+    assert_eq!(open(cx), [name(6).into_owned()]);
+    highlight_row(cx, &default);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(settings(cx).folder_tones.is_empty());
+    assert!(cx.debug_bounds("folder-tone-6").is_none());
+}

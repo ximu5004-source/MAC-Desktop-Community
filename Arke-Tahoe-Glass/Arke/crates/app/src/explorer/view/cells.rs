@@ -462,7 +462,7 @@ pub(super) const fn known_glyph(kind: KnownFolder) -> Option<Icon> {
 /// ([`kind_icon`]'s layers, small or large) with the folder's glyph on its front flap, in the
 /// color the sidebar gives that place. Never Windows' icon for it. `None` for a known folder that
 /// keeps the plain folder.
-pub(crate) fn known_folder_icon(kind: KnownFolder, size: Pixels) -> Option<gpui::Div> {
+pub(crate) fn known_folder_icon(kind: KnownFolder, size: Pixels, tone: u8) -> Option<gpui::Div> {
     let place = known_glyph(kind)?;
     let glyph = place.folder_glyph()?;
     let color = theme::folder_glyph_color(place)?;
@@ -479,9 +479,10 @@ pub(crate) fn known_folder_icon(kind: KnownFolder, size: Pixels) -> Option<gpui:
         .relative()
         .size(size)
         .flex_none()
-        .child(crate::file_icons::folder(
+        .child(crate::file_icons::colored_folder(
             crate::file_icons::FolderLayer::Whole,
             size,
+            tone,
         ));
     Some(folder.child(layer(glyph, color)))
 }
@@ -655,14 +656,18 @@ pub(super) fn own_visual(
 /// the plain large folder shows.
 ///
 /// With the system's icons folders show none (`MediaKey::shows_pictures`).
-pub(crate) fn folder_with_pictures(pictures: Arc<RenderImage>, size: Pixels) -> AnyElement {
-    use crate::file_icons::{FolderLayer, folder};
+pub(crate) fn folder_with_pictures(
+    pictures: Arc<RenderImage>,
+    size: Pixels,
+    tone: u8,
+) -> AnyElement {
+    use crate::file_icons::{FolderLayer, colored_folder};
     div()
         .debug_selector(|| "folder-pictures".to_owned())
         .relative()
         .size(size)
         .flex_none()
-        .child(folder(FolderLayer::Back, size))
+        .child(colored_folder(FolderLayer::Back, size, tone))
         .child(
             img(pictures)
                 .absolute()
@@ -677,7 +682,7 @@ pub(crate) fn folder_with_pictures(pictures: Arc<RenderImage>, size: Pixels) -> 
                 .top_0()
                 .left_0()
                 .size(size)
-                .child(folder(FolderLayer::Pocket, size)),
+                .child(colored_folder(FolderLayer::Pocket, size, tone)),
         )
         .into_any_element()
 }

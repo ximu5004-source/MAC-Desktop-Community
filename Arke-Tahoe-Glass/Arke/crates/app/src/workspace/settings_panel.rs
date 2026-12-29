@@ -162,8 +162,8 @@ pub(crate) struct SettingsPanel {
     /// The categories with their names open over the page while the pointer rests on them as
     /// icons (#772), as the collapsed sidebar opens over the content.
     nav_flyout: NavFlyout,
-    /// The theme tiles and the accent swatches, one tab stop each (#322).
-    radios: [FocusHandle; 2],
+    /// Theme tiles, accent swatches and folder colors, one tab stop each (#322).
+    radios: [FocusHandle; 3],
     scroll: ScrollHandle,
     scrollbar_drag: ScrollbarDrag,
     /// The report text box in About › Report a problem, which scrolls inside the page.

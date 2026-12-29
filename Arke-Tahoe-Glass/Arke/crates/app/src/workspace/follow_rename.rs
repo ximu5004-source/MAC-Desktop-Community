@@ -163,6 +163,26 @@ pub(crate) fn follow_own_renames(pairs: &[(PathBuf, PathBuf)], cx: &mut App) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn folder_colors_follow_batch_renames_including_subfolders() {
+        let at = |name: &str| Path::new("top").join(name);
+        let mut s = crate::settings::Settings::default();
+        s.folder_tones
+            .set(&[(at("a"), true), (at("ab"), true)], Some(2));
+        s.folder_tones
+            .set(&[(at("a").join("nested"), true)], Some(6));
+        s.folder_tones.set(&[(at("b"), true)], Some(7));
+        let pairs = [("a", "b"), ("b", "c")].map(|(from, to)| (at(from), at(to)));
+        s.follow_renames(&Renames::new(
+            pairs.iter().map(|(from, to)| (&**from, &**to)),
+        ));
+        assert_eq!(s.folder_tones.get(&at("a")), None);
+        assert_eq!(s.folder_tones.get(&at("b")), Some(2));
+        assert_eq!(s.folder_tones.get(&at("b").join("nested")), Some(6));
+        assert_eq!(s.folder_tones.get(&at("c")), Some(7));
+        assert_eq!(s.folder_tones.get(&at("ab")), Some(2));
+    }
+
     /// An item, and what is inside it, moves to the new path; a name that only starts the same
     /// doesn't. In a batch where one item takes the name another gave up, each still goes to its
     /// own new name, and the panes are told of neither.

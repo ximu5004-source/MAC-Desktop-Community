@@ -1,4 +1,4 @@
-# MAC Desktop 1.1.4 组件来源
+# MAC Desktop 1.1.5 组件来源
 
 ## 桌面和独立程序
 
@@ -10,7 +10,7 @@
 
 三项构建各自使用对应的 Cargo.lock。桌面工作区仅含 Desktop 和 DesktopKit。Arke 与 Argus 作为独立的 Windows 程序运行。在桌面设置中切换默认工具只影响桌面发起的操作。源码根目录中的历史 Arke 工作区不参与本版构建。
 
-JONA 于 2026-12-27 适配了 Arke 的窗口、标签、工具栏、视图菜单、设置和搜索启动流程，调整了 Argus 的导航、设备列表、主题及已有窗口的页面切换。Arke 的原始声明和标志使用说明见 [NOTICE](Arke-Tahoe-Glass/Arke/NOTICE) 和 [TRADEMARK.md](Arke-Tahoe-Glass/Arke/TRADEMARK.md)。随附改版使用 MAC Desktop Files 名称、蓝色文件夹图标和独立的应用标识、窗口类、文件夹打开服务的 COM 类标识及通信管道。1.1.4 调整了安装识别、文件夹接管、Win+E 和快捷方式的恢复流程。保留 arke.exe 文件名以兼容已有安装。文件管理器使用本项目的源码和问题反馈链接，不连接上游更新通道，随桌面整包升级。
+JONA 于 2026-12-27 适配了 Arke 的窗口、标签、工具栏、视图菜单、设置和搜索启动流程，调整了 Argus 的导航、设备列表、主题及已有窗口的页面切换。Arke 的原始声明和标志使用说明见 [NOTICE](Arke-Tahoe-Glass/Arke/NOTICE) 和 [TRADEMARK.md](Arke-Tahoe-Glass/Arke/TRADEMARK.md)。随附改版使用 MAC Desktop Files 名称、蓝色文件夹图标和独立的应用标识、窗口类、文件夹打开服务的 COM 类标识及通信管道。1.1.4 调整了安装识别、文件夹接管、Win+E 和快捷方式的恢复流程。JONA 于 2026-12-29 在 1.1.5 中加入文件夹配色、右键批量设色和颜色偏好保存。保留 arke.exe 文件名以兼容已有安装。文件管理器使用本项目的源码和问题反馈链接，不连接上游更新通道，随桌面整包升级。
 
 ## 桌面资源和运行库
 

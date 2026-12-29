@@ -60,12 +60,16 @@ impl FolderIcon {
     fn shown(&self, window: &Window, cx: &mut App) -> AnyElement {
         let size = self.size;
         let path: &Path = &self.path;
+        let tone = crate::folder_colors::override_for(path);
         let asker = self.asker.unwrap_or_else(|| window.current_view());
         let px = icon_source_px(f32::from(size), window.scale_factor());
         let (own, known) = self.media.update(cx, |media, cx| {
             // A server, a phone or an archive has no desktop.ini to read.
             if arke_core::site::off_disk(path) {
                 return (None, None);
+            }
+            if tone.is_some() {
+                return (None, media.known_folder(path));
             }
             let item = Favorite {
                 path,
@@ -86,6 +90,20 @@ impl FolderIcon {
                 .child(file_icon(own, size))
                 .into_any_element();
         }
+        if let Some(tone) = tone {
+            return known
+                .and_then(|kind| known_folder_icon(kind, size, tone))
+                .map_or_else(
+                    || {
+                        crate::file_icons::colored_folder(
+                            crate::file_icons::FolderLayer::Whole,
+                            size,
+                            tone,
+                        )
+                    },
+                    IntoElement::into_any_element,
+                );
+        }
         let Some(kind) = known else {
             return kind_icon(FileKind::Folder, size);
         };
@@ -94,7 +112,7 @@ impl FolderIcon {
             || SystemIcon::Known(kind),
             size,
             move || {
-                known_folder_icon(kind, size).map_or_else(
+                known_folder_icon(kind, size, crate::folder_colors::default_tone()).map_or_else(
                     || kind_icon(FileKind::Folder, size),
                     IntoElement::into_any_element,
                 )

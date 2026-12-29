@@ -629,11 +629,18 @@ fn moving_rows() -> [MenuEntry; 7] {
 
 /// The rows every menu of items ends with: the shelf, the paths, File Explorer, Properties, "More
 /// options" and the icon row.
-fn closing_rows(rows: &mut Vec<MenuEntry>, rename: bool) {
+fn closing_rows(rows: &mut Vec<MenuEntry>, rename: bool, folders: bool) {
     use MenuCommand as C;
+    rows.push(tags_submenu(Vec::new(), true));
+    rows.push(item(
+        lab("shelf", t!("menu.add_to_shelf")),
+        KEYED,
+        C::AddToShelf,
+    ));
+    if folders {
+        rows.push(super::folder_color_submenu(Vec::new()));
+    }
     rows.extend([
-        tags_submenu(Vec::new(), true),
-        item(lab("shelf", t!("menu.add_to_shelf")), KEYED, C::AddToShelf),
         item(lab("copy_path", t!("menu.copy_path")), None, C::CopyPath),
         item(
             lab("copy_rel", t!("menu.copy_relative_path")),
@@ -713,7 +720,7 @@ fn file(search: bool) -> Vec<MenuEntry> {
     }
     rows.push(open_with_submenu(&[]));
     rows.push(item(file_pin_label(false), None, C::TogglePin));
-    closing_rows(&mut rows, !search);
+    closing_rows(&mut rows, !search, search);
     rows
 }
 
@@ -765,7 +772,7 @@ fn folder() -> Vec<MenuEntry> {
             C::GoToLinkTarget,
         ),
     ]);
-    closing_rows(&mut rows, true);
+    closing_rows(&mut rows, true, true);
     rows
 }
 
@@ -801,7 +808,7 @@ fn several() -> Vec<MenuEntry> {
             C::OpenInNewWindow,
         ),
     ]);
-    closing_rows(&mut rows, true);
+    closing_rows(&mut rows, true, true);
     rows
 }
 
@@ -891,6 +898,7 @@ fn side() -> Vec<MenuEntry> {
             C::RevealInExplorer,
         ),
         item(t!("menu.paste"), None, C::PasteInto),
+        super::folder_color_submenu(Vec::new()),
         item(lab("copy_path", t!("menu.copy_path")), None, C::CopyPath),
         item(lab("props", t!("menu.properties")), KEYED, C::Properties),
         more_options(),

@@ -34,7 +34,7 @@ const KEPT: usize = 256;
 /// What an icon shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Picture {
-    Folder(FolderLayer),
+    Folder(FolderLayer, u8),
     /// A type of file, in its small or its large form.
     File {
         look: Look,
@@ -73,13 +73,20 @@ impl FolderLayer {
 }
 
 pub(crate) fn folder(layer: FolderLayer, side: Pixels) -> AnyElement {
-    picture(Picture::Folder(layer), side)
+    colored_folder(layer, side, crate::folder_colors::default_tone())
+}
+
+pub(crate) fn colored_folder(layer: FolderLayer, side: Pixels, tone: u8) -> AnyElement {
+    picture(
+        Picture::Folder(layer, crate::folder_colors::valid(tone)),
+        side,
+    )
 }
 
 impl Picture {
     fn svg(self) -> Option<String> {
         match self {
-            Self::Folder(layer) => Some(layer.svg()),
+            Self::Folder(layer, tone) => Some(crate::folder_colors::tint(layer.svg(), tone)),
             Self::File { look, small } => Some(crate::file_art::svg(&look, small)),
             Self::Place { icon, .. } => place_art::svg(icon, place_art::colors(icon)?),
         }
@@ -142,7 +149,10 @@ fn picture(picture: Picture, side: Pixels) -> AnyElement {
     });
     let shown = shown.size(side).flex_none();
     match picture {
-        Picture::File { .. } | Picture::Folder(_) => shown.into_any_element(),
+        Picture::File { .. } => shown.into_any_element(),
+        Picture::Folder(_, tone) => shown
+            .debug_selector(move || format!("folder-tone-{tone}"))
+            .into_any_element(),
         Picture::Place { icon, .. } => shown
             .debug_selector(move || format!("place-icon {icon:?}"))
             .into_any_element(),
@@ -200,6 +210,53 @@ mod glass_folders {
     }
 
     #[test]
+    fn folder_colors_keep_every_layer_aligned_and_distinct() {
+        let renderer = SvgRenderer::new(Arc::new(()));
+        let mut proof = RgbaImage::from_pixel(1152, 288, Rgba([244, 246, 250, 255]));
+        for (x, y, pixel) in proof.enumerate_pixels_mut() {
+            if y >= 144 {
+                *pixel = Rgba([21, 28 + (x / 100) as u8, 42, 255]);
+            }
+        }
+        for layer in [FolderLayer::Whole, FolderLayer::Back, FolderLayer::Pocket] {
+            for side in [16, 24, 48, 128, 256] {
+                let mut first = None;
+                let mut unique = std::collections::HashSet::new();
+                for tone in crate::folder_colors::TONES {
+                    let pic = Picture::Folder(layer, tone);
+                    if tone == 0 {
+                        assert_eq!(pic.svg().unwrap(), layer.svg());
+                    }
+                    let rendered = render(pic, side, &renderer).expect("a colored folder layer");
+                    let mut bytes = rendered.as_bytes(0).unwrap().to_vec();
+                    let alpha = bytes.iter().skip(3).step_by(4).copied().collect::<Vec<_>>();
+                    assert_eq!(
+                        &alpha,
+                        first.get_or_insert_with(|| alpha.clone()),
+                        "{layer:?}/{tone}/{side}"
+                    );
+                    if side == 128 && layer == FolderLayer::Whole {
+                        for px in bytes.as_chunks_mut::<4>().0 {
+                            px.swap(0, 2);
+                        }
+                        let tile = RgbaImage::from_raw(128, 128, bytes.clone()).unwrap();
+                        for y in [8, 152] {
+                            overlay(&mut proof, &tile, 8 + i64::from(tone) * 144, y);
+                        }
+                    }
+                    assert!(
+                        unique.insert(bytes),
+                        "duplicate folder {layer:?}/{tone}/{side}"
+                    );
+                }
+            }
+        }
+        if let Some(output) = std::env::var_os("ARKE_COLOR_SHEET") {
+            proof.save(output).unwrap();
+        }
+    }
+
+    #[test]
     fn glass_layers_keep_the_preview_inside_the_same_silhouette() {
         let renderer = SvgRenderer::new(Arc::new(()));
         let picture = |rgb: [u8; 3]| Thumbnail {
@@ -211,7 +268,7 @@ mod glass_folders {
         for side in [16_u32, 24, 36, 48, 96, 128, 256] {
             let layer = |key| {
                 let image =
-                    render(Picture::Folder(key), side as i32, &renderer).expect("folder layer");
+                    render(Picture::Folder(key, 0), side as i32, &renderer).expect("folder layer");
                 let mut bytes = image.as_bytes(0).unwrap().to_vec();
                 for px in bytes.as_chunks_mut::<4>().0 {
                     px.swap(0, 2);

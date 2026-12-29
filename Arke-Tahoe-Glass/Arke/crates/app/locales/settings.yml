@@ -3209,6 +3209,60 @@ settings.file_icons_desc:
   uk: Файли, папки та диски
   sk: Súbory, priečinky a jednotky
   cs: Soubory, složky a disky
+settings.folder_color:
+  en: Folder color
+  zh-TW: 資料夾顏色
+  zh-CN: 文件夹颜色
+  de: Ordnerfarbe
+  es: Color de las carpetas
+  pt-BR: Cor das pastas
+  ja: フォルダーの色
+  ru: Цвет папок
+  fr: Couleur des dossiers
+  ko: 폴더 색상
+  th: สีโฟลเดอร์
+  vi: Màu thư mục
+  it: Colore delle cartelle
+  pl: Kolor folderów
+  uk: Колір папок
+  sk: Farba priečinkov
+  cs: Barva složek
+settings.folder_color_desc:
+  en: Folders colored from the context menu keep their own color.
+  zh-TW: 用右鍵選單單獨設定的資料夾會保留自己的顏色。
+  zh-CN: 通过右键菜单单独设色的文件夹会保留自己的颜色。
+  de: Über das Kontextmenü eingefärbte Ordner behalten ihre eigene Farbe.
+  es: Las carpetas con un color asignado desde el menú contextual lo conservan.
+  pt-BR: As pastas com cor definida pelo menu de contexto mantêm sua própria cor.
+  ja: 右クリックで個別に設定したフォルダーの色は変わりません。
+  ru: Папки, окрашенные через контекстное меню, сохраняют свой цвет.
+  fr: Les dossiers personnalisés via le menu contextuel conservent leur couleur.
+  ko: 우클릭 메뉴에서 색상을 지정한 폴더는 해당 색상을 유지합니다.
+  th: โฟลเดอร์ที่กำหนดสีผ่านเมนูคลิกขวาจะยังคงใช้สีเดิม
+  vi: Thư mục được đặt màu riêng qua menu chuột phải sẽ giữ nguyên màu đó.
+  it: Le cartelle colorate dal menu contestuale mantengono il proprio colore.
+  pl: Foldery z kolorem wybranym w menu kontekstowym zachowają swój kolor.
+  uk: Папки, яким призначено колір через контекстне меню, зберігають свій колір.
+  sk: Priečinky s farbou nastavenou v kontextovej ponuke si ponechajú svoju farbu.
+  cs: Složky s barvou nastavenou v místní nabídce si ponechají svou barvu.
+settings.folder_follow_default:
+  en: Use default color
+  zh-TW: 跟隨預設顏色
+  zh-CN: 跟随默认颜色
+  de: Standardfarbe verwenden
+  es: Usar color predeterminado
+  pt-BR: Usar cor padrão
+  ja: 既定の色を使用
+  ru: Цвет по умолчанию
+  fr: Utiliser la couleur par défaut
+  ko: 기본 색상 사용
+  th: ใช้สีเริ่มต้น
+  vi: Dùng màu mặc định
+  it: Usa colore predefinito
+  pl: Użyj koloru domyślnego
+  uk: Типовий колір
+  sk: Použiť predvolenú farbu
+  cs: Použít výchozí barvu
 settings.file_icons_system:
   en: Windows
   zh-TW: Windows

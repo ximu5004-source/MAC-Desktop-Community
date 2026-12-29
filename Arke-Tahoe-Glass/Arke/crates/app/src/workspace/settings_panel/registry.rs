@@ -704,6 +704,17 @@ pub(super) static ROWS: &[Row] = &[
         &s.file_icons
     ))),
     Row::new(
+        (P::Appearance, G::Colors, 80),
+        "folder-color",
+        "settings.folder_color",
+        appearance::folder_color,
+    )
+    .words(&["folder color", "folder colour", "文件夹颜色", "資料夾顏色"])
+    .when(|p| p.s.file_icons == crate::settings::FileIcons::Arke)
+    .holds(plain!(folder_tone, |s| crate::folder_colors::name(
+        s.folder_tone
+    ))),
+    Row::new(
         (P::Appearance, G::Type, 10),
         "font",
         "settings.font",

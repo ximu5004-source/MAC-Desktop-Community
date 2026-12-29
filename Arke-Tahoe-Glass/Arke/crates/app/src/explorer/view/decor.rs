@@ -24,7 +24,6 @@ use std::sync::Arc;
 
 use arke_core::Entry;
 use arke_core::entry::CloudStatus;
-use arke_core::filetype::FileKind;
 use arke_core::index_query::{Clock, Query};
 use arke_core::name_words::NameWords;
 use arke_core::tags::Tag;
@@ -43,8 +42,8 @@ use super::super::program_marks::ProgramMark;
 use super::super::tagging::ItemTags;
 use super::super::version_marks::Statuses;
 use super::cells::{
-    entry_icon, file_icon, folder_with_pictures, kind_icon, known_folder_icon, known_glyph,
-    lists_shares, own_visual, with_app_badge,
+    entry_icon, file_icon, folder_with_pictures, known_folder_icon, known_glyph, lists_shares,
+    own_visual, with_app_badge,
 };
 use super::name_text::NameText;
 use crate::assets::Icon;
@@ -60,6 +59,7 @@ const FADED: f32 = 0.5;
 pub(in crate::explorer) struct Marks {
     /// The folder is a server, and its items are its shares.
     pub(in crate::explorer) shares: bool,
+    pub(in crate::explorer) color_root: Option<std::path::PathBuf>,
     /// Their thumbnails and own icons, once loaded.
     pub(in crate::explorer) images: Vec<Option<ItemPicture>>,
     /// The icons of the apps that open them ([`Explorer::badges_for`]); none where the icons are
@@ -147,6 +147,7 @@ pub(in crate::explorer) struct Decoration {
     /// The bytes of `name` that have the words searched for.
     found: Vec<Range<usize>>,
     icon: ItemIcon,
+    tone: Option<u8>,
     /// A symlink or junction, which gets Explorer's shortcut arrow.
     link: bool,
     /// A `.lnk`, whose icon has the arrow already, but not its target's thumbnail when it shows that
@@ -180,6 +181,7 @@ impl Explorer {
         let here = self.current_path();
         Marks {
             shares: lists_shares(here),
+            color_root: here.and_then(crate::folder_colors::listing_root),
             images,
             apps,
             targets: self.link_targets(here, entries, items.clone(), cx),
@@ -242,6 +244,7 @@ impl Explorer {
         // whole PC has no root: no hit of theirs was scanned.
         let here = self.current_path() == Some(root);
         Marks {
+            color_root: crate::folder_colors::listing_root(root),
             images: self.hit_icons(root, hits, cx),
             targets: self.link_targets(Some(root), hits, 0..hits.len(), cx),
             known: self.known_folders(Some(root), hits, 0..hits.len(), cx),
@@ -350,6 +353,11 @@ impl Explorer {
             name,
             found,
             icon,
+            tone: marks
+                .color_root
+                .as_ref()
+                .filter(|_| entry.is_dir_like() && !marks.shares)
+                .and_then(|dir| crate::folder_colors::override_for(&dir.join(&*entry.name))),
             link: entry.is_link(),
             shortcut: entry.extension() == "lnk",
             app: marks.apps.get(k).cloned().flatten(),
@@ -533,13 +541,20 @@ impl Decoration {
         self.drew_icon(icon, arrow);
         // How wide it is drawn, for the arrow in its corner.
         let side = match &self.icon {
-            ItemIcon::OwnIcon(_) => image,
+            ItemIcon::OwnIcon(_) if self.tone.is_none() => image,
             _ => icon,
         };
         let visual = match &self.icon {
             ItemIcon::Share => crate::assets::tinted(Icon::NetDrive, icon, theme::text_muted()),
-            ItemIcon::Pictures(pictures) => folder_with_pictures(Arc::clone(pictures), icon),
-            ItemIcon::Known(kind) => known_visual(entry, *kind, icon),
+            ItemIcon::Pictures(pictures) => folder_with_pictures(
+                Arc::clone(pictures),
+                icon,
+                self.tone.unwrap_or_else(crate::folder_colors::default_tone),
+            ),
+            ItemIcon::Known(kind) => known_visual(entry, *kind, icon, self.tone),
+            _ if let Some(tone) = self.tone => {
+                crate::file_icons::colored_folder(crate::file_icons::FolderLayer::Whole, icon, tone)
+            }
             ItemIcon::Own(own) => own_visual(Arc::clone(own), image, icon, scale),
             ItemIcon::OwnIcon(own) => file_icon(Arc::clone(own), image),
             ItemIcon::Target(target) => entry_icon(target, icon),
@@ -688,11 +703,12 @@ pub(super) fn version_words(status: VcsStatus) -> Cow<'static, str> {
 }
 
 /// A known folder's icon (#915); the plain folder's for one without an icon of its own.
-fn known_visual(entry: &Entry, kind: KnownFolder, icon: Pixels) -> AnyElement {
+fn known_visual(entry: &Entry, kind: KnownFolder, icon: Pixels, tone: Option<u8>) -> AnyElement {
     let name = Arc::clone(&entry.name);
     let own = move || {
-        known_folder_icon(kind, icon).map_or_else(
-            || kind_icon(FileKind::Folder, icon),
+        let tone = tone.unwrap_or_else(crate::folder_colors::default_tone);
+        known_folder_icon(kind, icon, tone).map_or_else(
+            || crate::file_icons::colored_folder(crate::file_icons::FolderLayer::Whole, icon, tone),
             |known| {
                 known
                     .debug_selector(move || format!("known-icon:{name}:{kind:?}"))
@@ -700,7 +716,11 @@ fn known_visual(entry: &Entry, kind: KnownFolder, icon: Pixels) -> AnyElement {
             },
         )
     };
-    crate::system_look::icon(|| SystemIcon::Known(kind), icon, own)
+    if tone.is_some() {
+        own()
+    } else {
+        crate::system_look::icon(|| SystemIcon::Known(kind), icon, own)
+    }
 }
 
 /// Tests: the marks the views drew of each item, noted where each is drawn, so a view that leaves

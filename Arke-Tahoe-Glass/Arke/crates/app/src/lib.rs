@@ -105,6 +105,7 @@ mod explorer;
 mod external;
 mod file_icons;
 mod finish_first;
+mod folder_colors;
 mod folder_icon;
 mod folder_views;
 mod follow_settings;

@@ -492,3 +492,31 @@ fn the_drag_default_setting_is_found(cx: &mut TestAppContext) {
         "File operations, with the row lit"
     );
 }
+
+#[gpui::test]
+fn folder_colors_are_searchable_and_work_with_mouse_and_keyboard(cx: &mut TestAppContext) {
+    let (_ws, cx) = settings_window(cx);
+    let hits = search(cx, "folder color");
+    assert!(
+        hits.iter()
+            .any(|(_, title)| title == &*t!("settings.folder_color")),
+        "{hits:?}"
+    );
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    for tone in crate::folder_colors::TONES {
+        let selector: &'static str = format!("folder-color-{tone}").leak();
+        click_drawn(cx, selector);
+        assert_eq!(settings(cx).folder_tone, tone);
+        assert_eq!(crate::folder_colors::default_tone(), tone);
+    }
+    cx.simulate_keystrokes("right");
+    settle(cx);
+    assert_eq!(settings(cx).folder_tone, 0, "wrap to blue");
+    cx.simulate_keystrokes("end left");
+    settle(cx);
+    assert_eq!(settings(cx).folder_tone, 6, "green");
+    cx.simulate_keystrokes("home");
+    settle(cx);
+    assert_eq!(settings(cx).folder_tone, 0);
+}

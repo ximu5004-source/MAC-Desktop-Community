@@ -82,6 +82,27 @@ pub(crate) fn assign_access(rows: &[(Option<&'static str>, &str)]) -> Vec<Option
         .collect()
 }
 
+/// A contextual row shared by several kinds of menu cannot assume any one letter
+/// is free. Prefer a letter in its label and never take an existing command's key.
+pub(super) fn available_key(entries: &[MenuEntry], label: &str) -> Option<Access> {
+    let after = writes_key_after(&rust_i18n::locale());
+    let mut candidates = label
+        .chars()
+        .filter(char::is_ascii_alphabetic)
+        .chain(['f', 'l', 'r'])
+        .chain('a'..='z');
+    let key = candidates.find(|&key| {
+        let used = |a: Option<Access>| a.is_some_and(|a| a.matches(key));
+        !entries.iter().any(|row| match row {
+            MenuEntry::Item(item) => used(item.access),
+            MenuEntry::Submenu { access, .. } => used(*access),
+            MenuEntry::Actions(actions) => actions.iter().any(|item| used(item.access)),
+            MenuEntry::Separator => false,
+        })
+    })?;
+    Some(derive_access(key, label, None, after))
+}
+
 /// Whether access keys are drawn underlined, by the Windows rule: not in a menu opened with the
 /// mouse, until a key is pressed in it; from the start in one opened from the keyboard, or when
 /// Windows is set to always underline them.

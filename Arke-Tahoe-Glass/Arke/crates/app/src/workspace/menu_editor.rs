@@ -3029,7 +3029,7 @@ mod tests {
             (
                 K::Folder,
                 "open new_tab - new_folder new search_folder - archive move_new_folder - panes \
-                 - new_window open_split paste_into target pin search_network terminal tags shelf cloud \
+                 - new_window open_split paste_into target pin search_network terminal tags shelf folder_color cloud \
                  copy_path relative_path reveal properties - more_options",
             ),
             (
@@ -3040,7 +3040,7 @@ mod tests {
                 K::Side,
                 "new_tab - new_window open_split paste_into pin move_place move_group \
                  rename_place hide_place disconnect eject format cleanup search_network forget secure terminal \
-                 copy_path reveal properties - more_options - remove_recent",
+                 folder_color copy_path reveal properties - more_options - remove_recent",
             ),
         ]
     };
@@ -3073,14 +3073,14 @@ mod tests {
             (
                 K::Search,
                 "open open_as_folder - extract - set_background - import_settings - pin - panes \
-                 - target open_with tags shelf cloud \
+                 - target open_with tags shelf folder_color cloud \
                  copy_path relative_path reveal properties - more_options",
             ),
             (
                 K::Side,
                 "new_tab - pin move_place move_group rename_place hide_place disconnect eject format \
                  cleanup search_network forget secure terminal - new_window open_split \
-                 paste_into copy_path reveal properties - more_options - remove_recent",
+                 paste_into folder_color copy_path reveal properties - more_options - remove_recent",
             ),
         ]
     };
@@ -3098,13 +3098,13 @@ mod tests {
             (
                 K::Folder,
                 "open new_tab - new_folder new search_folder - archive move_new_folder - panes \
-                 - new_window open_split paste_into target tags shelf cloud copy_path \
+                 - new_window open_split paste_into target tags shelf folder_color cloud copy_path \
                  relative_path reveal terminal - pin search_network properties - more_options",
             ),
             (
                 K::Several,
                 "open new_tab - extract - archive move_new_folder - panes \
-                 - new_window tags shelf cloud copy_path relative_path reveal - properties \
+                 - new_window tags shelf folder_color cloud copy_path relative_path reveal - properties \
                  - more_options",
             ),
             (
@@ -3120,12 +3120,12 @@ mod tests {
             (
                 K::Search,
                 "open open_as_folder - extract - set_background - import_settings - panes \
-                 - target open_with tags shelf cloud copy_path relative_path reveal \
+                 - target open_with tags shelf folder_color cloud copy_path relative_path reveal \
                  - pin properties - more_options",
             ),
             (
                 K::Side,
-                "new_tab - new_window open_split paste_into copy_path reveal terminal \
+                "new_tab - new_window open_split paste_into folder_color copy_path reveal terminal \
                  - pin move_place move_group rename_place hide_place disconnect eject format cleanup \
                  search_network forget secure properties - more_options - remove_recent",
             ),
@@ -3147,7 +3147,7 @@ mod tests {
                 K::Folder,
                 "open new_tab new_window open_split - new_folder new search_folder - archive \
                  move_new_folder - panes - pin - search_network - terminal reveal paste_into \
-                 target tags shelf cloud copy_path relative_path properties more_options",
+                 target tags shelf folder_color cloud copy_path relative_path properties more_options",
             ),
             (
                 K::Background,
@@ -3157,7 +3157,7 @@ mod tests {
             (
                 K::Several,
                 "open new_tab new_window - extract - archive move_new_folder - panes \
-                 - reveal tags shelf cloud copy_path relative_path properties more_options",
+                 - reveal tags shelf folder_color cloud copy_path relative_path properties more_options",
             ),
             (
                 K::Archive,
@@ -3172,7 +3172,7 @@ mod tests {
             (
                 K::Search,
                 "open open_as_folder - extract - set_background - import_settings - panes - pin \
-                 - reveal target open_with tags shelf cloud \
+                 - reveal target open_with tags shelf folder_color cloud \
                  copy_path relative_path properties more_options",
             ),
         ]

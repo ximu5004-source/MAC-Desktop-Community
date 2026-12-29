@@ -329,6 +329,7 @@ impl Explorer {
             add_cloud_items(&mut entries, kept);
         }
         let tags = add_tags_row(&mut entries, &targets, cx);
+        super::add_folder_colors(&mut entries, &targets, cx);
         add_custom_rows(&mut entries, self.custom_rows(&targets, cx), KEYED);
         let entries = as_set(entries, extended, None, cx);
         let place = targets

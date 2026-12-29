@@ -238,6 +238,7 @@ pub(crate) const MENU_PREFS: &[MenuPref] = &[
     entry("open_with", Icon::OpenWith, &["menu.open_with_menu"]),
     entry("tags", Icon::Tag, &["tag.list"]),
     entry("shelf", Icon::Shelf, &["menu.add_to_shelf"]),
+    entry("folder_color", Icon::Accent, &["settings.folder_color"]),
     entry(
         "cloud",
         Icon::Cloud,

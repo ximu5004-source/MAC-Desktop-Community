@@ -2146,6 +2146,15 @@ pub(super) fn loading_skeleton(since: std::time::Instant) -> AnyElement {
 
 /// The previewed file's type icon, by what its content was found to be where its name doesn't say.
 pub(super) fn preview_icon(preview: &Preview, size: gpui::Pixels) -> AnyElement {
+    if preview.entry.is_dir_like()
+        && let Some(tone) = crate::folder_colors::override_for(&preview.path)
+    {
+        return crate::file_icons::colored_folder(
+            crate::file_icons::FolderLayer::Whole,
+            size,
+            tone,
+        );
+    }
     typed_icon(
         known_kind(&preview.path, &preview.entry),
         preview.entry.extension(),
