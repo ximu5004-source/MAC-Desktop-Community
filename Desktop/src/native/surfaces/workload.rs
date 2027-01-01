@@ -139,6 +139,9 @@ unsafe extern "system" fn measure(
                 _ => batch.edit,
             } as isize);
         }
+        // The fixture hosts an editor in a STATIC frame. Delegate title-bar
+        // hit testing to Windows, like an ordinary overlapped application.
+        WM_NCHITTEST if edit == 0 => return unsafe { DefWindowProcW(h, msg, w, l) },
         WM_PAINT if edit == 0 => counters[0] += 1,
         WM_SIZE if edit == 0 => counters[1] += 1,
         WM_WINDOWPOSCHANGED if edit == 0 => counters[2] += 1,

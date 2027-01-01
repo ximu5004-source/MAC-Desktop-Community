@@ -16,6 +16,10 @@ fn each_display_observes_only_its_own_dock_and_shared_rows() {
         assert_eq!(accepts(Redraw::Menu), [false, true, false, false]);
         assert_eq!(accepts(Redraw::Island), [false, false, false, true]);
         assert_eq!(
+            accepts(Redraw::IslandVisibility),
+            [false, false, false, true]
+        );
+        assert_eq!(
             accepts(Redraw::Strip(1)),
             [false, monitor == 1, false, false]
         );

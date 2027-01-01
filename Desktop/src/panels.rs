@@ -87,6 +87,8 @@ impl Render for DragPin {
             .child(self.0.clone())
     }
 }
+pub(crate) type MenuRegions = std::rc::Rc<std::cell::RefCell<Vec<[f32; 4]>>>;
+
 impl Desktop {
     pub fn lights(&self, w: &Window, cx: &Context<Self>) -> Div {
         let active = w.is_window_active();
@@ -215,6 +217,7 @@ impl Desktop {
             1.,
             if self.panel == Panel::Island { 0. } else { 1. },
             None,
+            None,
             cx,
         )
     }
@@ -224,11 +227,12 @@ impl Desktop {
         sides: f32,
         cap: f32,
         message: Option<native::MessageFrame>,
+        controls: Option<MenuRegions>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let mut root = div().absolute().left_0().right_0().top_0().h(px(33.));
         if sides > 0. {
-            root = root.child(self.menu_controls(sides, cx));
+            root = root.child(self.menu_controls(sides, controls, cx));
         }
         if cap > 0. {
             root = root.child(
@@ -245,7 +249,12 @@ impl Desktop {
         root.into_any_element()
     }
 
-    fn menu_controls(&mut self, opacity: f32, cx: &Context<Self>) -> AnyElement {
+    fn menu_controls(
+        &mut self,
+        opacity: f32,
+        controls: Option<MenuRegions>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let mut bar = div()
             .absolute()
             .left_0()
@@ -509,6 +518,23 @@ impl Desktop {
             }
         }
         bar.children(self.lyric_pill(tray_slots, cx))
+            .when_some(controls, |bar, controls| {
+                bar.on_children_prepainted(move |buttons, _, _| {
+                    // Logo, separator, active app, flexible spacer, tray and lyric pill.
+                    let mut areas = controls.borrow_mut();
+                    areas.clear();
+                    for (index, bounds) in buttons.iter().enumerate() {
+                        if index != 3 && index != 1 {
+                            areas.push([
+                                bounds.left().into(),
+                                bounds.top().into(),
+                                bounds.right().into(),
+                                bounds.bottom().into(),
+                            ]);
+                        }
+                    }
+                })
+            })
             .into_any_element()
     }
     // Read the final hit box, including DPI, any divider and the per-display

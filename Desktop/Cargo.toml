@@ -30,7 +30,7 @@ unicode-segmentation.workspace = true
 resvg.workspace = true
 raw-window-handle = "0.6"
 image.workspace = true
-windows = { workspace = true, features = ["Data_Pdf", "Storage"] }
+windows = { workspace = true, features = ["Data_Pdf", "Storage", "Win32_System_Memory"] }
 
 [dev-dependencies]
 tempfile.workspace = true

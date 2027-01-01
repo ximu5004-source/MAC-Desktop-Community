@@ -19,9 +19,16 @@ pub(in crate::native) struct Mask {
 }
 
 impl Mask {
-    pub(super) fn bar(width: f32, height: f32, scale: f32) -> Self {
+    pub(super) fn bar(buttons: &[[f32; 4]], width: f32, height: f32, scale: f32) -> Self {
+        // A transparent HWND still consumes clicks across processes.
         let mut mask = Self::default();
-        mask.push([0., 0., width, height], 0., scale);
+        for &[l, t, r, b] in buttons {
+            mask.push(
+                [l.max(0.), t.max(0.), r.min(width), b.min(height)],
+                0.,
+                scale,
+            );
+        }
         mask
     }
 
@@ -306,6 +313,19 @@ mod tests {
                     y: y + origin.y,
                 })
             };
+            let bar = Mask::bar(
+                &[[12., 3., 134., 29.], [740., 3., 796., 29.]],
+                960.,
+                33.,
+                1.,
+            );
+            assert!(bar.apply(dock));
+            stress::pump();
+            assert_eq!(hit(60, 14), dock);
+            assert_eq!(hit(380, 14), app);
+            assert!(Mask::default().apply(dock));
+            stress::pump();
+            assert_eq!(hit(760, 14), app);
             let mut samples = vec![];
             for frame in 0..512 {
                 let x = 260 + (frame % 200);
@@ -338,6 +358,35 @@ mod tests {
             DestroyWindow(dock).unwrap();
             DestroyWindow(app).unwrap();
         });
+    }
+
+    #[test]
+    fn transparent_menu_gaps_are_not_native_mouse_targets() {
+        for scale in [1., 1.25, 1.5, 2.] {
+            let r = Mask::bar(
+                &[[13., 3., 125., 29.], [710., 3., 787., 29.]],
+                800.,
+                33.,
+                scale,
+            )
+            .build(0, 0)
+            .unwrap();
+            unsafe {
+                for (x, y, hit) in [
+                    (15., 14., true),
+                    (749., 11., true),
+                    (375., 14., false),
+                    (749., 1., false),
+                    (796., 17., false),
+                ] {
+                    assert_eq!(
+                        PtInRegion(r, (x * scale) as i32, (y * scale) as i32).as_bool(),
+                        hit
+                    );
+                }
+                DeleteObject(r.into()).unwrap();
+            }
+        }
     }
 
     #[test]

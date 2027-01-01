@@ -622,7 +622,7 @@ impl Desktop {
                         let fallback = d.events.is_none() || !geometry.reliable();
                         let task_event = !sliding && (native::take_task_change() || ticks == 1
                             || (fallback && ticks.is_multiple_of(16)));
-                        let moved = !sliding && geometry.take(&d.tasks) != 0;
+                        let (geometry_count, edge) = if sliding { (0,false) } else { geometry.batch(&d.tasks,&d.monitors) };
                         if task_event || display_event {
                             d.refresh_tasks(cx);
                             d.update_widget_focus(shell::application_in_front(d.main_handle, d.preview), cx);
@@ -632,7 +632,7 @@ impl Desktop {
                         }
                         // A single trailing check catches transitions completed after the
                         // event. No task enumeration or fullscreen scan on idle ticks.
-                        d.check_modes(false, moved, cx);
+                        d.check_modes(edge, geometry_count != 0, cx);
                         if !d.island_messages.is_empty() {
                             d.prune_island_messages(now, cx);
                         }
@@ -658,6 +658,7 @@ impl Desktop {
                             d.refresh_feedback(cx);
                         }
                         d.check_island_hover(cx);
+                        d.refresh_clipboard_tab(cx);
                         if ticks.is_multiple_of(5) {
                             if (d.layout.focus.enabled || d.layout.focus.until.is_some())
                                 && d.layout.focus_tick(focus::Sample::now()) {
@@ -1018,6 +1019,7 @@ impl Desktop {
         }
         self.widgets.gallery_source = None;
         self.panel = panel;
+        self.refresh_clipboard_tab(cx);
         self.launch_page = 0;
         self.selected = 0;
         self.input_error = None;

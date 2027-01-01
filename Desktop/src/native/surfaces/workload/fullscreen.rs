@@ -134,8 +134,10 @@ fn check_bars(cx: &mut AsyncApp, full: isize, hidden_menu: isize, hidden_dock: i
                     if fullscreen || s.screen.handle == hidden_menu {
                         assert_eq!(kind, NULLREGION, "hidden menu still intercepts input");
                     } else {
-                        assert_eq!(bounds.left, 0);
-                        assert!((bounds.right - s.screen.width).abs() <= 1);
+                        let margin = (20. * s.screen.scale()).ceil() as i32;
+                        assert!((0..=margin).contains(&bounds.left));
+                        assert!((0..=margin).contains(&(s.screen.width - bounds.right)));
+                        assert!(bounds.right > bounds.left);
                     }
                 }
                 Role::Island => {
@@ -145,9 +147,16 @@ fn check_bars(cx: &mut AsyncApp, full: isize, hidden_menu: isize, hidden_dock: i
                     assert_ne!(kind, RGN_ERROR);
                     let d = s.state.read(cx);
                     if fullscreen
+                        || native::fullscreen::menu_mode(s.screen.handle).clears_strip()
                         || (s.screen.handle == hidden_menu && d.layout.hide_island_with_menu)
                     {
                         assert_eq!(kind, NULLREGION, "hidden island still intercepts input");
+                        let center = POINT {
+                            x: s.screen.left + s.screen.width / 2,
+                            y: s.screen.top + (16. * s.screen.scale()) as i32,
+                        };
+                        let hit = unsafe { GetAncestor(WindowFromPoint(center), GA_ROOT) };
+                        assert_ne!(hit, h, "hidden island owns the clock position");
                     } else {
                         let mut outer = RECT::default();
                         unsafe { GetWindowRect(h, &mut outer).unwrap() };
@@ -349,6 +358,12 @@ fn queue_edge(cx: &mut AsyncApp, id: isize) {
 }
 
 pub(super) async fn run(handle: WindowHandle<Desktop>, frame: isize, cx: &mut AsyncApp) {
+    #[cfg(feature = "visual-tests")]
+    if std::env::var_os("MAC_DESKTOP_ISLAND_GALLERY").is_some() {
+        crate::island::behavior_tests::gallery(handle, cx).await;
+        return;
+    }
+
     stress::assert_worker_desktop();
     let timer = cx.background_executor().clone();
     let wait = |ms| timer.timer(Duration::from_millis(ms));
@@ -379,6 +394,56 @@ pub(super) async fn run(handle: WindowHandle<Desktop>, frame: isize, cx: &mut As
             1
         )
     };
+    // Move a real window owned by the fixture process through the strip.
+    // Ask Windows which HWND and non-client control would receive each click.
+    let editor = HWND(frame as _);
+    for screen in display::screens() {
+        let id = screen.handle;
+        let right = screen.left + screen.width;
+        let width = 800.min(screen.width);
+        set(0, false);
+        unsafe {
+            SetWindowPos(
+                editor,
+                None,
+                right - width,
+                screen.top,
+                width,
+                460,
+                SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+            )
+            .unwrap();
+        }
+        wait(850).await;
+        assert!(!unsafe { IsZoomed(editor) }.as_bool());
+        check_bars(cx, 0, id, 0);
+        let mut targets = std::collections::BTreeSet::new();
+        let mut outer = RECT::default();
+        unsafe { GetWindowRect(editor, &mut outer).unwrap() };
+        let mut hits = std::collections::BTreeSet::new();
+        let y = outer.top + (20. * screen.scale()) as i32;
+        for gap in (10..170).step_by(4) {
+            let x = outer.right - (gap as f32 * screen.scale()) as i32;
+            let coord = (x as u16 as u32) | ((y as u16 as u32) << 16);
+            let code =
+                editor_message(editor, WM_NCHITTEST, WPARAM(0), LPARAM(coord as isize)) as u32;
+            hits.insert(code);
+            if [HTCLOSE, HTMAXBUTTON, HTMINBUTTON].contains(&code) {
+                let hit = unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) };
+                assert_eq!(hit, editor, "caption hit {code} covered at {x},{y}");
+                targets.insert(code);
+            }
+        }
+        assert_eq!(
+            targets.len(),
+            3,
+            "expected all three window buttons: {targets:?} frame={outer:?}, codes={hits:?}"
+        );
+        set(0, false);
+        wait(850).await;
+        bars(cx, 0);
+        println!("caption overlap: minimize / maximize / close unobstructed and restored");
+    }
     handle
         .update(cx, |d, _, cx| {
             d.select_page(crate::Page::Desktop, cx);
@@ -391,7 +456,7 @@ pub(super) async fn run(handle: WindowHandle<Desktop>, frame: isize, cx: &mut As
         set(id, true);
         wait(900).await;
         check_bars(cx, 0, id, 0);
-        for hide in [true, false] {
+        for (step, hide) in [true, false, true, false].into_iter().enumerate() {
             let button = crate::controls::ISLAND_VISIBLE_BUTTON
                 .get()
                 .expect("island switch");
@@ -401,12 +466,33 @@ pub(super) async fn run(handle: WindowHandle<Desktop>, frame: isize, cx: &mut As
                 gpui::MouseButton::Left,
                 cx,
             );
+            // The setting takes effect even when GPUI cannot submit another
+            // frame. Check the real HWND before yielding to the renderer.
+            if hide {
+                assert!(
+                    handle
+                        .update(cx, |d, _, _| d.layout.hide_island_with_menu)
+                        .unwrap()
+                );
+                check_bars(cx, 0, id, 0);
+            }
             wait(500).await;
             let saved: Layout = serde_json::from_slice(&fs::read(config()).unwrap()).unwrap();
             assert_eq!(saved.hide_island_with_menu, hide);
             check_bars(cx, 0, id, 0);
+            if step == 0 {
+                // With the preference off, exercise the ordinary animated path too.
+                set(0, false);
+                wait(850).await;
+                bars(cx, 0);
+                set(id, true);
+                wait(900).await;
+                check_bars(cx, 0, id, 0);
+            }
         }
-        println!("island display={i} opt_out=true restored=true width_matches=true");
+        println!(
+            "island display={i} opt_out=true restored=true width_matches=true immediate_hits=2"
+        );
         for keep in [true, false] {
             let button = crate::controls::MAXIMIZED_MENU_BUTTON
                 .get()

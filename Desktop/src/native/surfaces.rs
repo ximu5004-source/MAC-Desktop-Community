@@ -304,7 +304,8 @@ impl Role {
     fn accepts(self, monitor: isize, request: Redraw) -> bool {
         match (self, request) {
             (Self::Board, Redraw::Board(target)) => target == monitor,
-            (Self::Menu, Redraw::Menu) | (Self::Island, Redraw::Island) => true,
+            (Self::Menu, Redraw::Menu)
+            | (Self::Island, Redraw::Island | Redraw::IslandVisibility) => true,
             (Self::Menu | Self::Island, Redraw::Chrome(id)) | (Self::Menu, Redraw::Strip(id)) => {
                 id == monitor
             }
@@ -427,6 +428,10 @@ pub(super) fn create(model: &Entity<Desktop>, cx: &mut App) -> bool {
                             area,
                             screen.scale(),
                         );
+                        // Start with no hit target until the first layout measures the controls.
+                        if matches!(role, Role::Menu | Role::Island) && !Mask::default().apply(h) {
+                            diagnostics::error("menu.clip", "initial_region_failed");
+                        }
                         if role == Role::Menu
                             && SetWindowSubclass(h, Some(menu_proc), 3, screen.handle as usize)
                                 .as_bool()
@@ -444,6 +449,9 @@ pub(super) fn create(model: &Entity<Desktop>, cx: &mut App) -> bool {
                     cx.observe(&state, |_, _, cx| cx.notify()).detach();
                     cx.subscribe(&state, |s: &mut Surface, _, change: &Redraw, cx| {
                         if s.role.accepts(s.screen.handle, *change) {
+                            if matches!(s.role, Role::Menu | Role::Island) {
+                                s.sync_visibility(*change, cx);
+                            }
                             cx.notify();
                         }
                     })

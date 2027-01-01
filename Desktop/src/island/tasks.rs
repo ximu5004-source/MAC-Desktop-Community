@@ -33,6 +33,26 @@ fn ordered(data: &[Value]) -> Vec<(usize, &Value)> {
     rows
 }
 
+// Widget tasks created before dates were supported stay on today's list
+// until they are completed. A dated reminder belongs to its own day.
+fn today_titles(data: &Value, today: NaiveDate) -> Vec<&str> {
+    items(data)
+        .iter()
+        .filter(|task| task["done"] != true)
+        .filter(|task| {
+            ["dueDate", "date", "due"]
+                .into_iter()
+                .find_map(|key| task[key].as_str()?.get(..10)?.parse::<NaiveDate>().ok())
+                .is_none_or(|date| date == today)
+        })
+        .filter_map(|task| {
+            task["text"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .collect()
+}
 fn set_done(data: &mut Value, index: usize, done: bool) -> bool {
     let Some(task) = data["items"].get_mut(index).filter(|t| t.is_object()) else {
         return false;
@@ -42,6 +62,9 @@ fn set_done(data: &mut Value, index: usize, done: bool) -> bool {
 }
 
 impl Desktop {
+    pub(super) fn today_titles(&self, today: NaiveDate) -> Vec<&str> {
+        today_titles(&self.layout.organizer.widgets, today)
+    }
     pub(super) fn pending_tasks(&self) -> usize {
         items(&self.layout.organizer.widgets)
             .iter()
@@ -257,6 +280,18 @@ impl Desktop {
 mod tests {
     use super::{Value, count_label, items, ordered, set_done, widgets};
     use serde_json::json;
+    #[test]
+    fn today_badge_skips_completed_and_other_dates_but_preserves_legacy_tasks() {
+        let tasks = json!({"items":[{"text":"已完成","done":true},{"text":"收件箱"},{"text":"今天","date":"2026-12-30"},{"text":"之后","dueDate":"2027-01-01T12:00:00"}]});
+        assert_eq!(
+            super::today_titles(&tasks, "2026-12-30".parse().unwrap()),
+            ["收件箱", "今天"]
+        );
+        assert_eq!(
+            super::today_titles(&tasks, "2027-01-01".parse().unwrap()),
+            ["收件箱", "之后"]
+        );
+    }
     #[test]
     fn island_and_widget_share_order_and_toggle_the_same_item() {
         let mut data = json!({"items":[{"text":"一样","done":true},{"text":"一样","done":false}],"clock":true});

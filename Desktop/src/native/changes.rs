@@ -56,15 +56,22 @@ impl Geometry {
     pub(crate) fn reliable(&self) -> bool {
         self.hooks.len() == 3
     }
+    #[cfg(test)]
     pub(crate) fn take(&mut self, tasks: &[shell::Task]) -> usize {
-        if DIRTY.with_borrow(HashSet::is_empty) {
-            return 0;
-        }
-        let foreground = shell::foreground_handle();
-        self.changes_for(|raw| raw == foreground || tasks.iter().any(|t| t.handle == raw))
+        self.batch(tasks, &[]).0
     }
 
-    fn changes_for(&mut self, tracked: impl Fn(isize) -> bool) -> usize {
+    pub(crate) fn batch(
+        &mut self,
+        tasks: &[shell::Task],
+        monitors: &[display::Monitor],
+    ) -> (usize, bool) {
+        if DIRTY.with_borrow(HashSet::is_empty) {
+            return (0, false);
+        }
+        let foreground = shell::foreground_handle();
+        let tracked = |raw| raw == foreground || tasks.iter().any(|t| t.handle == raw);
+        let mut edge = false;
         // Use the same candidate set as fullscreen::inspect. IME indicators and
         // caret popups can move on every keystroke without moving the editor.
         // Query each candidate once per batch, never from its event callback.
@@ -92,7 +99,15 @@ impl Geometry {
                 // A custom F11 frame can change only its client area.
                 (window.rcWindow, window.rcClient, window.dwStyle.0 & state.0)
             };
-            changes += usize::from(self.bounds.insert(raw, stamp) != Some(stamp));
+            let prior = self.bounds.insert(raw, stamp);
+            if prior != Some(stamp) {
+                changes += 1;
+                if let Some((before, _, _)) = prior {
+                    edge |= monitors
+                        .iter()
+                        .any(|m| fullscreen::crossed_menu_edge(before, stamp.0, m.screen));
+                }
+            }
         }
         // Retain notifications that arrived re-entrantly during a Win32 call.
         DIRTY.with_borrow_mut(|pending| {
@@ -101,7 +116,7 @@ impl Geometry {
             }
         });
         self.changed_bounds = self.changed_bounds.saturating_add(changes as u32);
-        changes
+        (changes, edge)
     }
 
     pub(crate) fn take_counts(&mut self) -> (u32, u32) {

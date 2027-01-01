@@ -102,6 +102,7 @@ pub struct State {
     tab: usize,
     song: Option<Song>,
     pending: bool,
+    queued_action: Option<usize>,
     refresh: u8,
     preset: usize,
     paused: Option<Duration>,
@@ -198,6 +199,7 @@ impl State {
     pub fn dismiss(&mut self) {
         self.history.confirm = false;
         self.history.visible = false;
+        self.history.generation = self.history.generation.wrapping_add(1);
         self.confirm_clear = false;
         self.opening = None;
         self.outside = None;
@@ -246,6 +248,7 @@ impl State {
         self.choosing = false;
         self.history.confirm = false;
         self.history.visible = false;
+        self.history.generation = self.history.generation.wrapping_add(1);
         self.confirm_clear = false;
         if index == 3 {
             self.sample = cpu_sample();
@@ -510,6 +513,10 @@ impl Desktop {
     }
     fn update_song(&mut self, action: Option<usize>, cx: &mut Context<Self>) {
         if self.island.pending {
+            // A background playback-status read must not eat a user click.
+            if action.is_some() && self.island.queued_action.is_none() {
+                self.island.queued_action = action;
+            }
             return;
         }
         self.island.pending = true;
@@ -554,8 +561,11 @@ impl Desktop {
                         d.load_cover(cx);
                     }
                     d.refresh_media(cx);
-                } else if line_changed {
+                } else if line_changed || action.is_some() {
                     d.refresh_media(cx);
+                }
+                if let Some(next) = d.island.queued_action.take() {
+                    d.update_song(Some(next), cx);
                 }
             });
         })
@@ -997,7 +1007,7 @@ impl Desktop {
         self.input
             .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
         if i == 4 {
-            self.read_clip(cx)
+            self.read_clip(self.island.history.failed, cx)
         }
         if i == 3 {
             self.sample_charts(cx)
@@ -1006,13 +1016,61 @@ impl Desktop {
     }
     pub(crate) fn clear_island_history(&mut self) {
         self.island.history.confirm = false;
+        self.island.history.generation = self.island.history.generation.wrapping_add(1);
+        self.island.history.seq = Some(transfer::sequence());
         self.island.history.items.retain(|(_, pinned)| *pinned);
     }
-    fn read_clip(&mut self, cx: &App) {
-        self.island.history.visible = true;
-        if let Some(value) = transfer::Value::read(cx) {
-            self.island.history.remember(value);
+    pub(crate) fn refresh_clipboard_tab(&mut self, cx: &mut Context<Self>) {
+        let s = &self.island;
+        if self.panel != Panel::Island
+            || s.tab != 4
+            || s.passive
+            || s.closing.is_some()
+            || s.history.busy
+        {
+            return;
         }
+        if !s.history.visible || s.history.seq != Some(transfer::sequence()) {
+            self.read_clip(!s.history.visible && s.history.failed, cx);
+        }
+    }
+
+    fn read_clip(&mut self, force: bool, cx: &mut Context<Self>) {
+        let h = &mut self.island.history;
+        h.visible = true;
+        if h.busy || (!force && h.seq == Some(transfer::sequence())) {
+            return;
+        }
+        h.busy = true;
+        let generation = h.generation;
+        cx.spawn(async move |weak, cx| {
+            let result = cx.background_spawn(async { transfer::read() }).await;
+            let _ = weak.update(cx, |d, cx| {
+                let s = &mut d.island;
+                let h = &mut s.history;
+                h.busy = false;
+                if generation != h.generation
+                    || d.panel != Panel::Island
+                    || s.tab != 4
+                    || !h.visible
+                    || s.passive
+                    || s.closing.is_some()
+                {
+                    return;
+                }
+                h.failed = result.is_err();
+                if let Ok((seq, value)) = result {
+                    h.seq = Some(seq);
+                    if let Some(value) = value {
+                        h.remember(value)
+                    }
+                } else {
+                    h.seq = Some(transfer::sequence());
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
     pub fn island_height(&self) -> f32 {
         let s = &self.island;
@@ -1031,7 +1089,7 @@ impl Desktop {
         };
         height.min(self.screen[1] - 12.)
     }
-    pub fn island_view(&self, w: &mut Window, cx: &Context<Self>) -> AnyElement {
+    pub fn island_view(&mut self, w: &mut Window, cx: &Context<Self>) -> AnyElement {
         let message = native::overlay_screen().and_then(|m| self.island_message(m.handle, w));
         let s = &self.island;
         let (k, opacity, moving) = s.progress(&self.original);
@@ -1125,11 +1183,12 @@ impl Desktop {
         let tabs = tabs.on_children_prepainted(|buttons, _, _| {
             TASK_TAB.set(buttons.get(2).map(|rect| rect.center()));
         });
-        let body = match s.tab {
+        let tab = s.tab;
+        let body = match tab {
             0 => self.activity(cx),
             1 => self.island_calendar(cx),
             2 => self.pomodoro(cx),
-            3 => self.performance(cx),
+            3 => self.performance(w, cx),
             4 => self.clipboard_view(w, cx),
             tasks::TAB => self.island_tasks(w, cx),
             _ => self.shelf(cx),
@@ -1150,7 +1209,7 @@ impl Desktop {
             .child(tabs)
             .child(
                 div()
-                    .id(("island-body", s.tab))
+                    .id(("island-body", tab))
                     .flex_1()
                     .min_h_0()
                     .opacity(tab_opacity)

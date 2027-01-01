@@ -8,6 +8,7 @@ pub(crate) enum Redraw {
     Board(isize),
     Menu,
     Island,
+    IslandVisibility,
     Chrome(isize),
     Strip(isize),
     Dock(Option<isize>),
@@ -41,6 +42,7 @@ impl Desktop {
             Redraw::Board(_)
             | Redraw::Menu
             | Redraw::Island
+            | Redraw::IslandVisibility
             | Redraw::Chrome(_)
             | Redraw::Strip(_) => self.preview_wallpaper && !self.launch_covers_desktop(),
             Redraw::Dock(_) => self.preview_wallpaper,

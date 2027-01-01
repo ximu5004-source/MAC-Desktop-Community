@@ -824,7 +824,7 @@ impl Desktop {
             }
             KeepIslandVisible => {
                 self.layout.hide_island_with_menu = old;
-                cx.emit(Redraw::Island);
+                cx.emit(Redraw::IslandVisibility);
             }
             ShowWindowCount => self.layout.hide_dock_window_count = old,
             Quiet => return self.quiet_notifications(!old, cx),

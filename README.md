@@ -1,10 +1,12 @@
-# MAC Desktop 1.1.5
+# MAC Desktop 1.1.6
 
 Windows 11 x64 上的 Rust 桌面环境。用 Dock 管理窗口，在启动台整理应用，从顶栏打开控制中心、日历和待办事项。
 
-**[下载 1.1.5 安装版](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/download/v1.1.5/MAC-Desktop-1.1.5-Windows-x64-Setup.exe)**　·　[便携版 ZIP](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/download/v1.1.5/MAC-Desktop-1.1.5-Windows-x64-Portable.zip)　·　[发布说明与校验值](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/tag/v1.1.5)　·　[文件夹配色与验证](docs/folder-colors-1.1.5.md)
+**[下载 1.1.6 安装版](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/download/v1.1.6/MAC-Desktop-1.1.6-Windows-x64-Setup.exe)**　·　[便携版 ZIP](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/download/v1.1.6/MAC-Desktop-1.1.6-Windows-x64-Portable.zip)　·　[发布说明与校验值](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/tag/v1.1.6)　·　[顶栏与灵动岛验证](docs/island-1.1.6.md)
 
-1.1.5 为内置文件管理器加入八种文件夹颜色。打开 **MAC Desktop Files → 设置 → 外观 → 文件夹颜色** 选择默认色，或右击一个或多个文件夹，为它们单独选色。选择「跟随默认颜色」即可恢复。桌面配色保持独立。
+**1.1.6 修复了灵动岛隐藏后仍挡住鼠标点击的问题。** 窗口贴到屏幕上沿时，所在屏幕的顶栏和灵动岛会让出标题栏按钮。灵动岛保留原来的黑色界面，日历增加今日待办提醒，剪贴板支持文件图标，性能曲线滚动更平滑。
+
+内置文件管理器支持八种文件夹颜色。打开 **MAC Desktop Files → 设置 → 外观 → 文件夹颜色** 选择默认色，或右击一个或多个文件夹，为它们单独选色。选择「跟随默认颜色」即可恢复。桌面配色保持独立。
 
 要用内置文件管理器接管文件夹或 Win+E，请安装 **Setup.exe**，在文件管理器的「设置 → 集成」中开启对应选项。便携版同样支持文件夹配色，Windows 集成开关保持禁用。
 
@@ -62,7 +64,7 @@ Windows 安装包未经代码签名。建议首次使用从便携版的 **预览
 
 ## 快速验证
 
-建议先在便携预览中核对启动台和设置，退出后再启动完整桌面。文件和任务管理器需要与主程序放在同一目录。测试范围见 [1.1.5 文件夹配色](docs/folder-colors-1.1.5.md)、[1.1.4 修复与验证](docs/fixes-1.1.4.md)、[1.1.3 界面验证](docs/glass-1.1.3.md)、[1.1.2 玻璃材质验证](docs/glass-1.1.2.md) 和 [1.1.1 验证记录](docs/verification.md)。
+建议先在便携预览中核对启动台和设置，退出后再启动完整桌面。文件和任务管理器需要与主程序放在同一目录。测试范围见 [1.1.6 顶栏与灵动岛](docs/island-1.1.6.md)、[1.1.5 文件夹配色](docs/folder-colors-1.1.5.md)、[1.1.4 修复与验证](docs/fixes-1.1.4.md)、[1.1.3 界面验证](docs/glass-1.1.3.md)、[1.1.2 玻璃材质验证](docs/glass-1.1.2.md) 和 [1.1.1 验证记录](docs/verification.md)。
 
 ## 排查问题
 
@@ -116,7 +118,7 @@ cargo test --locked --workspace --features visual-tests
 .\Desktop\installer\Build-Release.ps1 -MakeNsis "C:\Program Files (x86)\NSIS\makensis.exe"
 ```
 
-脚本会编译随附的文件管理器和 Argus、构建并测试桌面、核对三个程序的架构和版本，生成使用说明、Windows 设置清单和第三方声明。安装版、便携版及 SHA256SUMS.txt 位于 `发布\v1.1.5`。脚本拒绝覆盖已有版本。需要并行保留两份构建时，用 `-OutputRoot` 指定另一目录。
+脚本会编译随附的文件管理器和 Argus、构建并测试桌面、核对三个程序的架构和版本，生成使用说明、Windows 设置清单和第三方声明。安装版、便携版及 SHA256SUMS.txt 位于 `发布\v1.1.6`。脚本拒绝覆盖已有版本。需要并行保留两份构建时，用 `-OutputRoot` 指定另一目录。
 
 也可先运行 `.\Desktop\installer\Build-Components.ps1`，再将同一源码版本构建的两个程序路径通过 `-ArkeExe` 和 `-ArgusExe` 传给打包脚本。完整解压便携版后，用以下命令检查实际程序的启动、还原、页面切换和搜索。
 

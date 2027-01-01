@@ -1,6 +1,9 @@
 use super::*;
 
 fn button() -> Div {
+    button_base().hover(|s| s.bg(rgba(0xffffff25)))
+}
+fn button_base() -> Div {
     div()
         .cursor_pointer()
         .rounded_full()
@@ -11,7 +14,6 @@ fn button() -> Div {
         .px(px(13.))
         .text_size(px(13.))
         .bg(rgba(0xffffff13))
-        .hover(|s| s.bg(rgba(0xffffff25)))
 }
 fn muted() -> Div {
     div().text_size(px(12.)).text_color(rgb(0xbcbcbc))
@@ -294,7 +296,7 @@ impl Desktop {
                         .w(px(34.))
                         .px_0()
                         .font_family("Segoe Fluent Icons")
-                        .opacity(if s.pending { 0.6 } else { 1. })
+                        .opacity(if s.queued_action.is_some() { 0.6 } else { 1. })
                         .child(code)
                         .on_click(cx.listener(move |d, _, _, cx| d.update_song(Some(i), cx))),
                 );
@@ -309,6 +311,7 @@ impl Desktop {
         let now = Local::now();
         let today = now.date_naive();
         let (first, start, rows) = month(self.widgets.month);
+        let titles = self.today_titles(today);
         let mut header = div()
             .flex()
             .items_center()
@@ -391,14 +394,23 @@ impl Desktop {
                             })
                             .when(date != today, |d| d.hover(|d| d.bg(rgb(0x303034))))
                             .child(date.day().to_string())
-                            .when(marked, |d| {
+                            .when(marked || (date == today && !titles.is_empty()), |d| {
+                                let todo = date == today && !titles.is_empty();
+                                let dot = |color| div().size(px(4.)).rounded_full().bg(rgb(color));
                                 d.child(
                                     div()
                                         .absolute()
-                                        .bottom(px(3.))
-                                        .size(px(4.))
-                                        .rounded_full()
-                                        .bg(rgb(if date == today { 0xffffff } else { 0xff9b98 })),
+                                        .bottom(px(2.))
+                                        .flex()
+                                        .gap(px(2.))
+                                        .when(marked, |v| {
+                                            v.child(dot(if date == today {
+                                                0xffdd93
+                                            } else {
+                                                0xff897f
+                                            }))
+                                        })
+                                        .when(todo, |v| v.child(dot(0xffffff))),
                                 )
                             })
                             .on_click(cx.listener(move |d, _, _, cx| {
@@ -443,6 +455,28 @@ impl Desktop {
                         .flex()
                         .justify_between()
                         .child("今日进度")
+                        .when(!titles.is_empty(), |v| {
+                            v.child(
+                                div()
+                                    .id("calendar-today-tasks")
+                                    .mx(px(12.))
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(rgb(tasks::BLUE))
+                                    .cursor_pointer()
+                                    .child(format!(
+                                        "今日待办 {} · {}",
+                                        titles.len(),
+                                        text_clip(titles[0], 16)
+                                    ))
+                                    .on_click(cx.listener(|d, _, w, cx| {
+                                        cx.stop_propagation();
+                                        d.pin_island();
+                                        d.switch_tab(tasks::TAB, cx);
+                                        w.focus(&d.input.focus_handle(cx), cx);
+                                    })),
+                            )
+                        })
                         .child(format!("{:.0}%", p * 100.)),
                 )
                 .child(
@@ -594,7 +628,7 @@ impl Desktop {
             "▶  开始"
         };
         controls = controls.child(
-            button()
+            button_base()
                 .id("toggle-timer")
                 .w(px(if s.completed { 118. } else { 90. }))
                 .bg(rgb(color))
@@ -674,7 +708,23 @@ impl Desktop {
         root
     }
 
-    pub(super) fn clipboard_view(&self, w: &Window, cx: &Context<Self>) -> Div {
+    pub(super) fn clipboard_view(&mut self, w: &Window, cx: &Context<Self>) -> Div {
+        let icons: Vec<_> = self
+            .island
+            .history
+            .items
+            .iter()
+            .map(|(val, _)| match val {
+                transfer::Value::Files(paths) if self.island.history.visible => {
+                    paths.first().cloned()
+                }
+                _ => None,
+            })
+            .collect();
+        let mut icons: Vec<_> = icons
+            .into_iter()
+            .map(|p| p.map(|path| self.art(&path.to_string_lossy(), 20.)))
+            .collect();
         let clips = &self.island.history;
         let mut bar = div()
             .flex()
@@ -689,9 +739,9 @@ impl Desktop {
             .child(
                 button()
                     .id("clip-refresh")
-                    .child("刷新")
+                    .child(if clips.busy { "读取中" } else { "刷新" })
                     .on_click(cx.listener(|d, _, _, cx| {
-                        d.read_clip(cx);
+                        d.read_clip(true, cx);
                         cx.notify()
                     })),
             );
@@ -716,11 +766,11 @@ impl Desktop {
                         "清空"
                     })
                     .on_click(cx.listener(|d, _, _, cx| {
-                        let history = &mut d.island.history;
-                        if history.confirm {
-                            history.items.retain(|(_, p)| *p)
+                        if d.island.history.confirm {
+                            d.clear_island_history();
+                        } else {
+                            d.island.history.confirm = true;
                         }
-                        history.confirm = !history.confirm;
                         cx.notify();
                     })),
             );
@@ -749,7 +799,11 @@ impl Desktop {
                             .flex_1()
                             .min_w_0()
                             .justify_start()
-                            .child(div().truncate().child(value.label()))
+                            .gap(px(7.))
+                            .when_some(icons[i].take(), |d, icon| {
+                                d.child(div().flex_none().child(icon))
+                            })
+                            .child(div().min_w_0().truncate().child(value.label()))
                             .on_click(cx.listener(move |d, _, _, cx| {
                                 if let Some((item, _)) = d.island.history.items.get(i) {
                                     let ok = match item {
@@ -819,7 +873,9 @@ impl Desktop {
                     .flex()
                     .justify_center()
                     .items_center()
-                    .child(if !clips.visible {
+                    .child(if clips.busy {
+                        "正在读取剪贴板"
+                    } else if !clips.visible {
                         "点按刷新查看当前剪贴板"
                     } else if q.is_empty() {
                         "剪贴板中没有可显示的文字或文件"
@@ -828,7 +884,11 @@ impl Desktop {
                     }),
             );
         }
-        root.child(muted().child("仅保留本次运行中主动读取的文字和文件。"))
+        root.child(muted().child(if clips.failed {
+            "读取失败，请点按刷新"
+        } else {
+            "仅打开此页时读取，退出 MAC Desktop 后清空记录"
+        }))
     }
     fn pick_files(&mut self, cx: &mut Context<Self>) {
         if self.island.picking {
@@ -867,7 +927,7 @@ impl Desktop {
             cx.notify();
         }
     }
-    pub(super) fn shelf(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn shelf(&mut self, cx: &Context<Self>) -> Div {
         let mut root = div().flex().flex_col().gap(px(12.)).flex_none().child(
             div()
                 .flex()
@@ -883,30 +943,41 @@ impl Desktop {
                     button()
                         .id("paste-files")
                         .child("粘贴文件")
-                        .on_click(cx.listener(|d, _, _, cx| {
-                            if let Some(item) = cx.read_from_clipboard() {
-                                for e in item.entries() {
-                                    if let ClipboardEntry::ExternalPaths(p) = e {
-                                        d.island.add(p.0.iter().cloned())
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.spawn(async move |weak, cx| {
+                                let files = cx
+                                    .background_spawn(async {
+                                        match transfer::read() {
+                                            Ok((_, Some(transfer::Value::Files(files)))) => files,
+                                            Ok((_, Some(transfer::Value::Text(text)))) => text
+                                                .lines()
+                                                .take(256)
+                                                .map(|p| PathBuf::from(p.trim().trim_matches('"')))
+                                                .filter(|p| {
+                                                    p.is_absolute()
+                                                        && !p.to_string_lossy().starts_with(r"\\")
+                                                        && p.exists()
+                                                })
+                                                .collect(),
+                                            _ => vec![],
+                                        }
+                                    })
+                                    .await;
+                                let _ = weak.update(cx, |d, cx| {
+                                    if files.is_empty() {
+                                        d.report("没有可暂存的文件");
+                                    } else {
+                                        d.island.add(files);
                                     }
-                                }
-                                if let Some(text) = item.text() {
-                                    d.island.add(
-                                        text.lines()
-                                            .map(|p| PathBuf::from(p.trim_matches('"')))
-                                            .filter(|p| {
-                                                p.is_absolute()
-                                                    && !p.to_string_lossy().starts_with(r"\\")
-                                                    && p.exists()
-                                            }),
-                                    );
-                                }
-                            }
+                                    cx.notify();
+                                });
+                            })
+                            .detach();
                             cx.notify();
                         })),
                 )
                 .child(
-                    button()
+                    button_base()
                         .id("add-files")
                         .bg(rgb(0xb5d9c4))
                         .text_color(rgb(0x142218))
@@ -983,7 +1054,9 @@ impl Desktop {
                     .child(muted().child("临时存放文件，原文件保留在原处")),
             );
         }
-        for (i, path) in self.island.files.iter().enumerate() {
+        for i in 0..self.island.files.len() {
+            let path = self.island.files[i].clone();
+            let icon = self.art(&path.to_string_lossy(), 20.);
             let p = path.to_string_lossy().into_owned();
             let reveal = p.clone();
             let height = self.island_height();
@@ -1031,7 +1104,9 @@ impl Desktop {
                                 .flex_1()
                                 .min_w_0()
                                 .justify_start()
-                                .child(div().truncate().child(name))
+                                .gap(px(7.))
+                                .child(div().flex_none().child(icon))
+                                .child(div().min_w_0().truncate().child(name))
                                 .on_click(cx.listener(move |d, _, w, cx| {
                                     d.dispatch(Action::Open(p.clone()), w, cx)
                                 })),
