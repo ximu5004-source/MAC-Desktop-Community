@@ -1,4 +1,4 @@
-# MAC Desktop 1.1.6 许可范围
+# MAC Desktop 1.1.7 许可范围
 
 © 2026 JONA。根目录 [LICENSE](LICENSE) 保留项目的 GNU Affero General Public License 第 3 版。安装包中的对应文件为 LICENSE.txt。各组件按其源码、版权声明和许可文件分别提供。
 

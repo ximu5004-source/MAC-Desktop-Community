@@ -304,9 +304,8 @@ impl Role {
     fn accepts(self, monitor: isize, request: Redraw) -> bool {
         match (self, request) {
             (Self::Board, Redraw::Board(target)) => target == monitor,
-            (Self::Menu, Redraw::Menu)
-            | (Self::Island, Redraw::Island | Redraw::IslandVisibility) => true,
-            (Self::Menu | Self::Island, Redraw::Chrome(id)) | (Self::Menu, Redraw::Strip(id)) => {
+            (Self::Menu, Redraw::Menu) | (Self::Island, Redraw::Island) => true,
+            (Self::Island, Redraw::IslandVisibility(id)) | (Self::Menu, Redraw::Strip(id)) => {
                 id == monitor
             }
             (Self::Dock, Redraw::Dock(target)) => target.is_none_or(|id| id == monitor),
@@ -450,7 +449,7 @@ pub(super) fn create(model: &Entity<Desktop>, cx: &mut App) -> bool {
                     cx.subscribe(&state, |s: &mut Surface, _, change: &Redraw, cx| {
                         if s.role.accepts(s.screen.handle, *change) {
                             if matches!(s.role, Role::Menu | Role::Island) {
-                                s.sync_visibility(*change, cx);
+                                s.sync_visibility(cx);
                             }
                             cx.notify();
                         }

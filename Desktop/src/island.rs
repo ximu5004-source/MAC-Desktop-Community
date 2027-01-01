@@ -460,7 +460,7 @@ impl Desktop {
                     .map(|m| m.screen)
             })
             .map(|s| s.handle)
-            .filter(|id| native::island_allowed(*id, self.layout.hide_island_with_menu))
+            .filter(|id| native::island_allowed(*id))
     }
     fn island_hover(&mut self, yes: bool, window: &Window, cx: &mut Context<Self>) {
         self.island.hover = None;

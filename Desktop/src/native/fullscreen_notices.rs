@@ -292,20 +292,12 @@ impl Desktop {
         }
     }
 
-    pub(super) fn island_message_at(
-        &self,
-        id: isize,
-        now: Instant,
-    ) -> Option<(MessageFrame, bool)> {
+    pub(crate) fn island_message(&self, id: isize, w: &mut Window) -> Option<MessageFrame> {
         let msg = self.island_messages.get(&id)?;
         if self.layout.paused() || !fullscreen::accepts_messages(id) {
             return None;
         }
-        msg.frame(now)
-    }
-
-    pub(crate) fn island_message(&self, id: isize, w: &mut Window) -> Option<MessageFrame> {
-        let (frame, moving) = self.island_message_at(id, Instant::now())?;
+        let (frame, moving) = msg.frame(Instant::now())?;
         if moving {
             w.on_next_frame(|w, _| w.refresh());
         }

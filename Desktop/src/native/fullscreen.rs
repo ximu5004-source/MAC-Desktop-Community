@@ -44,8 +44,14 @@ impl Visibility {
             .filter(|&&mode| !self.keep_bars || mode == Mode::Maximized)
     }
 
+    // The bar preference masks mode(), so it cannot decide the independent
+    // island's visibility. Use the actual top window on this monitor.
+    fn island_allowed(&self, id: isize) -> bool {
+        !is_fullscreen(self.detected.get(&id))
+    }
+
     fn accepts_messages(&self, id: isize) -> bool {
-        self.maximized.contains(&id) && !is_fullscreen(self.detected.get(&id))
+        self.maximized.contains(&id) && self.island_allowed(id)
     }
 
     fn menu(&self, id: isize) -> MenuMode {
@@ -75,11 +81,7 @@ pub(super) enum MenuMode {
 }
 
 impl MenuMode {
-    pub(super) fn shows_island(self, hide_with_menu: bool) -> bool {
-        self == Self::Visible || (self == Self::Maximized && !hide_with_menu)
-    }
-
-    // Both HWNDs must relinquish input immediately, including during a fade.
+    // Release the side controls immediately when they cover a caption.
     pub(super) fn clears_strip(self) -> bool {
         matches!(self, Self::CaptionOverlap | Self::Fullscreen)
     }
@@ -117,8 +119,8 @@ pub(super) fn menu_mode(monitor: isize) -> MenuMode {
 fn menu_hidden(monitor: isize) -> bool {
     menu_mode(monitor) != MenuMode::Visible
 }
-pub(crate) fn island_allowed(monitor: isize, hide_with_menu: bool) -> bool {
-    menu_mode(monitor).shows_island(hide_with_menu)
+pub(crate) fn island_allowed(monitor: isize) -> bool {
+    SCREENS.with_borrow(|s| s.island_allowed(monitor))
 }
 // A covered board needn't submit a 4K frame for the seconds hand. Explicit
 // refreshes and updates to a visible gallery still go through.
@@ -788,7 +790,7 @@ pub fn sync_fullscreen(desktop: &mut Desktop, cx: &mut Context<Desktop>) {
     if SCREENS.with_borrow(|previous| *previous == screens) {
         return;
     }
-    let mut menu_changed = false;
+    let mut chrome_changed = false;
     let change_reservation = SCREENS.with_borrow(|before| before.overlay != screens.overlay);
     let mut reservations = Vec::new();
     let mut affected = Vec::new();
@@ -802,22 +804,16 @@ pub fn sync_fullscreen(desktop: &mut Desktop, cx: &mut Context<Desktop>) {
         if change_reservation {
             reservations.push(s);
         }
-        let previous_menu = menu_mode(s.handle);
-        if previous_menu != menu {
-            menu_changed = true;
-            // Keep an independent, unchanged island on its previous frame.
-            // Entering/leaving exclusive content or withdrawing a live notice
-            // still has to update both windows.
-            let refresh_island = settings.hide_island_with_menu
-                || previous_menu.clears_strip()
-                || menu.clears_strip()
-                || desktop.island_messages.contains_key(&s.handle)
-                || desktop.panel == Panel::Island;
-            affected.push(if refresh_island {
-                Redraw::Chrome(s.handle)
-            } else {
-                Redraw::Strip(s.handle)
-            });
+        let strip_changed = menu_mode(s.handle) != menu;
+        let island_changed = island_allowed(s.handle) != screens.island_allowed(s.handle);
+        if strip_changed {
+            affected.push(Redraw::Strip(s.handle));
+        }
+        if island_changed {
+            affected.push(Redraw::IslandVisibility(s.handle));
+        }
+        if strip_changed || island_changed {
+            chrome_changed = true;
         } else if previous.as_ref() == mode {
             continue;
         }
@@ -845,13 +841,14 @@ pub fn sync_fullscreen(desktop: &mut Desktop, cx: &mut Context<Desktop>) {
         desktop.refresh_island_messages(cx);
     }
     update_reservations(&reservations);
-    if menu_changed {
+    if chrome_changed {
         desktop
             .maximized_notices
             .retain(|&id, _| menu_mode(id) == MenuMode::Maximized);
         if popover::current().is_some_and(|s| {
             let mode = menu_mode(s.handle);
-            (mode.clears_strip() && (desktop.panel == Panel::Island || desktop.status_open()))
+            (desktop.panel == Panel::Island && !island_allowed(s.handle))
+                || (mode.clears_strip() && desktop.status_open())
                 || (mode == MenuMode::Fullscreen
                     && (desktop.panel == Panel::Folder
                         || (desktop.menu.is_some() && desktop.panel == Panel::Home)))
@@ -885,13 +882,11 @@ mod tests {
         for mode in [Mode::Game, Mode::Fullscreen] {
             set_modes([(1, mode), (2, Mode::Maximized)].into());
             SCREENS.with_borrow_mut(|s| s.released.extend([1, 2]));
-            assert!(!super::island_allowed(1, false));
-            assert!(!super::island_allowed(1, true));
+            assert!(!super::island_allowed(1));
             assert!(!edge_allowed(1));
-            assert!(super::island_allowed(2, false));
-            assert!(!super::island_allowed(2, true));
+            assert!(super::island_allowed(2));
             assert!(edge_allowed(2));
-            assert!(super::island_allowed(3, true));
+            assert!(super::island_allowed(3));
         }
         super::reset();
     }
@@ -916,7 +911,7 @@ mod tests {
                 SCREENS.replace(next);
                 assert_eq!(super::reserves_work_area(), keep);
                 assert_eq!(super::menu_hidden(active), !keep && n % 3 != 0);
-                assert!(super::island_allowed(active, false));
+                assert!(super::island_allowed(active));
                 assert!(!super::menu_hidden(3 - active));
             }
         }
@@ -940,6 +935,9 @@ mod tests {
                     ..Default::default()
                 };
                 let vis = seen.visibility(&settings);
+                assert!(vis.island_allowed(1));
+                assert!(!vis.island_allowed(2));
+                assert!(vis.island_allowed(3));
                 assert!(vis.accepts_messages(1));
                 assert!(!vis.accepts_messages(2));
                 assert!(!vis.accepts_messages(3));
@@ -1100,7 +1098,7 @@ mod tests {
     }
 
     #[test]
-    fn explorer_touching_the_strip_only_releases_the_two_top_windows() {
+    fn explorer_touching_the_strip_releases_only_the_menu() {
         use super::{MenuMode, Observed, WS_OVERLAPPEDWINDOW, regular_window};
         let screens = [monitor(1, 0, 0, 96), monitor(2, -3840, 0, 144)];
         let ordinary = regular_window(WS_OVERLAPPEDWINDOW.0, 0, "CabinetWClass", false);
@@ -1125,9 +1123,9 @@ mod tests {
                 seen.restored(1, ordinary);
                 SCREENS.replace(seen.visibility(&settings));
                 assert_eq!(super::menu_hidden(1), top < 33);
-                assert_eq!(super::island_allowed(1, false), top >= 33);
+                assert!(super::island_allowed(1));
                 assert_eq!(super::menu_mode(2), MenuMode::Visible);
-                assert!(super::island_allowed(2, true));
+                assert!(super::island_allowed(2));
                 assert_eq!(super::reserves_work_area(), keep);
                 assert!(!super::space_released(1));
                 assert!(!super::accepts_messages(1));

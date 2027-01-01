@@ -55,7 +55,6 @@ pub struct Layout {
     pub hide_when_maximized: Option<bool>,
     pub keep_menu_when_maximized: bool,
     pub keep_bars_in_fullscreen: bool,
-    pub hide_island_with_menu: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub game_apps: Vec<String>,
     pub keep_taskbar: bool,
@@ -522,23 +521,22 @@ mod tests {
     }
 
     #[test]
-    fn island_stays_visible_for_older_layouts_and_can_be_hidden_independently() {
-        for maximized in [false, true] {
-            for fullscreen in [false, true] {
-                let mut layout: Layout = serde_json::from_value(serde_json::json!({
-                    "keep_menu_when_maximized": maximized,
-                    "keep_bars_in_fullscreen": fullscreen
-                }))
-                .unwrap();
-                assert!(!layout.hide_island_with_menu);
-                for hide in [true, false] {
-                    layout.hide_island_with_menu = hide;
-                    layout = serde_json::from_slice(&serde_json::to_vec(&layout).unwrap()).unwrap();
-                    assert_eq!(layout.hide_island_with_menu, hide);
-                    assert_eq!(layout.keep_menu_when_maximized, maximized);
-                    assert_eq!(layout.keep_bars_in_fullscreen, fullscreen);
-                }
-            }
+    fn obsolete_island_preference_cannot_hide_the_clock_or_reset_bar_choices() {
+        for keep in [false, true] {
+            let layout: Layout = serde_json::from_value(serde_json::json!({
+                "keep_menu_when_maximized": keep,
+                "keep_bars_in_fullscreen": !keep,
+                "hide_island_with_menu": true
+            }))
+            .unwrap();
+            assert_eq!(layout.keep_menu_when_maximized, keep);
+            assert_eq!(layout.keep_bars_in_fullscreen, !keep);
+            assert!(
+                serde_json::to_value(layout)
+                    .unwrap()
+                    .get("hide_island_with_menu")
+                    .is_none()
+            );
         }
     }
 

@@ -1,7 +1,7 @@
 //! Each monitor owns two independent, non-activating windows. A menu fade never
 //! moves or resizes the island, and the hidden strip has no input region.
 use super::*;
-use crate::native::fullscreen::{MenuMode, menu_mode};
+use crate::native::fullscreen::{MenuMode, island_allowed, menu_mode};
 use std::cell::RefCell;
 
 const HIDE_DURATION: Duration = Duration::from_millis(215);
@@ -67,35 +67,36 @@ impl Fade {
     }
 }
 
-fn visible(mode: MenuMode, role: Role, desktop: &Desktop) -> bool {
+fn visible(mode: MenuMode, role: Role, monitor: isize) -> bool {
     if role == Role::Island {
-        mode.shows_island(desktop.layout.hide_island_with_menu)
+        island_allowed(monitor)
     } else {
         mode == MenuMode::Visible
     }
 }
 
+fn immediate_hide(role: Role, mode: MenuMode, visible: bool) -> bool {
+    !visible && (role == Role::Island || mode.clears_strip())
+}
+
 impl Surface {
     // A Win32 region survives skipped GPUI frames. Start the clock at the
     // visibility change, and release the HWND before returning from a hard hide.
-    pub(super) fn sync_visibility(&mut self, change: Redraw, cx: &mut Context<Self>) {
+    pub(super) fn sync_visibility(&mut self, cx: &mut Context<Self>) {
         let id = self.screen.handle;
         let mode = menu_mode(id);
         let desktop = self.state.read(cx);
-        let show = visible(mode, self.role, desktop);
+        let show = visible(mode, self.role, id);
         let fade = &mut self.menu.opacity;
         let now = Instant::now();
-        // The island preference was switched off while already maximized.
-        // An ordinary maximize arrives as Chrome/Strip and keeps its fade.
-        let switched_off = matches!(change, Redraw::IslandVisibility) && !show;
-        let immediate = mode.clears_strip() || switched_off || desktop.attention.reduced();
+        let immediate = immediate_hide(self.role, mode, show) || desktop.attention.reduced();
         let previous = fade.start;
         let alpha = fade.update(show, immediate, now);
         if show {
             return;
         }
         if alpha <= 0. {
-            self.clear_unless_notifying(cx);
+            self.menu.clear(HWND(self.raw as _));
         } else if let Some(started) = fade.start
             && fade.start != previous
         {
@@ -106,28 +107,13 @@ impl Surface {
                 delay.await;
                 let _ = weak.update(cx, |s, cx| {
                     if s.menu.opacity.finish_hide(started) {
-                        s.clear_unless_notifying(cx);
+                        s.menu.clear(HWND(s.raw as _));
                         cx.notify();
                     }
                 });
             })
             .detach();
         }
-    }
-
-    fn clear_unless_notifying(&mut self, cx: &App) {
-        let id = self.screen.handle;
-        if self.role == Role::Island
-            && !menu_mode(id).clears_strip()
-            && self
-                .state
-                .read(cx)
-                .island_message_at(id, Instant::now())
-                .is_some()
-        {
-            return;
-        }
-        self.menu.clear(HWND(self.raw as _));
     }
 }
 
@@ -155,13 +141,13 @@ impl Presentation {
     ) -> AnyElement {
         let now = Instant::now();
         let island = role == Role::Island;
-        let visible = visible(mode, role, desktop);
-        let reduced = mode.clears_strip() || desktop.attention.reduced();
+        let visible = visible(mode, role, monitor);
+        let reduced = immediate_hide(role, mode, visible) || desktop.attention.reduced();
         let alpha = self.opacity.update(visible, reduced, now);
         let expanded = island
             && desktop.panel == Panel::Island
             && crate::native::overlay_screen().is_none_or(|s| s.handle == monitor);
-        let message = if island && !expanded && !mode.clears_strip() {
+        let message = if island && visible && !expanded {
             desktop.island_message(monitor, window)
         } else {
             None

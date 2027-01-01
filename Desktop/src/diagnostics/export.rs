@@ -18,13 +18,12 @@ fn configuration() -> String {
     };
     match serde_json::from_slice::<Layout>(&bytes) {
         Ok(l) => format!(
-            "valid dock_size={} auto_hide={} hide_maximized={} hide_menu_maximized={} hide_fullscreen={} keep_island_visible={} keep_taskbar={}",
+            "valid dock_size={} auto_hide={} hide_maximized={} hide_menu_maximized={} hide_fullscreen={} island=except_fullscreen keep_taskbar={}",
             l.dock_size,
             l.auto_hide,
             l.hide_dock_on_maximize(),
             !l.keep_menu_when_maximized,
             !l.keep_bars_in_fullscreen,
-            !l.hide_island_with_menu,
             l.keep_taskbar
         ),
         Err(e) => json_failure(&e),

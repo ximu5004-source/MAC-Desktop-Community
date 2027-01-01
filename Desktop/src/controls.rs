@@ -54,7 +54,6 @@ thread_local! {
     pub(crate) static DOCK_TINT_RESET: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
     pub(crate) static MAXIMIZED_MENU_BUTTON: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
     pub(crate) static FULLSCREEN_BUTTON: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
-    pub(crate) static ISLAND_VISIBLE_BUTTON: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
@@ -110,7 +109,7 @@ pub const PAGES: [(Page, Icon, u32, &str, &str); 18] = [
         Icon::KfDesktop,
         0x126cfa,
         "桌面与 Dock",
-        "触发角 屏幕角 热角 hot corners Windows 任务栏 开始菜单 搜索 Arke 资源管理器 启动台 固定 自动隐藏 图标 大小 放大 顶栏 灵动岛 悬停 弹跳 打开应用时弹跳 指示灯 运行指示 标记 显示桌面项目 隐藏桌面文件 隐藏图标 演示 录屏 macOS 桌面模式 堆叠 整理盒 文件夹 背景 显示窗口数量角标 蓝色角标 窗口数 全屏时隐藏顶栏和 Dock F11 全屏隐藏 底栏 窗口最大化时隐藏 Dock 窗口最大化时隐藏顶栏 最大化隐藏顶栏 窗口最大化时保留灵动岛 全屏隐藏灵动岛 最大化保留灵动岛 中央胶囊",
+        "触发角 屏幕角 热角 hot corners Windows 任务栏 开始菜单 搜索 Arke 资源管理器 启动台 固定 自动隐藏 图标 大小 放大 顶栏 灵动岛 悬停 弹跳 打开应用时弹跳 指示灯 运行指示 标记 显示桌面项目 隐藏桌面文件 隐藏图标 演示 录屏 macOS 桌面模式 堆叠 整理盒 文件夹 背景 显示窗口数量角标 蓝色角标 窗口数 全屏时隐藏顶栏和 Dock F11 全屏隐藏 底栏 窗口最大化时隐藏 Dock 窗口最大化时隐藏顶栏 最大化隐藏顶栏 灵动岛常驻 全屏隐藏灵动岛 最大化保留灵动岛 中央胶囊",
     ),
     (
         Page::MenuBar,
@@ -351,7 +350,7 @@ mod navigation_tests {
             "F11",
             "全屏时隐藏顶栏和 Dock",
             "灵动岛",
-            "窗口最大化时保留灵动岛",
+            "灵动岛常驻",
             "全屏隐藏灵动岛",
             "最大化保留灵动岛",
         ] {
@@ -394,7 +393,6 @@ pub enum Toggle {
     HideWhenMaximized,
     HideMenuWhenMaximized,
     HideBarsInFullscreen,
-    KeepIslandVisible,
     ShowWindowCount,
     Quiet,
 }
@@ -433,7 +431,6 @@ impl Toggle {
             HideWhenMaximized => "窗口最大化时隐藏 Dock",
             HideMenuWhenMaximized => "窗口最大化时隐藏顶栏",
             HideBarsInFullscreen => "全屏时隐藏顶栏和 Dock",
-            KeepIslandVisible => "窗口最大化时保留灵动岛",
             ShowWindowCount => "显示窗口数量",
             Quiet => "勿扰模式",
         }
@@ -719,7 +716,6 @@ impl Desktop {
             HideWhenMaximized => Some(self.layout.hide_dock_on_maximize()),
             HideMenuWhenMaximized => Some(!self.layout.keep_menu_when_maximized),
             HideBarsInFullscreen => Some(!self.layout.keep_bars_in_fullscreen),
-            KeepIslandVisible => Some(!self.layout.hide_island_with_menu),
             ShowWindowCount => Some(!self.layout.hide_dock_window_count),
             Quiet => Some(self.layout.paused()),
         }
@@ -822,10 +818,6 @@ impl Desktop {
                 self.layout.keep_bars_in_fullscreen = old;
                 self.check_modes(true, false, cx);
             }
-            KeepIslandVisible => {
-                self.layout.hide_island_with_menu = old;
-                cx.emit(Redraw::IslandVisibility);
-            }
             ShowWindowCount => self.layout.hide_dock_window_count = old,
             Quiet => return self.quiet_notifications(!old, cx),
             _ => {
@@ -874,7 +866,6 @@ impl Desktop {
                 | HideWhenMaximized
                 | HideMenuWhenMaximized
                 | HideBarsInFullscreen
-                | KeepIslandVisible
                 | ShowWindowCount
         ) {
             diagnostics::info(
@@ -883,10 +874,7 @@ impl Desktop {
             );
         }
         self.save();
-        if matches!(
-            t,
-            HideMenuWhenMaximized | HideBarsInFullscreen | KeepIslandVisible
-        ) {
+        if matches!(t, HideMenuWhenMaximized | HideBarsInFullscreen) {
             self.refresh_feedback(cx);
         } else if t == ShowWindowCount {
             cx.emit(Redraw::Dock(None));
@@ -924,9 +912,8 @@ impl Desktop {
             BuiltInTasks if value => "从顶栏、灵动岛和设置打开 Argus，保留系统快捷键。",
             BuiltInTasks => "从顶栏、灵动岛和设置打开 Windows 任务管理器。",
             DesktopItems => "隐藏文件、文件夹和整理盒，保留小组件与原有布局。",
-            HideMenuWhenMaximized => "仅隐藏窗口所在显示器的顶栏，窗口还原后重新显示。",
-            HideBarsInFullscreen => "全屏和无边框游戏中同时隐藏灵动岛和桌面提醒，触碰边缘不唤出。",
-            KeepIslandVisible => "仅在窗口最大化并隐藏顶栏时生效。",
+            HideMenuWhenMaximized => "仅收起顶栏两侧，灵动岛在最大化和贴顶时保持显示。",
+            HideBarsInFullscreen => "灵动岛在全屏时始终隐藏。此开关只控制顶栏和 Dock。",
             _ => return row(t.name(), switch).into_any_element(),
         };
         let row = row_with_label(visual::captions(t.name(), caption), switch);
@@ -936,7 +923,6 @@ impl Desktop {
             match t {
                 HideMenuWhenMaximized => MAXIMIZED_MENU_BUTTON.set(button),
                 HideBarsInFullscreen => FULLSCREEN_BUTTON.set(button),
-                KeepIslandVisible => ISLAND_VISIBLE_BUTTON.set(button),
                 _ => {}
             }
         });
@@ -1304,7 +1290,6 @@ impl Desktop {
                             .child(self.toggle_row(HideMenuWhenMaximized, cx))
                             .when(!self.layout.auto_hide, |group| group.child(self.toggle_row(HideWhenMaximized, cx)))
                             .child(self.toggle_row(HideBarsInFullscreen, cx))
-                            .child(self.toggle_row(KeepIslandVisible, cx))
                             .child(self.toggle_row(AutoHide, cx)),
                     )
                     .child(

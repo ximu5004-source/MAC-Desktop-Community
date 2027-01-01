@@ -1,17 +1,17 @@
-# MAC Desktop 1.1.6
+# MAC Desktop 1.1.7
 
 Windows 11 x64 上的 Rust 桌面环境。用 Dock 管理窗口，在启动台整理应用，从顶栏打开控制中心、日历和待办事项。
 
-**[下载 1.1.6 安装版](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/download/v1.1.6/MAC-Desktop-1.1.6-Windows-x64-Setup.exe)**　·　[便携版 ZIP](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/download/v1.1.6/MAC-Desktop-1.1.6-Windows-x64-Portable.zip)　·　[发布说明与校验值](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/tag/v1.1.6)　·　[顶栏与灵动岛验证](docs/island-1.1.6.md)
+**[下载 1.1.7 安装版](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/download/v1.1.7/MAC-Desktop-1.1.7-Windows-x64-Setup.exe)**　·　[便携版 ZIP](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/download/v1.1.7/MAC-Desktop-1.1.7-Windows-x64-Portable.zip)　·　[发布说明与校验值](https://github.com/ximu5004-source/MAC-Desktop-Community/releases/tag/v1.1.7)　·　[灵动岛使用说明](docs/guide.md#使用灵动岛)
 
-**1.1.6 修复了灵动岛隐藏后仍挡住鼠标点击的问题。** 窗口贴到屏幕上沿时，所在屏幕的顶栏和灵动岛会让出标题栏按钮。灵动岛保留原来的黑色界面，日历增加今日待办提醒，剪贴板支持文件图标，性能曲线滚动更平滑。
+**1.1.7 让灵动岛独立常驻。** 窗口贴顶、最大化或还原时，灵动岛保持在屏幕顶部中央。点击黑色胶囊即可展开，周围的透明区域可直接点到下方窗口。进入真正全屏或全屏游戏时，只有对应屏幕的灵动岛会隐藏，退出后自动恢复。
 
 内置文件管理器支持八种文件夹颜色。打开 **MAC Desktop Files → 设置 → 外观 → 文件夹颜色** 选择默认色，或右击一个或多个文件夹，为它们单独选色。选择「跟随默认颜色」即可恢复。桌面配色保持独立。
 
 要用内置文件管理器接管文件夹或 Win+E，请安装 **Setup.exe**，在文件管理器的「设置 → 集成」中开启对应选项。便携版同样支持文件夹配色，Windows 集成开关保持禁用。
 
 - 桌面选中文件或文件夹后，按空格快速查看。多选可用方向键切换，Ctrl + Enter 查看缩略图索引。支持静态 SVG、PDF 和带 PDF 兼容内容的 Illustrator 画板。
-- 在「桌面与 Dock」分别控制顶栏、Dock 和灵动岛。开启最大化隐藏顶栏后，灵动岛可以独立保留在屏幕中央，窗口最大化和还原时工作区大小保持不变。录屏时右击桌面即可临时隐藏文件与整理盒。
+- 在「桌面与 Dock」分别控制顶栏和 Dock。旧版「窗口最大化时保留灵动岛」开关已移除，升级后无需手动开启。录屏时右击桌面即可临时隐藏文件与整理盒。
 - Finder、启动台和设置共用 1.0.0 正式版的三枚原始图标。启动台图标由 JONA 原创绘制。桌面文件夹支持八种颜色，可在「外观」中修改默认值，或右击文件夹单独设置。
 - 桌面、Dock、快速查看和内置文件管理器共用同一套磨砂文件夹图标，默认蓝色。文件夹的照片预览放在袋口后方，升级时会按新轮廓重新生成。
 - 在「显示器」里排列扩展屏幕、更换主屏，或在双屏之间预览镜像与扩展。更改后 15 秒内未确认会自动请求恢复原配置。
@@ -118,7 +118,7 @@ cargo test --locked --workspace --features visual-tests
 .\Desktop\installer\Build-Release.ps1 -MakeNsis "C:\Program Files (x86)\NSIS\makensis.exe"
 ```
 
-脚本会编译随附的文件管理器和 Argus、构建并测试桌面、核对三个程序的架构和版本，生成使用说明、Windows 设置清单和第三方声明。安装版、便携版及 SHA256SUMS.txt 位于 `发布\v1.1.6`。脚本拒绝覆盖已有版本。需要并行保留两份构建时，用 `-OutputRoot` 指定另一目录。
+脚本会编译随附的文件管理器和 Argus、构建并测试桌面、核对三个程序的架构和版本，生成使用说明、Windows 设置清单和第三方声明。安装版、便携版及 SHA256SUMS.txt 位于 `发布\v1.1.7`。脚本拒绝覆盖已有版本。需要并行保留两份构建时，用 `-OutputRoot` 指定另一目录。
 
 也可先运行 `.\Desktop\installer\Build-Components.ps1`，再将同一源码版本构建的两个程序路径通过 `-ArkeExe` 和 `-ArgusExe` 传给打包脚本。完整解压便携版后，用以下命令检查实际程序的启动、还原、页面切换和搜索。
 

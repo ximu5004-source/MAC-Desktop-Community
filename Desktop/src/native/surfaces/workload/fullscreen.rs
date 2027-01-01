@@ -145,11 +145,7 @@ fn check_bars(cx: &mut AsyncApp, full: isize, hidden_menu: isize, hidden_dock: i
                     let mut bounds = RECT::default();
                     let kind = unsafe { GetWindowRgnBox(h, &mut bounds) };
                     assert_ne!(kind, RGN_ERROR);
-                    let d = s.state.read(cx);
-                    if fullscreen
-                        || native::fullscreen::menu_mode(s.screen.handle).clears_strip()
-                        || (s.screen.handle == hidden_menu && d.layout.hide_island_with_menu)
-                    {
+                    if fullscreen || !native::fullscreen::island_allowed(s.screen.handle) {
                         assert_eq!(kind, NULLREGION, "hidden island still intercepts input");
                         let center = POINT {
                             x: s.screen.left + s.screen.width / 2,
@@ -185,6 +181,43 @@ fn check_bars(cx: &mut AsyncApp, full: isize, hidden_menu: isize, hidden_dock: i
                     assert_eq!(s.region.as_ref().unwrap().visible(), visible);
                 }
             }
+        }
+    });
+}
+
+// Verify cross-process input, not just the apparent opacity of the GPUI window.
+fn check_clock_and_margins(cx: &mut AsyncApp, id: isize, editor: HWND) {
+    cx.update(|cx| {
+        let island = cx
+            .windows()
+            .into_iter()
+            .find_map(|w| {
+                let s = w.downcast::<Surface>()?.read(cx).ok()?;
+                (s.role == Role::Island && s.screen.handle == id).then_some(HWND(s.raw as _))
+            })
+            .unwrap();
+        let mut outer = RECT::default();
+        let mut region = RECT::default();
+        unsafe {
+            GetWindowRect(island, &mut outer).unwrap();
+            assert_ne!(GetWindowRgnBox(island, &mut region), NULLREGION);
+        }
+        let x = outer.left + (region.left + region.right) / 2;
+        let y = outer.top + (region.top + region.bottom) / 2;
+        let hit = |x, y| unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) };
+        assert_eq!(hit(x, y), island, "visible clock not clickable");
+        for (sx, sy) in [
+            (outer.left + region.left - 2, y),
+            (outer.left + region.right + 2, y),
+            (x, outer.top + region.top - 1),
+            (x, outer.top + region.bottom),
+            (outer.left + region.left, outer.top + region.top),
+        ] {
+            assert_eq!(
+                hit(sx, sy),
+                editor,
+                "transparent island margin covered editor at {sx},{sy}"
+            );
         }
     });
 }
@@ -400,7 +433,8 @@ pub(super) async fn run(handle: WindowHandle<Desktop>, frame: isize, cx: &mut As
     for screen in display::screens() {
         let id = screen.handle;
         let right = screen.left + screen.width;
-        let width = 800.min(screen.width);
+        // Cover the center and both transparent shoulders of the island HWND.
+        let width = (screen.width - 24).max(1);
         set(0, false);
         unsafe {
             SetWindowPos(
@@ -417,6 +451,7 @@ pub(super) async fn run(handle: WindowHandle<Desktop>, frame: isize, cx: &mut As
         wait(850).await;
         assert!(!unsafe { IsZoomed(editor) }.as_bool());
         check_bars(cx, 0, id, 0);
+        check_clock_and_margins(cx, id, editor);
         let mut targets = std::collections::BTreeSet::new();
         let mut outer = RECT::default();
         unsafe { GetWindowRect(editor, &mut outer).unwrap() };
@@ -456,43 +491,8 @@ pub(super) async fn run(handle: WindowHandle<Desktop>, frame: isize, cx: &mut As
         set(id, true);
         wait(900).await;
         check_bars(cx, 0, id, 0);
-        for (step, hide) in [true, false, true, false].into_iter().enumerate() {
-            let button = crate::controls::ISLAND_VISIBLE_BUTTON
-                .get()
-                .expect("island switch");
-            super::dock_press(
-                settings.into(),
-                [button.x.into(), button.y.into()],
-                gpui::MouseButton::Left,
-                cx,
-            );
-            // The setting takes effect even when GPUI cannot submit another
-            // frame. Check the real HWND before yielding to the renderer.
-            if hide {
-                assert!(
-                    handle
-                        .update(cx, |d, _, _| d.layout.hide_island_with_menu)
-                        .unwrap()
-                );
-                check_bars(cx, 0, id, 0);
-            }
-            wait(500).await;
-            let saved: Layout = serde_json::from_slice(&fs::read(config()).unwrap()).unwrap();
-            assert_eq!(saved.hide_island_with_menu, hide);
-            check_bars(cx, 0, id, 0);
-            if step == 0 {
-                // With the preference off, exercise the ordinary animated path too.
-                set(0, false);
-                wait(850).await;
-                bars(cx, 0);
-                set(id, true);
-                wait(900).await;
-                check_bars(cx, 0, id, 0);
-            }
-        }
-        println!(
-            "island display={i} opt_out=true restored=true width_matches=true immediate_hits=2"
-        );
+        check_clock_and_margins(cx, id, editor);
+        println!("island display={i} maximized=true center_click=true margins_passthrough=true");
         for keep in [true, false] {
             let button = crate::controls::MAXIMIZED_MENU_BUTTON
                 .get()
@@ -630,6 +630,10 @@ pub(super) async fn run(handle: WindowHandle<Desktop>, frame: isize, cx: &mut As
             let saved: Layout = serde_json::from_slice(&fs::read(config()).unwrap()).unwrap();
             assert_eq!(saved.keep_bars_in_fullscreen, keep);
             assert!(!saved.auto_hide && !saved.hide_dock_on_maximize());
+            assert!(
+                !native::fullscreen::island_allowed(id),
+                "bar preference revived the fullscreen island"
+            );
             bars(cx, if keep { 0 } else { id });
         }
         println!("fullscreen display={i} switch_clicks=2 persisted=true real_window_regions=true");

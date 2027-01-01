@@ -1,4 +1,4 @@
-# MAC Desktop 1.1.6 组件来源
+# MAC Desktop 1.1.7 组件来源
 
 ## 桌面和独立程序
 
@@ -7,6 +7,8 @@
 | Desktop、DesktopKit | mac-desktop.exe | 桌面与图标、Dock、灵动岛、启动台、控制中心、系统设置和快速查看 |
 | Arke-Tahoe-Glass/Arke | arke.exe | 基于 [Arke v0.15.1](https://github.com/Koimsurai/Arke/tree/cbfdc017cd677908ac17f17ef2affb103f664a15) 的文件管理组件。窗口、文件位置、属性和设置使用启动参数，搜索通过 Arke 的本机接口完成。 |
 | Argus | argus.exe | 基于 [Argus v0.9.2](https://github.com/Ray-lea/Argus/tree/44461ebd2980238940e4406cdfa9691e69db6ed2) 的任务管理组件。桌面可以请求还原现有实例并直达指定页面。见 [修改说明](Argus/SOURCE.md)。 |
+
+1.1.7 仅更新桌面程序。随附的文件管理器和 Argus 与 1.1.6 正式版相同，Argus 的组件版本保留为 0.9.2+macdesktop.1.1.6。
 
 三项构建各自使用对应的 Cargo.lock。桌面工作区仅含 Desktop 和 DesktopKit。Arke 与 Argus 作为独立的 Windows 程序运行。在桌面设置中切换默认工具只影响桌面发起的操作。源码根目录中的历史 Arke 工作区不参与本版构建。
 
